@@ -127,7 +127,7 @@ export class AnalysisService extends BaseService {
   };
 
   constructor() {
-    super(''); // Use empty base path since we're using direct routes
+    super('/api/v2/analysis'); // Correct base path for analysis endpoints
     // Note: setupOfflineSync method would be implemented for offline functionality
   }
 
@@ -190,9 +190,6 @@ export class AnalysisService extends BaseService {
 
     try {
       const response = await this.post<JobStartResponse>('unified/image', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
@@ -234,9 +231,6 @@ export class AnalysisService extends BaseService {
 
     try {
       const response = await this.post<JobStartResponse>('unified/video', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
@@ -257,9 +251,6 @@ export class AnalysisService extends BaseService {
 
     try {
       const response = await this.post<JobStartResponse>('unified/audio', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
@@ -302,29 +293,9 @@ export class AnalysisService extends BaseService {
     limit?: number;
     offset?: number;
   } = {}): Promise<{ items: ModelInfo[]; total: number }> {
-    try {
-      return await this.get<{ items: ModelInfo[]; total: number }>('/models', options);
-    } catch (error) {
-      console.error('Failed to fetch models:', error);
-      // Return a default model if the API call fails
-      return {
-        items: [{
-          id: 'default-model',
-          name: 'Default Model',
-          version: '1.0.0',
-          description: 'Default analysis model',
-          isActive: true,
-          supportedTypes: ['image', 'video', 'audio', 'text'],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        }],
-        total: 1
-      };
-    }
+    return await this.get<{ items: ModelInfo[]; total: number }>('/models', options);
   }
 
-  // Enhanced methods for the weaknesses we identified
-  
   /**
    * Validate file before upload
    */

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { supabase, supabaseAdmin } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { randomUUID } from 'node:crypto';
 import { safeJson } from '../utils/result-parser';
@@ -8,6 +8,9 @@ import { safeJson } from '../utils/result-parser';
 const ANALYSIS_TABLE = 'tasks';
 
 const router = Router();
+
+// Get centralized Supabase client
+const supabaseAdmin = getSupabaseClient();
 
 
 // GET /api/v2/history - Get paginated list of user's analysis jobs
@@ -28,7 +31,7 @@ router.get('/',
       const offset = (page - 1) * limit;
 
       // Fetch user's analysis jobs with pagination
-      const { data: jobs, error } = await supabase
+      const { data: jobs, error } = await supabaseAdmin
         .from(ANALYSIS_TABLE)
         .select(`
           id,
@@ -56,7 +59,7 @@ router.get('/',
       }
 
       // Get total count for pagination
-      const { count } = await supabase
+      const { count } = await supabaseAdmin
         .from(ANALYSIS_TABLE)
         .select('*', { count: 'exact', head: true })
         .eq('user_id', userId)
@@ -124,7 +127,7 @@ router.delete('/:jobId',
       }
 
       // First check if job belongs to user
-      const { data: job, error: checkError } = await supabase
+      const { data: job, error: checkError } = await supabaseAdmin
         .from(ANALYSIS_TABLE)
         .select('id')
         .eq('id', jobId)
@@ -141,7 +144,7 @@ router.delete('/:jobId',
       }
 
       // Soft delete the job (set deleted_at timestamp)
-      const { error: deleteError } = await supabase
+      const { error: deleteError } = await supabaseAdmin
         .from(ANALYSIS_TABLE)
         .update({ deleted_at: new Date().toISOString() })
         .eq('id', jobId)
@@ -297,7 +300,7 @@ export const getPaginatedAnalysisHistory = async (
 ) => {
   const offset = (page - 1) * limit;
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from(ANALYSIS_TABLE)
     .select(`
       id,
@@ -320,7 +323,7 @@ export const getPaginatedAnalysisHistory = async (
     return { items: [], total: 0 };
   }
 
-  const { count } = await supabase
+  const { count } = await supabaseAdmin
     .from(ANALYSIS_TABLE)
     .select('*', { count: 'exact', head: true })
     .eq('user_id', userId)

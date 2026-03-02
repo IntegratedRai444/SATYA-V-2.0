@@ -1,9 +1,12 @@
 import { Router, Request, type Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import rateLimit from 'express-rate-limit';
 import { auditLogger } from '../middleware/audit-logger';
 import { logger } from '../config/logger';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 const router = Router();
 

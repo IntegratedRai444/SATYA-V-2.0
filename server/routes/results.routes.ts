@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { supabase, supabaseAdmin } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { JOB_TIMEOUTS } from '../config/job-timeouts';
 import { safeJson } from '../utils/result-parser';
@@ -8,6 +8,9 @@ import { safeJson } from '../utils/result-parser';
 const ANALYSIS_TABLE = 'tasks';
 
 const router = Router();
+
+// Get centralized Supabase client
+const supabaseAdmin = getSupabaseClient();
 
 // GET /api/v2/results/:id - Get analysis result by ID
 router.get('/:id', async (req: Request, res: Response) => {
@@ -23,7 +26,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     // Fetch analysis result from tasks table
-    const { data: task, error } = await supabase
+    const { data: task, error } = await supabaseAdmin
       .from('tasks')
       .select(`id, type, filename, result, confidence_score, detection_details, metadata, created_at, updated_at`)
       .eq('id', id)
@@ -37,7 +40,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       // Check if this is a race condition - job might still be inserting
       if (!task) {
         // Try to find job without user filter to check if it exists
-        const { data: orphanJob } = await supabase
+        const { data: orphanJob } = await supabaseAdmin
           .from('tasks')
           .select('id, result, created_at')
           .eq('id', id)
@@ -68,7 +71,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       
       if (jobAge > JOB_TIMEOUTS.MAX_PROCESSING_TIME) {
         // 🔒 VERIFY OWNERSHIP BEFORE ADMIN UPDATE
-        const { data: ownerCheck } = await supabase
+        const { data: ownerCheck } = await supabaseAdmin
           .from('tasks')
           .select('user_id')
           .eq('id', id)
@@ -145,7 +148,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
     }
 
     // Check if task belongs to user
-    const { data: task, error: checkError } = await supabase
+    const { data: task, error: checkError } = await supabaseAdmin
       .from(ANALYSIS_TABLE)
       .select('id')
       .eq('id', id)
@@ -162,7 +165,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
     }
 
     // Delete the task
-    const { error: deleteError } = await supabase
+    const { error: deleteError } = await supabaseAdmin
       .from(ANALYSIS_TABLE)
       .delete()
       .eq('id', id)

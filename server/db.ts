@@ -1,10 +1,10 @@
-import { supabase } from './config/supabase';
+import { getSupabaseClient } from './lib/supabase';
 
 // Database connection using Supabase
-export const db = supabase;
+export const supabase = getSupabaseClient();
 
 // Helper function for database operations
-export const executeQuery = async (query: string, params?: any[]) => {
+export const executeQuery = async (query: string, params?: unknown[]) => {
   try {
     const { data, error } = await supabase.rpc('execute_sql', { query, params });
     if (error) throw error;
@@ -15,4 +15,4 @@ export const executeQuery = async (query: string, params?: any[]) => {
   }
 };
 
-export default db;
+export default supabase;

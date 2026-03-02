@@ -141,7 +141,7 @@ if (supabaseUrl && supabaseAnonKey) {
     supabaseClient = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
-        autoRefreshToken: true,
+        autoRefreshToken: false, // 🔥 CRITICAL FIX: Prevent duplicate state changes
         detectSessionInUrl: true,
         debug: false, // Disable Supabase debug noise
       },

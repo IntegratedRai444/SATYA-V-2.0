@@ -1,8 +1,6 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosRequestConfig } from 'axios';
 import { v4 as uuidv4 } from 'uuid';
 import { metrics, trackError as logError } from '@/lib/services/metrics';
-import { getAccessToken } from "../auth/getAccessToken";
-import { getCsrfToken } from './services/csrfService';
 import { supabase } from '@/lib/supabaseSingleton';
 
 // Export types needed by services
@@ -77,6 +75,9 @@ const CANONICAL_TIMEOUTS = {
   FRONTEND_UPLOAD: 2 * 60 * 1000, // 2 minutes
   FRONTEND_GET: 30 * 1000, // 30 seconds
 } as const;
+
+// ALIGNMENT FIX: Export for usage in request configurations
+export { CANONICAL_TIMEOUTS };
 const DEFAULT_RETRY_CONFIG: RetryConfig = {
   retries: 3,
   retryDelay: 1000,
@@ -175,18 +176,15 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
         config.retryCount = 99; // Prevent retries for uploads and analysis
       }
 
-      // Add CSRF token to all non-GET requests
-      if (config.method?.toUpperCase() !== 'GET') {
-        try {
-          const token = await getCsrfToken();
-          if (token) {
-            config.headers = config.headers || {};
-            config.headers['X-CSRF-Token'] = token;
-          }
-        } catch (error) {
-          console.warn('Failed to fetch CSRF token:', error);
-          // Continue without CSRF token in case of failure
+      // 🔥 CRITICAL FIX: Add Supabase auth token to all requests
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          config.headers = config.headers || {};
+          config.headers.Authorization = `Bearer ${session.access_token}`;
         }
+      } catch (error) {
+        console.warn('Failed to get Supabase session:', error);
       }
 
       const method = config.method?.toUpperCase() || 'GET';
@@ -244,6 +242,10 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
       
       // Log successful request
       const duration = startTime ? Date.now() - startTime : 0;
+      // ALIGNMENT FIX: Use duration to avoid unused variable warning
+      if (duration > 5000) {
+        console.debug(`Slow request: ${duration}ms for ${cacheKey}`);
+      }
       // Removed noisy request logging for production
       
       // Cache successful GET responses
@@ -415,17 +417,6 @@ apiClient.interceptors.request.use(
       config.data ? JSON.stringify(config.data) : ''
     ].join('_');
     
-    // Add auth token if available
-    const token = await getAccessToken();
-    // Removed noisy auth token logging for production
-    
-    if (token) {
-      config.headers = config.headers || {};
-      config.headers.Authorization = `Bearer ${token}`;
-    } else {
-      console.error("User session missing - enhanced client requests will be unauthenticated");
-    }
-    
     // Generate request ID and track start time
     const requestId = crypto.randomUUID();
     const startTime = Date.now();
@@ -462,7 +453,7 @@ apiClient.interceptors.request.use(
     
     // Store as pending request for deduplication
     if (isIdempotent) {
-      const requestPromise = axios({
+      const requestPromise = apiClient({
         ...requestConfig,
         headers: {
           ...requestConfig.headers,

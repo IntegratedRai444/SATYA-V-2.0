@@ -1,5 +1,8 @@
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 // Import Node.js timer functions
 import { setInterval, clearInterval } from 'timers';

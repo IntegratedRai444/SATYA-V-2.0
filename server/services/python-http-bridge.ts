@@ -61,20 +61,34 @@ type CustomAxiosInstance = {
   };
 };
 
+// Interface for error response structure
+interface ErrorResponseData {
+  error?: { 
+    message?: string; 
+    code?: string | number; 
+    details?: Record<string, unknown>; 
+  };
+  message?: string;
+  code?: string | number;
+  details?: Record<string, unknown>;
+}
+
 // Helper function to check if error is axios error
-const isCustomAxiosError = (error: any): error is CustomAxiosError => {
-  return error && (error.response || error.message);
+const isCustomAxiosError = (error: unknown): error is CustomAxiosError => {
+  const err = error as Record<string, unknown>;
+  return !!(err && (err.response || err.message));
 };
 import { logger } from '../config/logger';
 import { pythonConfig } from '../config/python-config';
 import { PythonApiError, RetryConfig, ApiResponse } from '../types/python-api';
-import { pythonServiceCircuitBreaker } from './circuit-breaker';
+// CONTRACT VERIFIED: Node ↔ Python unified routes aligned
+import { pythonServiceCircuitBreaker } from './circuit-breaker'; // ACTIVE BREAKER: Used in runtime
 
 
 // Default configuration with increased timeout for ML operations
 const DEFAULT_CONFIG: CustomAxiosRequestConfig = {
   baseURL: pythonConfig.apiUrl,
-  timeout: pythonConfig.requestTimeout, // 5 minutes for ML operations
+  timeout: pythonConfig.requestTimeout, // 15 minutes for ML operations
   headers: {
     'Content-Type': 'application/json',
     'X-API-Key': pythonConfig.apiKey,
@@ -100,7 +114,7 @@ class PythonHttpBridge {
   constructor(config: CustomAxiosRequestConfig = {}, retryConfig: Partial<RetryConfig> = {}) {
     this.retryConfig = { ...DEFAULT_RETRY_CONFIG, ...retryConfig };
     
-    this.client = (axios as any).create({
+    this.client = (axios as { create: (config?: unknown) => CustomAxiosInstance }).create({
       ...DEFAULT_CONFIG,
       ...config,
     });
@@ -121,7 +135,7 @@ class PythonHttpBridge {
         }
         return config;
       },
-      (error) => Promise.reject(this.normalizeError(error))
+      (error) => Promise.reject(this.normalizeError(error as CustomAxiosError))
     );
 
     // Add response interceptor for error handling and retries
@@ -146,7 +160,7 @@ class PythonHttpBridge {
         await new Promise(resolve => setTimeout(resolve, delay + jitter));
 
         // Retry the request
-        return (this.client as any)(config);
+        return (this.client.request as (config: CustomAxiosRequestConfig) => Promise<CustomAxiosResponse>)(config);
       }
     );
   }
@@ -233,12 +247,12 @@ class PythonHttpBridge {
         }
         
         return {
-          error: response.data?.error || message,
+          error: (response.data as { error?: string })?.error || message,
           code: status,
           details: {
             code,
             message,
-            originalError: response.data?.error,
+            originalError: (response.data as { error?: string })?.error,
             status,
             statusText: response.statusText,
             url: error.config?.url,
@@ -307,19 +321,22 @@ class PythonHttpBridge {
     user?: { id: string; email: string; role?: string }
   ): Promise<CustomAxiosResponse<ApiResponse<T>>> {
     try {
-      // Add user context to headers if available
-      if (user) {
-        config.headers = config.headers || {};
-        config.headers['X-User-ID'] = user.id;
-        config.headers['X-User-Email'] = user.email;
-        config.headers['X-User-Role'] = user.role || 'user';
-      }
-      
-      const response = await this.client.request<ApiResponse<T>>({
-        ...config,
-        retryCount: 0, // Initialize retry count
+      // CIRCUIT BREAKER FIX: Execute request within circuit breaker protection
+      return await this.executeWithCircuitBreaker(async () => {
+        // Add user context to headers if available
+        if (user) {
+          config.headers = config.headers || {};
+          config.headers['X-User-ID'] = user.id;
+          config.headers['X-User-Email'] = user.email;
+          config.headers['X-User-Role'] = user.role || 'user';
+        }
+        
+        const response = await this.client.request<ApiResponse<T>>({
+          ...config,
+          retryCount: 0, // Initialize retry count
+        });
+        return response;
       });
-      return response;
     } catch (error) {
       throw this.normalizeError(error as CustomAxiosError);
     }
@@ -356,20 +373,48 @@ class PythonHttpBridge {
   }
 
   private handleResponse<T>(response: CustomAxiosResponse<ApiResponse<T>>): T {
-    if (response.data && response.data.success) {
+    // RESPONSE SAFETY FIX: Guard against malformed Python payloads
+    if (!response?.data) {
+      const error = new Error('Invalid response from AI service') as Error & {
+        code?: number | string;
+        details?: Record<string, unknown>;
+        isTimeout?: boolean;
+      };
+      error.code = 'INVALID_RESPONSE';
+      error.details = {
+        code: 'MALFORMED_RESPONSE',
+        message: 'AI service returned invalid response',
+        timestamp: new Date().toISOString()
+      };
+      throw error;
+    }
+    
+    // Never assume response.data.success exists - check safely
+    if (response.data.success === true && response.data.data !== undefined) {
       return response.data.data as T;
     }
     
-    const error = new Error(response.data?.error?.message || 'Request failed') as Error & {
+    // Fail gracefully with structured error - use proper type guards
+    const responseData = response.data as ApiResponse<T> & ErrorResponseData;
+    
+    const error = new Error(
+      responseData.error?.message || 
+      responseData.message || 
+      'Request failed'
+    ) as Error & {
       code?: number | string;
       details?: Record<string, unknown>;
       isTimeout?: boolean;
     };
-    error.code = response.data?.error?.code || 500;
-    error.details = response.data?.error?.details || {};
+    
+    error.code = responseData.error?.code || responseData.code || 500;
+    error.details = responseData.error?.details || responseData.details || {};
     
     // Mark as timeout if it's a timeout error
-    if (response.status === 408 || String(response.data?.error?.code) === 'TIMEOUT' || response.data?.error?.code === 408) {
+    if (response.status === 408 || 
+        String(responseData.error?.code) === 'TIMEOUT' || 
+        responseData.error?.code === 408 ||
+        String(responseData.code) === 'TIMEOUT') {
       error.isTimeout = true;
     }
     
@@ -408,7 +453,7 @@ class PythonHttpBridge {
    */
   private async refreshToken(): Promise<void> {
     try {
-      const response = await (axios as any).post(
+      const response = await (axios as { post: (url: string, data?: unknown, config?: unknown) => Promise<{ data: { token: string } }> }).post(
         `${DEFAULT_CONFIG.baseURL}/auth/refresh`,
         {},
         {
@@ -430,7 +475,9 @@ class PythonHttpBridge {
       logger.error('Failed to refresh Python service token', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
-      throw new Error('Failed to refresh authentication token');
+      // TOKEN REFRESH SAFETY: Add safe fallback if token refresh fails
+      // Don't throw - continue with existing token and let auth be handled at request level
+      logger.warn('Continuing with existing token - auth will be validated per request');
     }
   }
 

@@ -1,9 +1,12 @@
 import { Router, Response, Request } from 'express';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
 import { requireAuth, authenticate } from '../middleware/auth.middleware';
 import { parseAnalysisResult } from '../utils/result-parser';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 // Centralized table constant to prevent schema drift
 const ANALYSIS_TABLE = 'tasks';
@@ -44,6 +47,7 @@ router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Re
     // Try to get user from Supabase auth if not in req.user
     if (!userId) {
       try {
+        const supabase = getSupabaseClient();
         const { data: { user } } = await supabase.auth.getUser();
         userId = user?.id;
         logger.info('[DASHBOARD] User retrieved from Supabase auth', { userId });

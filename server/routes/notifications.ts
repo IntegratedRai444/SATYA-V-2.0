@@ -1,7 +1,10 @@
 import { Router, Request, type Response } from 'express';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import rateLimit from 'express-rate-limit';
 import { auditLogger } from '../middleware/audit-logger';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 // Express types are handled by the main express import
 
 const router = Router();
@@ -28,6 +31,7 @@ router.get('/', notificationRateLimit, auditLogger('sensitive_data_access', 'not
 
     const { limit = 20, offset = 0, unread_only = false } = req.query;
 
+    const supabase = getSupabaseClient();
     let query = supabase
       .from('notifications')
       .select('*')

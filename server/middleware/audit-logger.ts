@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { AuthenticatedRequest } from '../types/auth';
 import { logger } from '../config/logger';
 import crypto from 'crypto';
@@ -169,6 +169,7 @@ async function logEnhancedAuditEntry(
       responseTime: auditEntry.responseTime
     });
     
+    const supabase = getSupabaseClient();
     // Insert audit log into database
     const { error } = await supabase
       .from('audit_logs')

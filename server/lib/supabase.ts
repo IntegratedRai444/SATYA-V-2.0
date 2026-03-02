@@ -1,0 +1,309 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { config } from '../config/environment';
+import { logger } from '../config/logger';
+
+// Singleton instance
+let supabaseInstance: SupabaseClient | null = null;
+
+/**
+ * Get centralized Supabase client with service role permissions
+ */
+export function getSupabaseClient(): SupabaseClient {
+  if (!supabaseInstance) {
+    logger.info('🔑 Initializing Supabase client with SERVICE ROLE permissions');
+    
+    supabaseInstance = createClient(
+      config.SUPABASE_URL,
+      config.SUPABASE_SERVICE_ROLE_KEY,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+        db: {
+          schema: 'public',
+        },
+        global: {
+          headers: {
+            'x-application-name': 'satyaai-server',
+            'x-service-role': 'backend',
+            'x-client-version': '2.0.0',
+          },
+        },
+      }
+    );
+
+    logger.info('✅ Supabase client initialized with service role permissions');
+  }
+  
+  return supabaseInstance;
+}
+
+/**
+ * Extract and validate user from JWT token
+ */
+export async function getUserFromJWT(authHeader: string | undefined): Promise<{ 
+  valid: boolean; 
+  user?: { id: string; email?: string }; 
+  error?: string;
+}> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { valid: false, error: 'Invalid authorization header' };
+  }
+
+  const token = authHeader.split(' ')[1];
+  
+  try {
+    const supabase = getSupabaseClient();
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error || !user) {
+      return { valid: false, error: error?.message || 'Invalid token' };
+    }
+    
+    return { valid: true, user: { id: user.id, email: user.email } };
+  } catch (error) {
+    logger.error('JWT validation error:', error);
+    return { valid: false, error: 'Token verification failed' };
+  }
+}
+
+/**
+ * Create new task in tasks table
+ */
+export async function insertTask(userId: string, taskData: {
+  type: 'analysis';
+  modality: 'image' | 'video' | 'audio' | 'text';
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  metadata?: Record<string, unknown>;
+}) {
+  const supabase = getSupabaseClient();
+  
+  const { data, error } = await supabase
+    .from('tasks')
+    .insert({
+      user_id: userId,
+      type: taskData.type,
+      modality: taskData.modality,
+      filename: taskData.filename,
+      result: { status: 'pending' },
+      confidence_score: 0,
+      detection_details: null,
+      metadata: {
+        ...taskData.metadata,
+        media_type: taskData.mime_type,
+        file_size: taskData.size_bytes,
+        report_code: `SATYA-${new Date().toISOString().slice(0,10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
+        source: 'satya_ai_v2',
+        created_at: new Date().toISOString()
+      },
+      created_at: new Date().toISOString()
+    })
+    .select('id')
+    .single();
+
+  if (error) {
+    logger.error('Task creation failed:', { userId, error: error.message });
+    throw new Error(`Failed to create task: ${error.message}`);
+  }
+
+  if (!data?.id) {
+    throw new Error('Task creation succeeded but no ID returned');
+  }
+
+  logger.info('Task created successfully:', { taskId: data.id, userId });
+  return data;
+}
+
+/**
+ * Update task with results or status changes
+ */
+export async function updateTask(taskId: string, updates: {
+  result?: Record<string, unknown>;
+  confidence_score?: number;
+  detection_details?: Record<string, unknown> | null;
+  error?: string | null;
+}) {
+  const supabase = getSupabaseClient();
+  
+  const updateData: Record<string, unknown> = {
+    updated_at: new Date().toISOString()
+  };
+
+  if (updates.result !== undefined) {
+    updateData.result = updates.result;
+  }
+  
+  if (updates.confidence_score !== undefined) {
+    updateData.confidence_score = updates.confidence_score;
+  }
+  
+  if (updates.detection_details !== undefined) {
+    updateData.detection_details = updates.detection_details;
+  }
+  
+  if (updates.error !== undefined) {
+    updateData.error = updates.error;
+  }
+
+  const { data, error } = await supabase
+    .from('tasks')
+    .update(updateData)
+    .eq('id', taskId)
+    .select('id, result, updated_at')
+    .single();
+
+  if (error) {
+    logger.error('Task update failed:', { taskId, error: error.message });
+    throw new Error(`Failed to update task: ${error.message}`);
+  }
+
+  logger.info('Task updated successfully:', { taskId });
+  return data;
+}
+
+/**
+ * Mark task as failed with error details
+ */
+export async function failTask(taskId: string, error: string | Error, metadata?: Record<string, unknown>) {
+  const errorMessage = error instanceof Error ? error.message : error;
+  
+  return await updateTask(taskId, {
+    result: {
+      status: 'failed',
+      error_message: errorMessage,
+      failed_at: new Date().toISOString(),
+      ...metadata
+    },
+    error: errorMessage
+  });
+}
+
+/**
+ * Get task by ID with RLS enforcement
+ */
+export async function getTask(taskId: string) {
+  const supabase = getSupabaseClient();
+  
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('id', taskId)
+    .single();
+
+  if (error) {
+    logger.error('Task fetch failed:', { taskId, error: error.message });
+    throw new Error(`Failed to fetch task: ${error.message}`);
+  }
+
+  return data;
+}
+
+/**
+ * Get user tasks with pagination
+ */
+export async function getUserTasks(
+  userId: string, 
+  page: number = 1, 
+  limit: number = 20
+) {
+  const supabase = getSupabaseClient();
+  const offset = (page - 1) * limit;
+
+  const { data: tasks, error } = await supabase
+    .from('tasks')
+    .select(`
+      id,
+      type,
+      modality,
+      filename,
+      result,
+      confidence_score,
+      detection_details,
+      metadata,
+      created_at,
+      updated_at
+    `)
+    .eq('user_id', userId)
+    .eq('type', 'analysis')
+    .is('deleted_at', null) // Soft delete filter
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (error) {
+    logger.error('Tasks fetch failed:', { userId, error: error.message });
+    throw new Error(`Failed to fetch tasks: ${error.message}`);
+  }
+
+  // Get total count for pagination
+  const { count } = await supabase
+    .from('tasks')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('type', 'analysis')
+    .is('deleted_at', null);
+
+  const totalPages = Math.ceil((count || 0) / limit);
+
+  return {
+    tasks: tasks || [],
+    pagination: {
+      page,
+      limit,
+      total: count || 0,
+      totalPages,
+      hasNext: page < totalPages,
+      hasPrev: page > 1
+    }
+  };
+}
+
+/**
+ * Delete task (soft delete)
+ */
+export async function deleteTask(taskId: string, userId: string) {
+  const supabase = getSupabaseClient();
+  
+  const { error } = await supabase
+    .from('tasks')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', taskId)
+    .eq('user_id', userId); // RLS enforcement
+
+  if (error) {
+    logger.error('Task deletion failed:', { taskId, userId, error: error.message });
+    throw new Error(`Failed to delete task: ${error.message}`);
+  }
+
+  logger.info('Task deleted successfully:', { taskId, userId });
+  return true;
+}
+
+/**
+ * Test Supabase connection
+ */
+export async function testSupabaseConnection(): Promise<boolean> {
+  try {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('tasks').select('count').limit(1);
+    
+    if (error) {
+      logger.warn('⚠️ Supabase connection test failed', { error: error.message });
+      return false;
+    }
+    
+    logger.info('✅ Supabase client connected successfully');
+    return true;
+  } catch (error) {
+    logger.warn('⚠️ Supabase connection test error', { 
+      error: (error as Error).message 
+    });
+    return false;
+  }
+}
+
+// Export the singleton instance getter
+export { getSupabaseClient as supabase };

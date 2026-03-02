@@ -1,10 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
-import * as bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import bcrypt from 'bcryptjs';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 // Define interfaces for better type safety
 interface SupabaseSession {
@@ -176,9 +179,9 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
     // Hash password with enhanced security
     const saltRounds = 12;
     const hashedPassword = await new Promise<string>((resolve, reject) => {
-      (bcrypt as any).hash(password, saltRounds, (err: any, hash: any) => {
+      (bcrypt as typeof import('bcrypt')).hash(password, saltRounds, (err: Error | undefined, hash: string) => {
         if (err) reject(err);
-        else resolve(hash as string);
+        else resolve(hash);
       });
     });
 

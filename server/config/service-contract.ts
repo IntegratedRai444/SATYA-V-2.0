@@ -20,11 +20,11 @@ export const SERVICE_CONTRACT = {
       failureCodes: [503, 504, 502]
     },
     
-    // API Endpoints Contract
+    // API Endpoints Contract - CONTRACT LOCK: Unified endpoints required for SatyaAI v2 infra
     endpoints: {
-      analysis: '/api/v2/analysis/analyze/{media_type}',
+      analysis: '/api/v2/analysis/unified/{media_type}', // CONTRACT SYNC: Matches Node ↔ Python implementation
       health: '/health',
-      info: '/analyze/info'
+      info: '/analyze/info' // DEPRECATED: Use /api/v2/analysis/unified/* for new features
     },
     
     // Timeout Configuration

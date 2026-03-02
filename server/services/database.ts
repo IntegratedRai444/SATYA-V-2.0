@@ -1,5 +1,8 @@
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 // Use Supabase client instead of PostgreSQL pool
 // const pool = new Pool({
@@ -17,7 +20,7 @@ import { logger } from '../config/logger';
 export const checkDatabaseConnection = async (): Promise<boolean> => {
   try {
     // Test Supabase connection with a simple health check
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('tasks')
       .select('id')
       .limit(1);

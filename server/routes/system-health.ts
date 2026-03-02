@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { logger } from '../config/logger';
 import { pythonBridge } from '../services/python-http-bridge';
+import { JOB_TIMEOUTS } from '../config/job-timeouts';
 import { circuitBreaker } from '../config/python-bridge';
-import { supabaseAdmin } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 
 const router = Router();
 
@@ -44,6 +45,7 @@ router.get('/health', async (req: Request, res: Response) => {
     // Check database connectivity
     try {
       const startTime = Date.now();
+      const supabaseAdmin = getSupabaseClient();
       const { error } = await supabaseAdmin
         .from('tasks')
         .select('id')
@@ -78,7 +80,7 @@ router.get('/health', async (req: Request, res: Response) => {
     try {
       const startTime = Date.now();
       const pythonHealth = await pythonBridge.get('/health', {
-        timeout: 5000
+        timeout: JOB_TIMEOUTS.POLLING_TIMEOUT // Use centralized timeout
       });
       
       healthStatus.checks.python_service = {

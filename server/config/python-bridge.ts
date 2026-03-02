@@ -394,12 +394,14 @@ class CircuitBreaker {
 }
 
 // 🔥 PRODUCTION: Export instances
+// DEPRECATED: Use pythonServiceCircuitBreaker from services/circuit-breaker.ts instead
+// This legacy circuit breaker is kept for compatibility but NOT used in runtime
 export const circuitBreaker = new CircuitBreaker({
   failureThreshold: 3,
   resetTimeout: 60000,  // 1 minute
   monitoringPeriod: 120000, // 2 minutes
   halfOpenMaxCalls: 2
-});
+}); // LEGACY CONFIG — DEPRECATED: Use pythonServiceCircuitBreaker from services/circuit-breaker.ts
 
 export const healthChecker = new PythonServiceHealth();
 

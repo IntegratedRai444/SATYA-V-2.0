@@ -1,5 +1,5 @@
 import { Request as ExpressRequest, Response, NextFunction } from 'express';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
 import slowDown from 'express-slow-down';
@@ -10,6 +10,8 @@ import { createClient } from 'redis';
 import { AuthenticatedRequest, AuthenticatedUser } from '../types/auth';
 import { User } from '@supabase/supabase-js';
 import { setInterval } from 'timers';
+
+const supabase = getSupabaseClient();
 
 // In-memory store for rate limiting when Redis is not available
 class MemoryStore {

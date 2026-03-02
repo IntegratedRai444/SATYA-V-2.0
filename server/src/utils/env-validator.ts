@@ -48,7 +48,7 @@ export type EnvConfig = {
 const envSchema = z.object({
   // Core Configuration
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  PORT: z.string().default('3000'),
+  PORT: z.string().default('5001'),
   
   // API Configuration
   API_BASE_URL: z.string()

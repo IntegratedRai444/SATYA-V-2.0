@@ -208,7 +208,13 @@ export class BaseService {
     params: Record<string, unknown> = {},
     options: RequestOptions = {}
   ): Promise<T> {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
+    
+    // Debug logging in development
+    if (import.meta.env.DEV) {
+      console.debug('[API URL GET]', url);
+    }
+    
     const requestFn = async (signal: AbortSignal) => {
       const headers: RequestHeaders = {
         ...options.headers,
@@ -244,7 +250,13 @@ export class BaseService {
     data: unknown = {},
     options: RequestOptions = {}
   ): Promise<T> {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
+    
+    // Debug logging in development
+    if (import.meta.env.DEV) {
+      console.debug('[API URL POST]', url);
+    }
+    
     const requestFn = async (signal: AbortSignal) => {
       return this.retryManager.executeWithRetry(
         async () => {
@@ -292,7 +304,7 @@ export class BaseService {
     data: unknown = {},
     options: RequestOptions = {}
   ): Promise<T> {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
     const requestFn = async (signal: AbortSignal) => {
       return this.retryManager.executeWithRetry(
         async () => {
@@ -339,7 +351,7 @@ export class BaseService {
     endpoint: string = '',
     options: RequestOptions = {}
   ): Promise<T> {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
     const requestFn = async (signal: AbortSignal) => {
       return this.retryManager.executeWithRetry(
         async () => {
@@ -385,7 +397,7 @@ export class BaseService {
     data: unknown = {},
     options: RequestOptions = {}
   ): Promise<T> {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
     const requestFn = async (signal: AbortSignal) => {
       return this.retryManager.executeWithRetry(
         async () => {
@@ -418,7 +430,7 @@ export class BaseService {
 
   // Public methods to cancel requests
   public cancelRequest(method: string, endpoint: string, data?: unknown): boolean {
-    const url = `${this.basePath}${endpoint}`;
+    const url = `${this.basePath.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
     return this.deduplicator.cancelRequest(method, url, data);
   }
 

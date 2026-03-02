@@ -64,6 +64,15 @@ if sys.platform == "win32":
 
 from config import Settings
 
+# Import authentication middleware for compatibility
+try:
+    from middleware.auth_middleware import get_current_user
+    MIDDLEWARE_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"⚠️ Could not import auth middleware: {e}")
+    get_current_user = None
+    MIDDLEWARE_AVAILABLE = False
+
 try:
     settings = Settings()
     logger.info("✅ Configuration loaded successfully")
@@ -148,19 +157,14 @@ DB_AVAILABLE = DATABASE_AVAILABLE
 
 
 # Import middleware
+# Python service is stateless - auth handled by Node gateway only
+# No Supabase auth middleware imports needed
 
 try:
-
-    from middleware.auth_middleware import SupabaseAuthMiddleware, get_current_user
-
     from middleware.rate_limiter import RateLimitMiddleware
-
     MIDDLEWARE_AVAILABLE = True
-
 except ImportError as e:
-
     logger.warning(f"Middleware not available: {e}")
-
     MIDDLEWARE_AVAILABLE = False
 
 
@@ -669,33 +673,8 @@ async def preflight_handler(request: Request, full_path: str):
 # app.add_middleware(BlockBrowserMiddleware)
 
 
-# Add Supabase auth middleware if available - TEMPORARILY DISABLED FOR TESTING - RESTART TRIGGER
-
-if MIDDLEWARE_AVAILABLE and settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:
-
-    try:
-
-        app.add_middleware(
-
-            SupabaseAuthMiddleware,
-
-            supabase_url=settings.SUPABASE_URL,
-
-            supabase_anon_key=settings.SUPABASE_ANON_KEY,
-
-            public_paths=["/api/v2/docs", "/api/v2/redoc", "/health", "/", "/api/v2/analysis", "/analyze", "/api/v2/analysis/unified", "/api/v2/analysis/unified/image", "/api/v2/analysis/unified/video", "/api/v2/analysis/unified/audio"]
-
-        )
-
-        logger.info(" Supabase auth middleware enabled")
-
-    except Exception as e:
-
-        logger.error(f"Failed to add Supabase auth middleware: {e}")
-
-else:
-
-    logger.warning(" Supabase auth middleware disabled for testing")
+# Python service is stateless - auth handled by Node gateway only
+# No Supabase auth middleware - trust Node JWT validation
 
 
 # Add rate limiting middleware if available
@@ -2079,95 +2058,21 @@ async def get_multimodal_status():
 
 
 @app.get("/api/v2/database/status")
-
 async def get_database_status():
-
     """
-
-    Get the status of Supabase database connection.
-
+    Get the status of database connection.
+    Python service is stateless - database handled by Node gateway.
+    """
     
-    Returns:
-
-        Database connection status and configuration details
-
-    """
-
-    try:
-
-        from database.base import validate_supabase_connection
-
-        status = validate_supabase_connection()
-
-        
-        if status["status"] == "connected":
-
-            return {
-
-                "available": True,
-
-                "database": "supabase",
-
-                "status": status["status"],
-
-                "message": status["message"],
-
-                "key_type": status["key_type"],
-
-                "configuration": {
-
-                    "url_configured": status["url_configured"],
-
-                    "key_configured": status["key_configured"]
-
-                }
-
-            }
-
-        else:
-
-            return {
-
-                "available": False,
-
-                "database": "supabase",
-
-                "status": status["status"],
-
-                "message": status["message"],
-
-                "key_type": status.get("key_type", "unknown"),
-
-                "error": status.get("error"),
-
-                "configuration": {
-
-                    "url_configured": status["url_configured"],
-
-                    "key_configured": status["key_configured"]
-
-                }
-
-            }
-
-            
-    except Exception as e:
-
-        logger.error(f"Failed to get database status: {e}")
-
-        return {
-
-            "available": False,
-
-            "database": "supabase",
-
-            "status": "error",
-
-            "message": f"Status check failed: {str(e)}",
-
-            "error": str(e)
-
-        }
+    # Python service is stateless - no database access
+    return {
+        "status": "healthy",
+        "message": "Python ML service is stateless - database handled by Node gateway",
+        "available": True,
+        "database": "none",
+        "status": "stateless",
+        "timestamp": datetime.utcnow().isoformat()
+    }
 
 
 # WebSocket implementation removed - handled by Node.js backend
@@ -2334,108 +2239,16 @@ async def analyze_canonical(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/analyze/image")
+# LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
+# @app.post("/analyze/image")
+# async def analyze_image_canonical(
+#     file: UploadFile = File(...),
+#     analyze_forensics: bool = True,
+#     current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+# ):
 
-async def analyze_image_canonical(
-
-    file: UploadFile = File(...),
-
-    analyze_forensics: bool = True,
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
-
-):
-
-    """
-    
-    DEPRECATED: Use /api/v2/analysis/unified/image instead
-    This endpoint kept for backward compatibility only.
-
-    Canonical image analysis endpoint.
-    
-    Forwards requests to /api/v2/analysis/unified/image
-    
-    Args:
-        file: Image file to analyze
-        analyze_forensics: Whether to perform forensic analysis
-        current_user: Authenticated user (if auth enabled)
-        
-    Returns:
-        Image analysis results
-    """
-
-    logger.warning(f"[DEPRECATED] /analyze/image endpoint used, please migrate to /api/v2/analysis/unified/image: {file.filename}")
-    
-    return await analyze_image_unified(file, analyze_forensics, current_user)
-
-
-@app.post("/analyze/video")
-
-async def analyze_video_canonical(
-
-    file: UploadFile = File(...),
-
-    analyze_frames: Optional[int] = None,
-
-    analyze_forensics: bool = True,
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
-
-):
-    """
-    
-    DEPRECATED: Use /api/v2/analysis/unified/video instead
-    This endpoint kept for backward compatibility only.
-
-    Canonical video analysis endpoint.
-    
-    Forwards requests to /api/v2/analysis/unified/video
-    
-    Args:
-        file: Video file to analyze
-        analyze_frames: Number of frames to analyze
-        analyze_forensics: Whether to perform forensic analysis
-        current_user: Authenticated user (if auth enabled)
-        
-    Returns:
-        Video analysis results
-    """
-
-    logger.warning(f"[DEPRECATED] /analyze/video endpoint used, please migrate to /api/v2/analysis/unified/video: {file.filename}")
-
-    return await analyze_video_unified(file, analyze_frames, analyze_forensics, current_user)
-
-
-@app.post("/analyze/audio")
-
-async def analyze_audio_canonical(
-
-    file: UploadFile = File(...),
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
-
-):
-    """
-    
-    DEPRECATED: Use /api/v2/analysis/unified/audio instead
-    This endpoint kept for backward compatibility only.
-
-    Canonical audio analysis endpoint.
-    
-    Forwards requests to /api/v2/analysis/unified/audio
-    
-    Args:
-        file: Audio file to analyze
-        current_user: Authenticated user (if auth enabled)
-        
-    Returns:
-        Audio analysis results
-    """
-
-    logger.warning(f"[DEPRECATED] /analyze/audio endpoint used, please migrate to /api/v2/analysis/unified/audio: {file.filename}")
-
-    return await analyze_audio_unified(file, current_user)
-
+    # LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
+# All legacy /analyze/* endpoints have been removed to force use of unified endpoints
 
 @app.get("/health")
 async def health_check():

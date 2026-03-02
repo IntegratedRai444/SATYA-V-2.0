@@ -268,8 +268,9 @@ async def analyze_unified_media(
             detail=f"Inference failed: {str(e)}"
         )
 
-@router.post("/analyze/video")
-async def analyze_video_unified(request: Request, data: UnifiedAnalysisRequest):
+# LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
+# @router.post("/analyze/video")
+# async def analyze_video_unified(request: Request, data: UnifiedAnalysisRequest):
     """
     Unified video analysis endpoint - accepts standardized JSON format
     """
@@ -404,8 +405,9 @@ async def analyze_video_unified(request: Request, data: UnifiedAnalysisRequest):
             error=f"Failed to process video: {str(e)}"
         )
 
-@router.post("/analyze/audio")
-async def analyze_audio_unified(request: Request, data: UnifiedAnalysisRequest):
+# LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
+# @router.post("/analyze/audio")
+# async def analyze_audio_unified(request: Request, data: UnifiedAnalysisRequest):
     """
     Unified audio analysis endpoint - accepts standardized JSON format
     """

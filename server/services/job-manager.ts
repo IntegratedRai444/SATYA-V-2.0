@@ -1,10 +1,13 @@
 import { logger } from '../config/logger';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { JOB_TIMEOUTS } from '../config/job-timeouts';
 import webSocketManager from './websocket-manager';
 import { AbortController } from 'abort-controller';
 import { setInterval } from 'timers';
 import { safeJson } from '../utils/result-parser';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 // Track running jobs in memory
 interface RunningJob {
@@ -18,6 +21,7 @@ interface RunningJob {
 
 class JobManager {
   private runningJobs = new Map<string, RunningJob>();
+  private supabase = supabase;
 
   // Add a new job to tracking
   addJob(jobId: string, userId: string, modality: string, abortController?: AbortController): void {
@@ -139,7 +143,7 @@ class JobManager {
         });
         
         // Mark as failed in database
-        const updateResult = await supabase
+        const updateResult = await this.supabase
           .from('tasks')
           .update({ 
             result: safeJson({ status: 'failed', reason: 'timeout' }),
@@ -166,7 +170,7 @@ class JobManager {
 // Create singleton instance
 const jobManager = new JobManager();
 
-// Cleanup stale jobs every 5 minutes
+// Cleanup stale jobs every 1 minute - JOB CLEANUP RELIABILITY: Faster cleanup
 setInterval(async () => {
   await jobManager.cleanup();
 }, JOB_TIMEOUTS.CLEANUP_INTERVAL);

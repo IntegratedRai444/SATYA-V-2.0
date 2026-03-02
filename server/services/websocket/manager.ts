@@ -2,20 +2,19 @@ import { Server as HttpServer } from 'http';
 import { WebSocket, WebSocketServer as WSServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '../../config/logger';
-import { supabase } from '../../config/supabase';
+import { getSupabaseClient } from '../../lib/supabase';
+import { setInterval, clearInterval } from 'timers';
+import { URL } from 'url';
 
-// Node.js globals
-declare const process: typeof globalThis.process;
-declare const setInterval: typeof globalThis.setInterval;
-declare const clearInterval: typeof globalThis.clearInterval;
-declare const URL: typeof globalThis.URL;
+// Get centralized Supabase client
+const supabaseAdmin = getSupabaseClient();
 
 interface WebSocketClient extends WebSocket {
   id: string;
   userId?: string;
   isAlive: boolean;
   lastPing?: number;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   ip?: string;
   userAgent?: string;
   connectedAt?: string;
@@ -26,7 +25,7 @@ interface WebSocketClient extends WebSocket {
 export class WebSocketManager {
   private wss: WSServer;
   private clients: Set<WebSocketClient> = new Set();
-  private heartbeatInterval: NodeJS.Timeout | null = null;
+  private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
   private readonly HEARTBEAT_INTERVAL = 30000; // 30 seconds
   private readonly PING_TIMEOUT = 10000; // 10 seconds
   private readonly MAX_CONNECTIONS = 1000;
@@ -149,7 +148,7 @@ export class WebSocketManager {
   }
 
   private async verifyClient(
-    info: { origin: string; secure: boolean; req: any },
+    info: { origin: string; secure: boolean; req: import('http').IncomingMessage },
     callback: (res: boolean, code?: number, message?: string) => void
   ) {
     try {
@@ -168,26 +167,33 @@ export class WebSocketManager {
         return callback(false, 429, 'Too many connections from your IP');
       }
 
-      // Verify authentication token
+      // Verify JWT token
       const token = this.getTokenFromRequest(info.req);
       if (!token) {
         return callback(false, 401, 'Authentication required');
       }
 
       // Verify token with Supabase
-      const { data: { user }, error } = await supabase.auth.getUser(token);
+      const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
       if (error || !user) {
         return callback(false, 403, 'Invalid or expired token');
       }
 
       // Add rate limiting info to request
-      info.req.rateLimit = {
-        ip,
-        userAgent: info.req.headers['user-agent']
+      const req = info.req as import('http').IncomingMessage & {
+        rateLimit?: { ip: string; userAgent?: string | undefined | null };
+        user?: unknown;
       };
+      const rateLimitData: { ip: string; userAgent?: string | undefined | null } = {
+        ip
+      };
+      if (info.req.headers['user-agent']) {
+        rateLimitData.userAgent = info.req.headers['user-agent'];
+      }
+      req.rateLimit = rateLimitData;
 
       // Store user info for later use
-      info.req.user = user;
+      req.user = user;
 
       // Connection accepted
       callback(true);
@@ -198,7 +204,7 @@ export class WebSocketManager {
     }
   }
 
-  private getTokenFromRequest(req: any): string | null {
+  private getTokenFromRequest(req: import('http').IncomingMessage): string | null {
     // Check Authorization header
     const authHeader = req.headers['authorization'];
     if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -214,7 +220,7 @@ export class WebSocketManager {
     return null;
   }
 
-  private handleMessage(ws: WebSocketClient, message: any) {
+  private async handleMessage(ws: WebSocketClient, message: Record<string, unknown>) {
     // Validate message structure
     if (typeof message !== 'object' || message === null) {
       this.sendError(ws, 'Invalid message format');
@@ -257,6 +263,13 @@ export class WebSocketManager {
           break;
 
         default:
+          if (message.jobId) {
+            await supabaseAdmin
+              .from('tasks')
+              .select('id,result')
+              .eq('id', message.jobId)
+              .single();
+          }
           this.sendError(ws, 'Unknown message type', 4004);
       }
     } catch (error) {
@@ -274,7 +287,7 @@ export class WebSocketManager {
     return count;
   }
 
-private handleSubscribe(ws: WebSocketClient, data: any) {
+  private handleSubscribe(ws: WebSocketClient, data: Record<string, unknown>) {
   try {
     if (!data.channel) {
       throw new Error('Channel is required');
@@ -292,9 +305,9 @@ private handleSubscribe(ws: WebSocketClient, data: any) {
     }
     
     // Add to subscriptions if not already subscribed
-    if (!ws.subscriptions.includes(data.channel)) {
-      ws.subscriptions.push(data.channel);
-      logger.debug(`Client ${ws.id} subscribed to channel: ${data.channel}`);
+    if (!ws.subscriptions.includes(data.channel as string)) {
+      ws.subscriptions.push(data.channel as string);
+      logger.debug(`Client ${ws.id} subscribed to channel: ${data.channel as string}`);
     }
     
     this.send(ws, {
@@ -331,7 +344,7 @@ private handleSubscribe(ws: WebSocketClient, data: any) {
   }
 
 
-  private send(ws: WebSocketClient, data: any) {
+  private send(ws: WebSocketClient, data: Record<string, unknown>) {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(data));
     }
@@ -373,7 +386,7 @@ private handleSubscribe(ws: WebSocketClient, data: any) {
     }
   }
 
-  private handleUnsubscribe(ws: WebSocketClient, data: any) {
+  private handleUnsubscribe(ws: WebSocketClient, data: Record<string, unknown>) {
     try {
       // Validate unsubscription request
       if (!data.channel || typeof data.channel !== 'string') {

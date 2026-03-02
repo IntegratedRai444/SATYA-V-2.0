@@ -1,11 +1,10 @@
 import { EventEmitter } from 'events';
 import * as os from 'os';
-import { setInterval, clearInterval, setImmediate, setTimeout } from 'timers';
-import process from 'process';
+import { setInterval, clearInterval, setImmediate } from 'timers';
 import pythonBridge from './python-http-bridge';
 import { fileProcessor } from './file-processor';
 import { webSocketService } from './websocket/WebSocketManager';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import checkDiskSpace from 'check-disk-space';
 
@@ -181,6 +180,7 @@ class HealthMonitor extends EventEmitter {
         setTimeout(() => reject(new Error('Database query timeout')), 3000)
       );
       
+      const supabase = getSupabaseClient();
       const queryPromise = supabase.from('users').select('id').limit(1);
       
       try {
@@ -253,7 +253,7 @@ class HealthMonitor extends EventEmitter {
   private async checkFileSystem(): Promise<HealthMetrics['fileSystem']> {
     try {
       // Using checkDiskSpace for cross-platform disk space checking
-      const diskSpace = await (checkDiskSpace as any)(process.cwd());
+      const diskSpace = await (checkDiskSpace as unknown as (path: string) => Promise<{ size: number; free: number }>) (process.cwd());
       const total = diskSpace.size;
       const free = diskSpace.free;
       const used = total - free;
@@ -354,7 +354,7 @@ class HealthMonitor extends EventEmitter {
    */
   private async getDiskUsage(): Promise<{ percentage: number; available: number; total: number }> {
     try {
-      const diskSpace = await (checkDiskSpace as any)(process.cwd());
+      const diskSpace = await (checkDiskSpace as unknown as (path: string) => Promise<{ size: number; free: number }>) (process.cwd());
       const total = diskSpace.size;
       const available = diskSpace.free;
       const used = total - available;
@@ -377,7 +377,7 @@ class HealthMonitor extends EventEmitter {
   }
 
   private checkAlerts(metrics: HealthMetrics): void {
-    const alerts: Array<{ type: string; severity: 'warning' | 'critical'; message: string; context: any }> = [];
+    const alerts: Array<{ type: string; severity: 'warning' | 'critical'; message: string; context: Record<string, unknown> }> = [];
 
     // Python server alerts
     if (metrics.pythonServer.status === 'unhealthy') {

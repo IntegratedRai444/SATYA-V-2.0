@@ -1,5 +1,5 @@
 import { logger } from '../config/logger';
-import { supabaseAdmin } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { safeJson } from '../utils/result-parser';
 
 /**
@@ -11,6 +11,10 @@ import { safeJson } from '../utils/result-parser';
  * Jobs are considered stale if they've been in "processing" state for more
  * than 30 minutes without completion.
  */
+
+// Get centralized Supabase client
+const supabaseAdmin = getSupabaseClient();
+
 export async function reconcileStaleJobs(): Promise<void> {
   const STALE_MINUTES = 30;
   const cutoff = new Date(Date.now() - STALE_MINUTES * 60 * 1000);

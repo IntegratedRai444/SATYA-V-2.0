@@ -5,15 +5,17 @@
  * NO MORE DRIFT - THIS IS THE LAW
  */
 
+import { Readable } from 'stream'; // ALIGNMENT FIX: Import Node.js types
+
 // ===== CANONICAL REQUEST CONTRACTS =====
 
 export interface CanonicalUploadRequest {
-  file: Blob;
+  file: Buffer | Readable; // ALIGNMENT FIX: Use Node.js compatible types
   media_type: 'image' | 'video' | 'audio';
 }
 
 export interface CanonicalPythonRequest {
-  file: Blob;
+  file: Buffer | Readable; // ALIGNMENT FIX: Use Node.js compatible types
   job_id: string;
   user_id: string;
   media_type: 'image' | 'video' | 'audio';
@@ -39,7 +41,7 @@ export interface CanonicalNodeResponse {
   success: boolean;
   data?: {
     id: string;
-    type: 'image' | 'video' | 'audio';
+    type: 'image' | 'video' | 'audio' | 'text'; // CONTRACT SYNC: Added text type for unified endpoints
     filename: string;
     result: {
       confidence: number; // 0.0-1.0
@@ -94,8 +96,8 @@ export const CANONICAL_ROUTES = {
   // Frontend → Node
   FRONTEND_UPLOAD: '/api/v2/analysis/unified/{type}',
   
-  // Node → Python  
-  PYTHON_ANALYZE: '/api/v2/analysis/analyze/{media_type}',
+  // Node → Python - CONTRACT SYNC: Matches unified endpoints
+  PYTHON_ANALYZE: '/api/v2/analysis/unified/{media_type}', // DRIFT REMOVED: Updated from /analyze to /unified
   
   // Standardized endpoints
   HISTORY: '/api/v2/analysis/history',
@@ -128,7 +130,7 @@ export class ContractGuard {
     const r = response as Record<string, unknown>;
     return (
       typeof r.success === 'boolean' &&
-      (r.success === false || (r.data && typeof r.data === 'object'))
+      (r.success === false || !!(r.data && typeof r.data === 'object'))
     );
   }
   

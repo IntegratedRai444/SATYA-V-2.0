@@ -1,10 +1,13 @@
-import { supabaseAdmin } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 
 /**
  * One-time migration script to fix JSONB consistency in tasks.result column
  * Converts legacy string values to proper JSON objects
  */
+
+// Get centralized Supabase client
+const supabaseAdmin = getSupabaseClient();
 
 export async function migrateJsonbResults(): Promise<void> {
   // Guard against multiple runs

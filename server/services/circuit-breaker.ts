@@ -196,10 +196,11 @@ class CircuitBreakerRegistry {
 // Export singleton registry
 export const circuitBreakerRegistry = new CircuitBreakerRegistry();
 
+// CIRCUIT BREAKER: Single authoritative resilience layer
 // Export default circuit breaker for Python service
 export const pythonServiceCircuitBreaker = circuitBreakerRegistry.get('python-service', {
   failureThreshold: 3,
-  recoveryTimeout: 30000,        // 30 seconds
+  recoveryTimeout: 1200000,        // 20 minutes (ML operations can take up to 15 min)
   monitoringPeriod: 60000,      // 1 minute
   expectedRecoveryTime: 15000,  // 15 seconds
 });

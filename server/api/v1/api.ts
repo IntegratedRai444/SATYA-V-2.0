@@ -59,7 +59,7 @@ router.put(
   })
 );
 
-// File upload endpoint
+// File upload endpoint - DEPRECATED: Use /api/v2/analysis/unified/*
 router.post(
   '/analyze',
   // Add file validation middleware

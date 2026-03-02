@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import crypto from 'crypto';
 
@@ -40,6 +40,7 @@ export class ApiKeyService {
     try {
       const hashedKey = this.hashKey(apiKey);
       
+      const supabase = getSupabaseClient();
       const { data: result, error } = await supabase
         .from('api_keys')
         .select(`

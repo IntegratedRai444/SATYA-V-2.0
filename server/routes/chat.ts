@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { auditLogger } from '../middleware/audit-logger';
 import { AuthenticatedRequest } from '../types/auth';
 import { logger } from '../config';
@@ -10,6 +10,9 @@ import { config } from 'dotenv';
 
 // Load .env from parent directory
 config({ path: path.join(__dirname, '../.env') });
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 const router = Router();
 

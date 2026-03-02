@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import { performance } from 'perf_hooks';
+import { setInterval } from 'timers';
+import { logger } from '../config/logger';
 
 interface MetricValue {
   value: number;
@@ -147,7 +149,7 @@ class PrometheusMetrics {
       output += `# TYPE ${metric.name} ${metric.type}\n`;
 
       // Add metric values
-      for (const [labelKey, metricValue] of Array.from(metric.values)) {
+      for (const [, metricValue] of Array.from(metric.values)) {
         const labelsStr = metricValue.labels
           ? Object.entries(metricValue.labels)
             .map(([key, value]) => `${key}="${value}"`)
@@ -193,6 +195,8 @@ class PrometheusMetrics {
 
   recordAnalysisComplete(type: string): void {
     this.decrementGauge('analysis_queue_length');
+    // Could add type-specific metrics here in the future
+    void type; // Mark as used to avoid lint warning
   }
 
   recordAnalysisError(type: string, error: string): void {
@@ -229,8 +233,15 @@ class PrometheusMetrics {
 const metrics = new PrometheusMetrics();
 
 // Update system metrics every 30 seconds
-setInterval(() => {
-  metrics.updateSystemMetrics();
+setInterval(async () => {
+try {
+  await metrics.updateSystemMetrics();
+} catch (error) {
+  logger.error('Failed to update system metrics', {
+    error: error instanceof Error ? error.message : 'Unknown error'
+  });
+  // Don't throw - metrics updates are non-critical
+}
 }, 30000);
 
 export default metrics;

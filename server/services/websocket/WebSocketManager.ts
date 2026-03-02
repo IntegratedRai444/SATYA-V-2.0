@@ -110,6 +110,7 @@ class WebSocketManager {
     this.wss = new WebSocketServer({ 
       noServer: true,
       clientTracking: true,
+      path: '/api/v2/dashboard/ws'
     });
 
     // Setup WebSocket upgrade handler

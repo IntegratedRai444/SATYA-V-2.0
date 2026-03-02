@@ -17,7 +17,7 @@ class DatabaseManager:
     """Database connection manager for Python service"""
     
     def __init__(self):
-        self.database_url = os.getenv('DATABASE_URL', 'postgresql://user:pass@localhost/satya')
+        self.database_url = os.getenv('SUPABASE_URL', os.getenv('DATABASE_URL', 'postgresql://user:pass@localhost/satya'))
         self.engine = None
         self.async_engine = None
         self.session_factory = None

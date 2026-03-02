@@ -10,9 +10,13 @@ import { createRequestLogger } from './config/logger';
 import { systemRouter } from './routes/system-health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import { migrateJsonbResults } from './scripts/fixJsonbResults';
+import globalErrorHandlers from './config/global-error-handlers';
 
 // Load environment variables
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+
+// GLOBAL PROMISE SAFETY: Setup global error handlers before server start
+globalErrorHandlers.setup();
 
 const app = express();
 const port = process.env.PORT || 5001;

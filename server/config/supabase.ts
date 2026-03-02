@@ -1,24 +1,79 @@
-import { createClient } from '@supabase/supabase-js';
-import { config } from './environment';
-import { logger } from './logger';
+/**
+ * Supabase Configuration - DEPRECATED
+ * This file is deprecated. Use server/lib/supabase.ts instead.
+ * Keeping for backward compatibility during migration.
+ */
 
-// Use the centralized configuration
+import { config } from './environment';
+import { Request, Response, NextFunction } from 'express';
+import { createClient } from '@supabase/supabase-js';
+
+// Re-export from centralized client with proper typing
+export async function getSupabaseClient() {
+  const { getSupabaseClient: client } = await import('../lib/supabase');
+  return client();
+}
+
+export async function getUserFromJWT(authHeader: string | undefined) {
+  const { getUserFromJWT } = await import('../lib/supabase');
+  return await getUserFromJWT(authHeader);
+}
+
+export async function testSupabaseConnection() {
+  const { testSupabaseConnection } = await import('../lib/supabase');
+  return await testSupabaseConnection();
+}
+
+// Create a direct reference for backward compatibility
+let supabaseAdminInstance: Awaited<ReturnType<typeof getSupabaseClient>> | null = null;
+export async function getSupabaseAdmin() {
+  if (!supabaseAdminInstance) {
+    supabaseAdminInstance = await getSupabaseClient();
+  }
+  return supabaseAdminInstance;
+}
+
+// Legacy export name
+export { getSupabaseAdmin as supabaseAdmin };
+
+// Legacy configuration object
 export const supabaseConfig = {
   url: config.SUPABASE_URL,
   anonKey: config.SUPABASE_ANON_KEY,
   serviceRoleKey: config.SUPABASE_SERVICE_ROLE_KEY,
   jwtSecret: config.SUPABASE_JWT_SECRET,
-  auth: {
-    autoRefreshToken: true,
-    persistSession: false,
-    detectSessionInUrl: false,
-  },
-  db: {
-    schema: 'public',
-  },
 } as const;
 
-// Create Supabase clients
+// Legacy auth verification - re-export from centralized
+export async function verifyAuthHeader(authHeader: string | undefined) {
+  const { getUserFromJWT } = await import('../lib/supabase');
+  const result = await getUserFromJWT(authHeader);
+  return {
+    valid: result.valid,
+    user: result.user,
+    error: result.error
+  };
+}
+
+// Legacy middleware - re-export from centralized
+export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
+  const { getUserFromJWT } = await import('../lib/supabase');
+  const authHeader = req.headers.authorization || req.headers.Authorization as string | undefined;
+  const result = await getUserFromJWT(authHeader);
+  
+  if (!result.valid) {
+    return res.status(401).json({ 
+      success: false, 
+      error: result.error || 'Not authenticated' 
+    });
+  }
+  
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (req as any).user = result.user;
+  next();
+};
+
+// Create a legacy anon client for compatibility (deprecated)
 export const supabase = createClient(
   supabaseConfig.url,
   supabaseConfig.anonKey,
@@ -31,78 +86,15 @@ export const supabase = createClient(
   }
 );
 
-export const supabaseAdmin = createClient(
-  supabaseConfig.url,
-  supabaseConfig.serviceRoleKey,
-  {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-      detectSessionInUrl: false,
-    },
-  }
-);
-
-// Test Supabase connection
-export async function testSupabaseConnection() {
-  try {
-    const { data, error } = await supabase.auth.getSession();
-    
-    if (error) {
-      logger.error('Supabase connection test failed', { error: error.message });
-      return false;
-    }
-    
-    logger.info('✅ Supabase client connected successfully');
-    return true;
-  } catch (error) {
-    logger.error('Supabase connection error', { error });
-    return false;
-  }
-}
-
-// Verify JWT from Authorization header
-export async function verifyAuthHeader(authHeader: string | undefined) {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { valid: false, error: 'Invalid authorization header' };
-  }
-
-  const token = authHeader.split(' ')[1];
-  
-  try {
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error || !user) {
-      return { valid: false, error: error?.message || 'Invalid token' };
-    }
-    
-    return { valid: true, user };
-  } catch (error) {
-    return { valid: false, error: 'Token verification failed' };
-  }
-}
-
-// Middleware to protect routes
-export const requireAuth = async (req: any, res: any, next: any) => {
-  const authHeader = req.headers.authorization || req.headers.Authorization;
-  const { valid, user, error } = await verifyAuthHeader(authHeader);
-  
-  if (!valid) {
-    return res.status(401).json({ 
-      success: false, 
-      error: error || 'Not authenticated' 
-    });
-  }
-  
-  req.user = user;
-  next();
-};
-
+// Legacy export
 export default {
   supabase,
-  supabaseAdmin,
+  get supabaseAdmin() { return getSupabaseClient(); },
   config: supabaseConfig,
-  testConnection: testSupabaseConnection,
+  async testConnection() { 
+    const { testSupabaseConnection } = await import('../lib/supabase');
+    return await testSupabaseConnection(); 
+  },
   verifyAuthHeader,
   requireAuth,
 };

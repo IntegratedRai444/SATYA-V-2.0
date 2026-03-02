@@ -1,13 +1,11 @@
-import axios, {
+import {
   AxiosInstance,
   AxiosRequestConfig,
   AxiosResponse,
   AxiosError,
-  InternalAxiosRequestConfig,
   AxiosPromise
 } from 'axios';
-import { v4 as uuidv4 } from 'uuid';
-import { getAccessToken } from "../auth/getAccessToken"
+import { apiClient } from './client';
 
 type RetryConfig = {
   retries?: number;
@@ -53,206 +51,9 @@ interface PendingRequest {
   reject: (reason?: unknown) => void;
 }
 
-// Removed unused QueuedRequest type
-
 class EnhancedApiClient {
-  private handleRequest = async (config: InternalAxiosRequestConfig): Promise<InternalAxiosRequestConfig> => {
-    const enhancedConfig = config as EnhancedRequestConfig;
-    
-    // Add auth token if available and not skipped
-    if (!enhancedConfig.skipAuth) {
-      const token = await this.getAuthToken();
-      console.log("Enhanced client auth token:", token ? "Bearer [REDACTED]" : "null");
-      
-      if (token) {
-        config.headers = {
-          ...config.headers,
-          'Authorization': `Bearer ${token}`
-        } as any;
-      } else {
-        console.warn("No auth token available for protected request");
-        config.headers = {
-          ...config.headers,
-          'Authorization': null
-        } as any;
-      }
-    }
-
-    // Add request ID for tracking
-    const requestId = uuidv4();
-    config.headers['X-Request-Id'] = requestId;
-
-    return config;
-  };
-
-  private handleRequestError(error: AxiosError): Promise<never> {
-    console.error('[API] Request error:', error.message);
-    return Promise.reject(error);
-  }
-
-  private handleResponse = (response: AxiosResponse): AxiosResponse => {
-    // Clean up pending request
-    const requestId = response.config.headers['X-Request-Id'] as string | undefined;
-    if (requestId) {
-      this.removePendingRequest(requestId);
-    }
-    
-    // Cache GET responses
-    if (response.config.method?.toUpperCase() === 'GET') {
-      const enhancedConfig = response.config as EnhancedRequestConfig;
-      if (enhancedConfig.cache !== false) {
-        const cacheKey = this.generateCacheKey(enhancedConfig);
-        const cacheTtl = typeof enhancedConfig.cache === 'object' 
-          ? enhancedConfig.cache.ttl 
-          : undefined;
-        this.setCache(cacheKey, response.data, cacheTtl);
-      }
-    }
-    
-    return response;
-  };
-
-  private async handleResponseError(error: AxiosError): Promise<never> {
-    if (!error.config) {
-      return Promise.reject(error);
-    }
-
-    const config = error.config as EnhancedRequestConfig;
-    
-    // Clean up pending request
-    const requestId = config.headers?.['X-Request-Id'] as string | undefined;
-    if (requestId) {
-      this.removePendingRequest(requestId);
-    }
-
-    // Handle network errors
-    if (!error.response) {
-      console.error('[API] Network error:', error.message);
-      return Promise.reject(error);
-    }
-
-    const { status } = error.response;
-
-    // Handle 401 Unauthorized (token refresh)
-    if (status === 401) {
-      // Skip if already refreshing or no refresh token
-      if (this.isRefreshing) {
-        return new Promise<never>((resolve, reject) => {
-          this.requestQueue.push({
-            config,
-            resolve: () => {
-              if (config.headers) {
-                config.headers.Authorization = `Bearer ${this.getAuthToken()}`;
-              }
-              this.client.request(config).then(
-                (response) => resolve(response as never),
-                (error) => reject(error)
-              );
-            },
-            reject: (err: AxiosError) => reject(err)
-          });
-        });
-      }
-
-      this.isRefreshing = true;
-
-      try {
-        const newToken = await this.refreshToken();
-        if (newToken) {
-          // Update the original request with the new token
-          if (config.headers) {
-            config.headers.Authorization = `Bearer ${newToken}`;
-          }
-
-          // Retry all queued requests with the new token
-          this.requestQueue.forEach(({ resolve }) => {
-            resolve();
-          });
-
-          // Clear the queue
-          this.requestQueue = [];
-
-          // Retry the original request
-          return this.client.request(config);
-        }
-      } catch (refreshError) {
-        // Token refresh failed, clear auth and redirect to login
-        this.clearAuthTokens();
-        window.location.href = '/login';
-        return Promise.reject(refreshError);
-      } finally {
-        this.isRefreshing = false;
-      }
-    }
-
-    // Handle other error statuses
-    switch (status) {
-      case 400:
-        console.error('[API] Bad Request:', error.response?.data);
-        break;
-      case 403:
-        console.error('[API] Forbidden:', error.response?.data);
-        break;
-      case 404:
-        console.error('[API] Not Found:', config.url);
-        break;
-      case 500:
-        console.error('[API] Server Error:', error.response?.data);
-        break;
-      default:
-        console.error(`[API] Error ${status}:`, error.response?.data);
-    }
-
-    return Promise.reject(error);
-  }
-
-  private removePendingRequest(requestId: string): void {
-    // Find and remove the pending request
-    for (const [key, request] of this.pendingRequests.entries()) {
-      if (request.id === requestId) {
-        this.pendingRequests.delete(key);
-        break;
-      }
-    }
-  }
-
-  private clearAuthTokens(): void {
-    if (typeof document !== 'undefined') {
-      document.cookie = 'satyaai_auth_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
-      document.cookie = 'satyaai_refresh_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
-    }
-  }
-
-  private async getAuthToken(): Promise<string | null> {
-    return await getAccessToken();
-  }
-
-  private refreshToken = async (): Promise<string | null> => {
-    try {
-      const response = await axios.post<{ accessToken: string }>(
-        '/auth/refresh',
-        {},
-        { withCredentials: true }
-      );
-      return response.data.accessToken;
-    } catch (error) {
-      console.error('Failed to refresh token:', error);
-      this.clearAuthTokens();
-      return null;
-    }
-  };
-
-  private request<T = unknown>(config: EnhancedRequestConfig): AxiosPromise<T> {
-    return this.client.request<T>(config);
-  }
-  private client: AxiosInstance;
-  private pendingRequests: Map<string, PendingRequest> = new Map();
-  private requestQueue: Array<{
-    config: EnhancedRequestConfig;
-    resolve: () => void;
-    reject: (error: AxiosError) => void;
-  }> = [];
-  private isRefreshing = false;
+  private pendingRequests = new Map<string, PendingRequest>();
+  private client: AxiosInstance = apiClient;
   private cache: Map<string, { data: unknown; timestamp: number; ttl: number }> = new Map();
   private maxCacheSize: number = 100;
   
@@ -277,33 +78,11 @@ class EnhancedApiClient {
   };
 
   constructor() {
-    const API_BASE_URL = import.meta.env.VITE_API_URL;
+    // Use the existing apiClient from client.ts instead of creating a new one
+    this.client = apiClient;
 
-    if (!API_BASE_URL) {
-      throw new Error('VITE_API_URL environment variable is not set. Please check your .env file');
-    }
-
-    this.client = axios.create({
-      baseURL: API_BASE_URL,
-      timeout: 30000,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Request-Id': uuidv4(),
-      },
-      withCredentials: true
-    });
-
-    // Set up request interceptor
-    this.client.interceptors.request.use(
-      this.handleRequest.bind(this),
-      this.handleRequestError.bind(this)
-    );
-
-    // Set up response interceptor
-    this.client.interceptors.response.use(
-      this.handleResponse.bind(this),
-      this.handleResponseError.bind(this)
-    );
+    // 🔥 CRITICAL FIX: DO NOT add interceptors - apiClient already has them!
+    // Adding more interceptors causes double auth injection and conflicts
 
     // Clean up stale cache entries periodically
     this.setupCacheCleanup();
@@ -324,6 +103,13 @@ class EnhancedApiClient {
   }
 
   /**
+   * Core request method - delegates to apiClient
+   */
+  private request<T = unknown>(config: EnhancedRequestConfig): AxiosPromise<T> {
+    return this.client.request(config);
+  }
+
+  /**
    * Generate a cache key for the request
    */
   private generateCacheKey(config: EnhancedRequestConfig): string {
@@ -339,8 +125,6 @@ class EnhancedApiClient {
     
     return keyParts.join('|');
   }
-
-  
 
   /**
    * Add response to cache
@@ -361,22 +145,6 @@ class EnhancedApiClient {
       ttl
     });
   }
-
-  
-
-  /**
-    };
-    
-    this.pendingRequests.set(cacheKey, pendingRequest);
-    
-    // Set up cleanup when the promise settles
-    promise.finally(() => {
-      this.pendingRequests.delete(cacheKey);
-    });
-    
-    return promise;
-  }
-
 
   // HTTP method implementations
   public get<T = any>(url: string, config?: EnhancedRequestConfig): AxiosPromise<T> {
@@ -476,6 +244,6 @@ class EnhancedApiClient {
 }
 
 // Create and export a singleton instance
-export const apiClient = new EnhancedApiClient();
+export const enhancedApiClient = new EnhancedApiClient();
 
-export default apiClient;
+export default enhancedApiClient;

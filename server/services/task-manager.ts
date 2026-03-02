@@ -1,6 +1,9 @@
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { safeJson } from '../utils/result-parser';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 export interface Task {
   id: string;

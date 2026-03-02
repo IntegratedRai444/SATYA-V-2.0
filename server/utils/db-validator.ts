@@ -3,8 +3,11 @@
  * Validates database tables and columns with safe handling
  */
 
-import { supabase } from '../config/supabase';
+import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
+
+// Get centralized Supabase client
+const supabase = getSupabaseClient();
 
 export interface TableSchema {
   name: string;
