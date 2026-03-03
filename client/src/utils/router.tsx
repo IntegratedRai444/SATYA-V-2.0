@@ -9,19 +9,34 @@ import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 // Lazy load page components with custom loading
 const lazyWithRetry = (componentImport: () => Promise<{ default: React.ComponentType }>) =>
   lazy(async () => {
-    const pageHasAlreadyBeenForceRefreshed = JSON.parse(
-      localStorage.getItem('page-has-been-force-refreshed') || 'false'
-    );
-
     try {
       const component = await componentImport();
-      window.localStorage.setItem('page-has-been-force-refreshed', 'false');
+      // Clear any previous force refresh flag on success
+      try {
+        window.localStorage.setItem('page-has-been-force-refreshed', 'false');
+      } catch (e) {
+        // Ignore localStorage errors
+      }
       return component;
     } catch (error) {
+      // Check if we should force refresh - defer localStorage access
+      let pageHasAlreadyBeenForceRefreshed = false;
+      try {
+        pageHasAlreadyBeenForceRefreshed = JSON.parse(
+          window.localStorage.getItem('page-has-been-force-refreshed') || 'false'
+        );
+      } catch (e) {
+        // Ignore localStorage errors, assume not refreshed
+      }
+
       if (!pageHasAlreadyBeenForceRefreshed) {
         // Assuming that the user is not on the latest version of the application.
         // Let's refresh the page immediately.
-        window.localStorage.setItem('page-has-been-force-refreshed', 'true');
+        try {
+          window.localStorage.setItem('page-has-been-force-refreshed', 'true');
+        } catch (e) {
+          // Ignore localStorage errors
+        }
         window.location.reload();
         // This will never resolve because the page reloads
         return new Promise<{ default: React.ComponentType }>(() => {});

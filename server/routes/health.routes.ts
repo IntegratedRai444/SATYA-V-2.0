@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import { healthController } from '../controllers/health.controller';
 import { checkDatabaseConnection } from '../services/database';
+import { sanitizeInput } from '../middleware/validation';
 
 export const healthRouter = Router();
+
+// Apply input sanitization to all routes
+healthRouter.use(sanitizeInput);
 
 /**
  * @swagger

@@ -54,15 +54,8 @@ interface PendingRequest {
 class EnhancedApiClient {
   private pendingRequests = new Map<string, PendingRequest>();
   private client: AxiosInstance = apiClient;
-  private cache: Map<string, { data: unknown; timestamp: number; ttl: number }> = new Map();
-  private maxCacheSize: number = 100;
+  private cache: Map<string, { data: unknown; timestamp: number; expiry: number }> = new Map();
   
-  private defaultCacheConfig: Required<CacheConfig> = {
-    enabled: true,
-    ttl: 5 * 60 * 1000, // 5 minutes
-    maxSize: 100,
-  };
-
   private metrics: {
     totalRequests: number;
     failedRequests: number;
@@ -95,7 +88,7 @@ class EnhancedApiClient {
     setInterval(() => {
       const now = Date.now();
       for (const [key, entry] of this.cache.entries()) {
-        if (now - entry.timestamp > entry.ttl) {
+        if (now - entry.timestamp > entry.expiry) {
           this.cache.delete(key);
         }
       }
@@ -107,43 +100,6 @@ class EnhancedApiClient {
    */
   private request<T = unknown>(config: EnhancedRequestConfig): AxiosPromise<T> {
     return this.client.request(config);
-  }
-
-  /**
-   * Generate a cache key for the request
-   */
-  private generateCacheKey(config: EnhancedRequestConfig): string {
-    if (config.cacheKey) return config.cacheKey;
-    
-    const { url, method, params, data } = config;
-    const keyParts = [
-      method?.toUpperCase(),
-      url,
-      params ? JSON.stringify(params) : '',
-      data && typeof data === 'object' ? JSON.stringify(data) : data
-    ];
-    
-    return keyParts.join('|');
-  }
-
-  /**
-   * Add response to cache
-   */
-  private setCache<T = unknown>(key: string | undefined, data: T, ttl: number = this.defaultCacheConfig.ttl): void {
-    if (!key) return;
-    // Clean up if cache is too large
-    if (this.cache.size >= this.maxCacheSize) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey) {
-        this.cache.delete(oldestKey);
-      }
-    }
-    
-    this.cache.set(key, {
-      data,
-      timestamp: Date.now(),
-      ttl
-    });
   }
 
   // HTTP method implementations

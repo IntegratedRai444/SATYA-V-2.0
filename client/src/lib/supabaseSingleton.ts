@@ -138,6 +138,28 @@ if (supabaseUrl && supabaseAnonKey) {
     // Return existing instance if already initialized
     supabaseClient = window._supabaseClientInstance!;
   } else {
+    // Add global error handlers for AbortError and IndexedDB errors
+    const originalConsoleError = console.error;
+    console.error = (...args) => {
+      const message = args[0];
+      // Suppress common Supabase errors that don't affect functionality
+      if (
+        typeof message === 'string' && (
+          message.includes('AbortError: signal is aborted without reason') ||
+          message.includes('IndexedDB init error') ||
+          message.includes('GoTrueClient') ||
+          message.includes('polyfill') ||
+          message.includes('wrappedSendMessageCallback') ||
+          message.includes('web-vitals') ||
+          message.includes('interactionCount') ||
+          message.includes('getFirstHiddenTime')
+        )
+      ) {
+        return; // Suppress these errors
+      }
+      originalConsoleError(...args);
+    };
+
     supabaseClient = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,

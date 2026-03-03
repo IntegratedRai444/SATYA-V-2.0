@@ -48,6 +48,7 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
     const reconnectTimeoutRef = useRef<number | null>(null);
     const messageHandlersRef = useRef<Set<(message: WebSocketMessage) => void>>(new Set());
     const isMountedRef = useRef(true);
+    const connectionAttemptedRef = useRef(false); // Prevent double connections in Strict Mode
 
     // Get WebSocket URL with authentication
     const getWebSocketUrl = useCallback(async () => {
@@ -78,21 +79,47 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
     // Handle incoming messages
     const handleMessage = useCallback((event: MessageEvent) => {
         try {
-            const message: WebSocketMessage = JSON.parse(event.data);
+            // Defer JSON parsing to prevent main thread blocking
+            const data = event.data;
+            let parsedMessage: WebSocketMessage;
+            
+            if (typeof data === 'string') {
+                // Use setTimeout to defer parsing
+                setTimeout(() => {
+                    try {
+                        parsedMessage = JSON.parse(data);
+                        
+                        // Call registered handlers
+                        messageHandlersRef.current.forEach(handler => {
+                            try {
+                                handler(parsedMessage);
+                            } catch (error) {
+                                logger.error('Error in message handler', error as Error);
+                            }
+                        });
 
-            // Call registered handlers
-            messageHandlersRef.current.forEach(handler => {
-                try {
-                    handler(message);
-                } catch (error) {
-                    logger.error('Error in message handler', error as Error);
-                }
-            });
+                        // Call option callback
+                        onMessage?.(parsedMessage);
+                    } catch (parseError) {
+                        logger.error('Failed to parse WebSocket message', parseError instanceof Error ? parseError : new Error(String(parseError)));
+                    }
+                }, 0);
+            } else {
+                // Handle non-string data
+                parsedMessage = data as WebSocketMessage;
+                
+                messageHandlersRef.current.forEach(handler => {
+                    try {
+                        handler(parsedMessage);
+                    } catch (error) {
+                        logger.error('Error in message handler', error as Error);
+                    }
+                });
 
-            // Call option callback
-            onMessage?.(message);
+                onMessage?.(parsedMessage);
+            }
         } catch (error) {
-            logger.error('Failed to parse WebSocket message', error as Error);
+            logger.error('Failed to handle WebSocket message', error instanceof Error ? error : new Error(String(error)));
         }
     }, [onMessage]);
 
@@ -270,6 +297,11 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
 
     // Connect to WebSocket
     const connect = useCallback(async () => {
+        // Prevent double connections in React Strict Mode
+        if (connectionAttemptedRef.current) {
+            return;
+        }
+        
         if (wsRef.current?.readyState === WebSocket.OPEN) {
             return;
         }
@@ -277,6 +309,8 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         if (!isMountedRef.current) {
             return;
         }
+
+        connectionAttemptedRef.current = true;
 
         try {
             setConnectionStatus('connecting');
@@ -340,10 +374,11 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
 
         setIsConnected(false);
         setConnectionStatus('disconnected');
-        reconnectCountRef.current = 0;
-    }, []);
+        connectionAttemptedRef.current = false; // Reset for reconnection
+        onDisconnected?.();
+    }, [onDisconnected]);
 
-    // Send message through WebSocket
+    // Send message
     const sendMessage = useCallback((message: unknown) => {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
             try {
@@ -377,15 +412,30 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
     // Auto-connect on mount if enabled
     useEffect(() => {
         if (autoConnect) {
-            // Use setTimeout to avoid synchronous setState
-            const timeoutId = setTimeout(() => {
-                connect().catch((error: Error) => {
-                    logger.error('Auto-connect failed', error);
-                });
-            }, 0);
+            // Defer connection to prevent blocking first paint
+            const scheduleConnection = () => {
+                if (typeof requestIdleCallback !== 'undefined') {
+                    requestIdleCallback(() => {
+                        connect().catch((error: Error) => {
+                            logger.error('Auto-connect failed', error);
+                        });
+                    }, { timeout: 2000 }); // Fallback after 2s
+                } else {
+                    // Fallback for older browsers
+                    setTimeout(() => {
+                        connect().catch((error: Error) => {
+                            logger.error('Auto-connect failed', error);
+                        });
+                    }, 100);
+                }
+            };
+
+            scheduleConnection();
 
             return () => {
-                clearTimeout(timeoutId);
+                if (reconnectTimeoutRef.current) {
+                    clearTimeout(reconnectTimeoutRef.current);
+                }
                 isMountedRef.current = false;
                 disconnect();
             };

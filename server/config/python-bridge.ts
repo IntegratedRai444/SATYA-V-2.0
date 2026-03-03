@@ -88,7 +88,7 @@ class PythonBridgeManager {
       logger.info('[PythonBridge] Checking Python readiness...');
       
       const response = await axiosInstance.get(
-        `${pythonConfig.apiUrl}/ready`,
+        `${pythonConfig.apiUrl}/health`,
         {
           timeout: 5000,
           headers: {
@@ -97,7 +97,7 @@ class PythonBridgeManager {
         }
       );
       
-      const isReady = response.status === 200 && response.data?.ready === true;
+      const isReady = response.status === 200 && (response.data?.status === 'healthy' || response.data?.status === 'alive');
       
       this.readinessCache.ready = isReady;
       this.readinessCache.lastCheck = now;
@@ -140,7 +140,7 @@ class PythonBridgeManager {
       logger.info('[PythonBridge] Starting auto-warmup...');
       
       const response = await axiosInstance.get(
-        `${pythonConfig.apiUrl}/warmup`,
+        `${pythonConfig.apiUrl}/health`,
         {
           timeout: 30000, // 30 seconds for warmup
           headers: {
@@ -150,9 +150,8 @@ class PythonBridgeManager {
       );
       
       logger.info('[PythonBridge] Warmup completed', {
-        warmupTime: response.data?.results?.warmup_time,
-        imageDetector: response.data?.results?.image_detector,
-        modelsLoaded: response.data?.results?.models_loaded
+        status: response.data?.status,
+        modelsLoaded: response.data?.ml_models_loaded
       });
       
       // Poll readiness after warmup

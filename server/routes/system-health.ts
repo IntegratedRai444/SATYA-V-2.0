@@ -4,8 +4,12 @@ import { pythonBridge } from '../services/python-http-bridge';
 import { JOB_TIMEOUTS } from '../config/job-timeouts';
 import { circuitBreaker } from '../config/python-bridge';
 import { getSupabaseClient } from '../lib/supabase';
+import { sanitizeInput } from '../middleware/validation';
 
 const router = Router();
+
+// Apply input sanitization to all routes
+router.use(sanitizeInput);
 
 // System health check endpoint
 router.get('/health', async (req: Request, res: Response) => {
@@ -133,7 +137,6 @@ router.get('/health', async (req: Request, res: Response) => {
 
     // Return appropriate HTTP status
     const statusCode = allHealthy ? 200 : 503;
-    
     res.status(statusCode).json(healthStatus);
     
   } catch (error) {

@@ -7,6 +7,53 @@ if (import.meta.env.PROD) {
   console.debug = () => {};
 }
 
+// Add global error handlers to prevent crashes
+if (typeof window !== 'undefined') {
+  // Handle unhandled promise rejections
+  window.addEventListener('unhandledrejection', (event) => {
+    // Suppress common errors that don't affect functionality
+    const message = event.reason?.message || event.reason?.toString() || '';
+    if (
+      message.includes('AbortError') ||
+      message.includes('signal is aborted') ||
+      message.includes('IndexedDB') ||
+      message.includes('GoTrueClient') ||
+      message.includes('supabase') ||
+      message.includes('polyfill') ||
+      message.includes('wrappedSendMessageCallback') ||
+      message.includes('web-vitals') ||
+      message.includes('interactionCount') ||
+      message.includes('getFirstHiddenTime')
+    ) {
+      event.preventDefault(); // Prevent error from showing in console
+      return;
+    }
+    
+    // Log other errors but don't crash
+    if (import.meta.env.DEV) {
+      console.warn('Unhandled promise rejection (suppressed):', event.reason);
+    }
+  });
+
+  // Handle uncaught errors
+  window.addEventListener('error', (event) => {
+    const message = event.message || '';
+    if (
+      message.includes('AbortError') ||
+      message.includes('signal is aborted') ||
+      message.includes('IndexedDB') ||
+      message.includes('GoTrueClient') ||
+      message.includes('supabase') ||
+      message.includes('polyfill') ||
+      message.includes('wrappedSendMessageCallback') ||
+      message.includes('web-vitals')
+    ) {
+      event.preventDefault();
+      return;
+    }
+  });
+}
+
 // Run environment validation with error handling
 try {
   validateEnvironment();

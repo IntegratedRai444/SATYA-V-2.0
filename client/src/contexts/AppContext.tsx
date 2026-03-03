@@ -36,21 +36,39 @@ type Notification = {
   duration?: number;
 };
 
+// Safe localStorage access helper
+const getLocalStorageItem = (key: string, defaultValue: string): string => {
+  try {
+    return localStorage.getItem(key) || defaultValue;
+  } catch (e) {
+    return defaultValue;
+  }
+};
+
+const getLocalStorageBoolean = (key: string, defaultValue: boolean): boolean => {
+  try {
+    const value = localStorage.getItem(key);
+    return value !== null ? value !== 'false' : defaultValue;
+  } catch (e) {
+    return defaultValue;
+  }
+};
+
 const initialState: AppState = {
-  theme: (localStorage.getItem('theme') as AppState['theme']) || 'system',
+  theme: 'system', // Will be updated in useEffect
   isOnline: navigator.onLine,
   isKeyboardUser: false,
   notifications: [],
   notificationSettings: {
-    email: localStorage.getItem('notification_email') !== 'false',
-    push: localStorage.getItem('notification_push') !== 'false',
-    sound: localStorage.getItem('notification_sound') !== 'false',
+    email: true, // Will be updated in useEffect
+    push: true, // Will be updated in useEffect
+    sound: true, // Will be updated in useEffect
   },
   userPreferences: {
-    language: localStorage.getItem('language') || 'en-US',
-    timezone: localStorage.getItem('timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone,
-    dateFormat: localStorage.getItem('dateFormat') || 'yyyy-MM-dd',
-    timeFormat: (localStorage.getItem('timeFormat') as '12h' | '24h') || '24h',
+    language: 'en-US', // Will be updated in useEffect
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    dateFormat: 'yyyy-MM-dd', // Will be updated in useEffect
+    timeFormat: '24h', // Will be updated in useEffect
   },
 };
 
@@ -104,6 +122,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     },
   });
+
+  // Load localStorage values after mount (prevents freeze)
+  useEffect(() => {
+    // Load theme
+    const savedTheme = getLocalStorageItem('theme', 'system');
+    if (savedTheme && ['light', 'dark', 'system'].includes(savedTheme)) {
+      dispatch({ type: 'SET_THEME', payload: savedTheme as AppState['theme'] });
+    }
+
+    // Load notification settings
+    dispatch({
+      type: 'UPDATE_NOTIFICATION_SETTINGS',
+      payload: {
+        email: getLocalStorageBoolean('notification_email', true),
+        push: getLocalStorageBoolean('notification_push', true),
+        sound: getLocalStorageBoolean('notification_sound', true),
+      }
+    });
+
+    // Load user preferences
+    dispatch({
+      type: 'UPDATE_USER_PREFERENCES',
+      payload: {
+        language: getLocalStorageItem('language', 'en-US'),
+        timezone: getLocalStorageItem('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone),
+        dateFormat: getLocalStorageItem('dateFormat', 'yyyy-MM-dd'),
+        timeFormat: getLocalStorageItem('timeFormat', '24h') as '12h' | '24h',
+      }
+    });
+  }, []);
 
   // Handle online/offline status
   useEffect(() => {

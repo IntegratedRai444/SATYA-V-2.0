@@ -29,12 +29,12 @@ const fetchDashboardStats = async (): Promise<ApiDashboardStats> => {
   }
 };
 
-export const useDashboardStats = () => {
+export const useDashboardStats = (wsConnected: boolean = false) => {
   return useQuery({
     queryKey: ['dashboard-stats'],
     queryFn: fetchDashboardStats,
     staleTime: 5 * 60 * 1000, // 5 minutes
-    refetchInterval: 30 * 1000, // 30 seconds
+    refetchInterval: wsConnected ? false : 30 * 1000, // Disable polling when WebSocket active
     placeholderData: {
       totalAnalyses: 147,
       authenticMedia: 111,

@@ -11,6 +11,7 @@ import { systemRouter } from './routes/system-health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import { migrateJsonbResults } from './scripts/fixJsonbResults';
 import globalErrorHandlers from './config/global-error-handlers';
+import { sanitizeInput } from './middleware/validation';
 
 // Load environment variables
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
@@ -67,6 +68,9 @@ if (process.env.NODE_ENV !== 'production') {
 app.use(cookieParser());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Input sanitization middleware
+app.use(sanitizeInput);
 
 // Request logging middleware
 app.use((req, res, next) => {
@@ -178,25 +182,27 @@ httpServer.listen(Number(port), '0.0.0.0', async () => {
 });
 
 // 🔥 FIX 3 — Graceful shutdown handlers
-const gracefulShutdown = async (signal: string) => {
+function gracefulShutdown(signal: string) {
   console.log(`\n${signal} received - starting graceful shutdown...`);
   
-  try {
-    // Cleanup running jobs
-    console.log('🧹 Cleaning up running jobs...');
-    await cleanupRunningJobs();
-    
-    // Shutdown WebSocket manager
-    console.log('🔌 Shutting down WebSocket manager...');
-    webSocketManager.shutdown();
-    
-    console.log('✅ Graceful shutdown completed');
-    process.exit(0);
-  } catch (error) {
-    console.error('❌ Error during graceful shutdown:', error);
-    process.exit(1);
-  }
-};
+  (async () => {
+    try {
+      // Cleanup running jobs
+      console.log('🧹 Cleaning up running jobs...');
+      await cleanupRunningJobs();
+      
+      // Shutdown WebSocket manager
+      console.log('🔌 Shutting down WebSocket manager...');
+      webSocketManager.shutdown();
+      
+      console.log('✅ Graceful shutdown completed');
+      process.exit(0);
+    } catch (error) {
+      console.error('❌ Error during graceful shutdown:', error);
+      process.exit(1);
+    }
+  })();
+}
 
 // Register shutdown handlers
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

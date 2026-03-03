@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Upload,
   ArrowRight,
@@ -59,6 +59,47 @@ const Dashboard: React.FC = () => {
     }
   }, [signOut, navigate]);
 
+  // State management
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showAnalyzeModal, setShowAnalyzeModal] = useState(false);
+  const [showHowItWorksModal, setShowHowItWorksModal] = useState(false);
+  const [showSystemStatus, setShowSystemStatus] = useState(false);
+  const [currentModelIndex, setCurrentModelIndex] = useState(0);
+  const [isMounted, setIsMounted] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(true);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  // Performance guards for reduced motion and tab visibility
+  useEffect(() => {
+    // Check for reduced motion preference
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mediaQuery.matches);
+    
+    const handleChange = (e: MediaQueryListEvent) => {
+      setPrefersReducedMotion(e.matches);
+    };
+    
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  // Tab visibility detection
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsTabVisible(!document.hidden);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  // Defer animations until after mount
+  useEffect(() => {
+    const timer = setTimeout(() => setIsMounted(true), 100);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Listen for System Status events
   useEffect(() => {
     const handleOpenSystemStatus = () => {
@@ -78,15 +119,6 @@ const Dashboard: React.FC = () => {
       navigate('/dashboard', { replace: true });
     }
   }, [navigate]);
-
-  // State management
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [showAnalyzeModal, setShowAnalyzeModal] = useState(false);
-  const [showHowItWorksModal, setShowHowItWorksModal] = useState(false);
-  const [showSystemStatus, setShowSystemStatus] = useState(false);
-  const [currentModelIndex, setCurrentModelIndex] = useState(0);
   const [progressItems, setProgressItems] = useState<
     Array<{
       fileId: string;
@@ -112,37 +144,60 @@ const Dashboard: React.FC = () => {
   >([]);
 
   // AI Models data for rotation - One-line descriptions only
-  const aiModels = [
+  const aiModels = useMemo(() => [
     {
-      title: "Image Analysis",
-      subtitle: "Xception & EfficientNet face forgery detection",
-      icon: Image
+      name: "XceptionNet Vision",
+      type: "Image Analysis",
+      accuracy: "94.2%",
+      subtitle: "Advanced CNN for image detection",
+      description: "Advanced CNN for image deepfake detection",
+      icon: Camera,
+      color: "from-cyan-400 to-blue-500"
     },
     {
-      title: "Video Analysis", 
-      subtitle: "Temporal CNN + frame consistency checks",
-      icon: Video
+      name: "Temporal Fusion",
+      type: "Video Analysis", 
+      accuracy: "91.8%",
+      subtitle: "3D CNN + LSTM for video analysis",
+      description: "3D CNN + LSTM for video temporal analysis",
+      icon: Video,
+      color: "from-purple-400 to-pink-500"
     },
     {
-      title: "Audio Analysis",
-      subtitle: "CNN-LSTM synthetic voice detection", 
-      icon: Mic
-    },
-    {
-      title: "Text Analysis",
-      subtitle: "RoBERTa-based AI text detection",
-      icon: FileText
+      name: "AudioGuard",
+      type: "Audio Analysis",
+      accuracy: "89.5%", 
+      subtitle: "Spectral analysis for audio detection",
+      description: "Spectral analysis for audio deepfake detection",
+      icon: Mic,
+      color: "from-green-400 to-emerald-500"
     }
-  ];
+  ], []);
 
-  // Rotate models every 15 seconds (reduced frequency)
+  // Memoize handlers to prevent render storms
+  const handleRemoveProgress = useCallback((fileId: string) => {
+    setProgressItems((prev) => prev.filter((item) => item.fileId !== fileId));
+  }, []);
+
+  const handleRefresh = useCallback(() => {
+    window.location.reload();
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut();
+    navigate('/login');
+  }, [signOut, navigate]);
+
+  // Rotate models every 15 seconds (reduced frequency) - only when tab is visible
   useEffect(() => {
+    if (!isTabVisible || prefersReducedMotion) return;
+    
     const interval = setInterval(() => {
       setCurrentModelIndex((prev) => (prev + 1) % aiModels.length);
     }, 15000); // 15 seconds (reduced from 8)
 
     return () => clearInterval(interval);
-  }, [aiModels.length]);
+  }, [aiModels.length, isTabVisible, prefersReducedMotion]);
 
   const { isConnected } = useDashboardWebSocket({
     autoConnect: true,
@@ -155,7 +210,8 @@ const Dashboard: React.FC = () => {
   });
 
   // Dashboard hooks with error handling
-  const statsQuery = useDashboardStats();
+  const { isConnected: wsConnected } = useDashboardWebSocket();
+  const statsQuery = useDashboardStats(wsConnected);
 
   // Handle errors from hooks
   useEffect(() => {
@@ -176,29 +232,6 @@ const Dashboard: React.FC = () => {
       setError(statsQuery.error instanceof Error ? statsQuery.error.message : 'An error occurred');
     }
   }, [statsQuery.isLoading, statsQuery.error]);
-
-  // Handle removing an item from progress
-  const handleRemoveProgress = (fileId: string) => {
-    setProgressItems((prev) => prev.filter((item) => item.fileId !== fileId));
-  };
-
-  // Handle refresh action
-  const handleRefresh = async () => {
-    try {
-      setIsRefreshing(true);
-      setError(null);
-      // Trigger a refresh of all data
-      // Note: You'll need to implement refresh methods in your hooks
-      window.location.reload(); // Simple refresh for now
-    } catch (err) {
-      if (import.meta.env.DEV) {
-        console.error('Refresh failed:', err);
-      }
-      setError('Failed to refresh data. Please try again.');
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
 
   // Handle authentication errors
   useEffect(() => {
@@ -224,14 +257,9 @@ const Dashboard: React.FC = () => {
               variant="ghost"
               size="sm"
               onClick={handleRefresh}
-              disabled={isRefreshing}
               className="ml-4"
             >
-              {isRefreshing ? (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-              ) : (
-                <RefreshCw className="h-4 w-4 mr-2" />
-              )}
+              <RefreshCw className="h-4 w-4 mr-2" />
               Retry
             </Button>
           </AlertDescription>
@@ -278,94 +306,25 @@ const Dashboard: React.FC = () => {
           {/* Background Paths Animation */}
           <DashboardBackground />
           
-          {/* Futuristic Star Background - Enhanced & Visible */}
+          {/* GPU-Friendly Futuristic Background - Premium Performance */}
           <div className="absolute inset-0 overflow-hidden pointer-events-none z-[1]">
-            <div className="absolute inset-0">
-              {/* Primary Star Field - Subtle */}
-              <div className="absolute top-[8%] left-[12%] w-1 h-1 bg-cyan-300/12 rounded-full"></div>
-              <div className="absolute top-[15%] left-[28%] w-0.5 h-0.5 bg-blue-200/8 rounded-full"></div>
-              <div className="absolute top-[6%] left-[45%] w-1 h-1 bg-cyan-200/10 rounded-full"></div>
-              <div className="absolute top-[22%] left-[8%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[18%] left-[38%] w-1 h-1 bg-cyan-300/8 rounded-full"></div>
-              <div className="absolute top-[11%] left-[58%] w-0.5 h-0.5 bg-blue-200/6 rounded-full"></div>
-              <div className="absolute top-[25%] left-[72%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[4%] left-[85%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[32%] left-[18%] w-1 h-1 bg-cyan-300/8 rounded-full"></div>
-              <div className="absolute top-[38%] left-[35%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[28%] left-[62%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[42%] left-[22%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[48%] left-[48%] w-1 h-1 bg-cyan-300/8 rounded-full"></div>
-              <div className="absolute top-[35%] left-[78%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[55%] left-[12%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[52%] left-[32%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[58%] left-[52%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[62%] left-[68%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[68%] left-[25%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[72%] left-[42%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[78%] left-[82%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[82%] left-[15%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[88%] left-[38%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              <div className="absolute top-[92%] left-[58%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[96%] left-[75%] w-1 h-1 bg-cyan-200/8 rounded-full"></div>
-              
-              {/* Secondary Star Layer - Subtle */}
-              <div className="absolute top-[10%] left-[20%] w-0.5 h-0.5 bg-white/6 rounded-full"></div>
-              <div className="absolute top-[25%] left-[15%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[40%] left-[30%] w-0.5 h-0.5 bg-white/5 rounded-full"></div>
-              <div className="absolute top-[55%] left-[45%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[70%] left-[60%] w-0.5 h-0.5 bg-white/5 rounded-full"></div>
-              <div className="absolute top-[85%] left-[75%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[15%] left-[80%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[30%] left-[10%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[45%] left-[70%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[60%] left-[25%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[75%] left-[40%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[90%] left-[55%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[20%] left-[50%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[35%] left-[65%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[50%] left-[80%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[65%] left-[15%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[80%] left-[30%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[95%] left-[45%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[12%] left-[35%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[27%] left-[55%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[42%] left-[75%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[57%] left-[20%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[72%] left-[40%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[87%] left-[60%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[18%] left-[85%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[33%] left-[25%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[48%] left-[45%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[63%] left-[65%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[78%] left-[85%] w-0.5 h-0.5 bg-white/3 rounded-full"></div>
-              <div className="absolute top-[93%] left-[15%] w-0.5 h-0.5 bg-white/4 rounded-full"></div>
-              <div className="absolute top-[45%] left-[45%] w-0.5 h-0.5 bg-cyan-300/6 rounded-full"></div>
-              <div className="absolute top-[52%] left-[68%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[58%] left-[85%] w-0.5 h-0.5 bg-cyan-300/6 rounded-full"></div>
-              <div className="absolute top-[65%] left-[55%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[72%] left-[78%] w-0.5 h-0.5 bg-cyan-300/6 rounded-full"></div>
-              <div className="absolute top-[78%] left-[25%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[85%] left-[65%] w-0.5 h-0.5 bg-cyan-300/6 rounded-full"></div>
-              <div className="absolute top-[92%] left-[88%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              <div className="absolute top-[98%] left-[75%] w-0.5 h-0.5 bg-blue-300/6 rounded-full"></div>
-              
-              {/* Enhanced Minimal Streaks - Subtle */}
-              <div className="absolute top-[12%] left-[15%] w-10 h-px bg-gradient-to-r from-transparent via-cyan-400/6 to-transparent transform rotate-12"></div>
-              <div className="absolute top-[28%] left-[52%] w-8 h-px bg-gradient-to-r from-transparent via-blue-300/4 to-transparent transform -rotate-6"></div>
-              <div className="absolute top-[45%] left-[25%] w-12 h-px bg-gradient-to-r from-transparent via-cyan-300/5 to-transparent transform rotate-8"></div>
-              <div className="absolute top-[67%] left-[68%] w-10 h-px bg-gradient-to-r from-transparent via-blue-400/4 to-transparent transform -rotate-15"></div>
-              <div className="absolute top-[83%] left-[35%] w-9 h-px bg-gradient-to-r from-transparent via-cyan-300/3 to-transparent transform rotate-5"></div>
-              
-              {/* Distant Star Field - Enhanced Visibility */}
-              <div className="absolute top-[5%] left-[20%] w-0.5 h-0.5 bg-cyan-100/8 rounded-full"></div>
-              <div className="absolute top-[17%] left-[35%] w-0.5 h-0.5 bg-blue-100/6 rounded-full"></div>
-              <div className="absolute top-[31%] left-[48%] w-0.5 h-0.5 bg-cyan-100/8 rounded-full"></div>
-              <div className="absolute top-[43%] left-[65%] w-0.5 h-0.5 bg-blue-100/6 rounded-full"></div>
-              <div className="absolute top-[57%] left-[18%] w-0.5 h-0.5 bg-cyan-100/8 rounded-full"></div>
-              <div className="absolute top-[69%] left-[82%] w-0.5 h-0.5 bg-blue-100/6 rounded-full"></div>
-              <div className="absolute top-[79%] left-[28%] w-0.5 h-0.5 bg-cyan-100/8 rounded-full"></div>
-              <div className="absolute top-[91%] left-[55%] w-0.5 h-0.5 bg-blue-100/6 rounded-full"></div>
-            </div>
+            {/* Multi-layer gradient background - GPU accelerated */}
+            <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-blue-900/20 to-slate-950" />
+            
+            {/* Subtle animated gradient overlay - only after mount and with performance guards */}
+            {isMounted && isTabVisible && !prefersReducedMotion && (
+              <div className="absolute inset-0 opacity-30">
+                <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/5 via-blue-500/5 to-purple-500/5 animate-pulse" style={{ animationDuration: '8s' }} />
+              </div>
+            )}
+            
+            {/* Glow effects using CSS instead of DOM nodes */}
+            <div className="absolute top-0 left-0 w-96 h-96 bg-cyan-400/5 rounded-full blur-3xl" />
+            <div className="absolute bottom-0 right-0 w-96 h-96 bg-blue-400/5 rounded-full blur-3xl" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-purple-400/3 rounded-full blur-3xl" />
+            
+            {/* Subtle noise texture for premium feel */}
+            <div className="absolute inset-0 opacity-[0.02] bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMDAiIGhlaWdodD0iMzAwIj48ZmlsdGVyIGlkPSJhIj48ZmVUdXJidWxlbmNlIGJhc2VGcmVxdWVuY3k9Ii43NSIgbnVtT2N0YXZlcz0iMTAiIHNlZWQ9IjUiLz48L2ZpbHRlcj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWx0ZXI9InVybCgjYSkiIG9wYWNpdHk9Ii4wNSIvPjwvc3ZnPg==')] bg-repeat" />
           </div>
           
           <div className="grid grid-cols-[1.2fr_320px] gap-16 relative z-10 items-center">
@@ -728,12 +687,8 @@ const Dashboard: React.FC = () => {
         <div className="mb-8">
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-xl font-semibold">Analysis in Progress</h2>
-            <Button variant="outline" size="sm" onClick={handleRefresh} disabled={isRefreshing}>
-              {isRefreshing ? (
-                <Loader className="h-4 w-4 animate-spin mr-2" />
-              ) : (
-                <RefreshCw className="h-4 w-4 mr-2" />
-              )}
+            <Button variant="outline" size="sm" onClick={handleRefresh}>
+              <RefreshCw className="h-4 w-4 mr-2" />
               Refresh
             </Button>
           </div>
@@ -887,21 +842,14 @@ const Dashboard: React.FC = () => {
               <Activity className="w-5 h-5 text-gray-400" />
               Detection Activity
             </h3>
-            <div className="h-64 flex items-end justify-between gap-1">
-              {[
-                15, 22, 28, 35, 30, 38, 33, 42, 38, 45, 40, 48, 44, 52, 48, 55, 50, 58, 54, 60, 56,
-                62, 58, 65, 60, 68, 63, 70, 65, 72, 68, 75, 70, 78, 72, 80, 75, 82, 78, 85, 80, 88,
-                82, 90, 85, 92, 88, 95, 90, 98,
-              ].map((height, i) => (
+            <div className="flex items-end justify-center gap-1 h-20">
+              {[15, 22, 28, 35, 30, 38, 33, 42, 38, 45, 40, 48, 44, 52, 48, 55, 50, 58, 54, 60].map((height, i) => (
                 <div
                   key={i}
                   className={`flex-1 rounded-t-sm transition-all cursor-pointer ${
-                    i === 16
-                      ? 'bg-cyan-400 shadow-lg shadow-cyan-400/50'
-                      : 'bg-cyan-600/50 hover:bg-cyan-500/70'
+                    i % 3 === 0 ? 'bg-cyan-400' : i % 3 === 1 ? 'bg-blue-400' : 'bg-purple-400'
                   }`}
                   style={{ height: `${height}%` }}
-                  title={i === 16 ? '16 Alerts' : `${i} detections`}
                 />
               ))}
             </div>

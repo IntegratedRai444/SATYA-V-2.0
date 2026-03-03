@@ -245,11 +245,6 @@ function showErrorToUser(message: string): void {
   `;
 }
 
-// Run validation when this module is imported
-if (typeof window !== 'undefined') {
-  validateEnvironment();
-}
-
 // Export a type-safe environment configuration object
 export const env = new Proxy({} as EnvConfig, {
   get(_, prop: string) {

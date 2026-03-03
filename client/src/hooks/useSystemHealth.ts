@@ -79,10 +79,14 @@ export const useSystemHealth = () => {
     }
   }, []);
 
-  // Health check disabled - no polling to prevent retry cascades
+  // Health check deferred to prevent startup burst
   useEffect(() => {
-    // Only check health once on mount, no polling
-    checkSystemHealth();
+    // Defer health check to avoid blocking initial render
+    const timer = setTimeout(() => {
+      checkSystemHealth();
+    }, 2000); // 2 second delay
+
+    return () => clearTimeout(timer);
   }, [checkSystemHealth]);
 
   // Update inference metrics (would come from actual analysis data)
