@@ -6,6 +6,7 @@ const axiosInstance = require('axios');
 
 // Node.js globals for TypeScript
 declare const setInterval: (callback: () => void, ms: number) => NodeJS.Timeout;
+declare const clearInterval: (intervalId: NodeJS.Timeout) => void;
 declare const NodeJS: {
   Timeout: unknown;
 };
@@ -60,17 +61,29 @@ class PythonBridgeManager {
     }
   }
   
+  private readinessInterval: NodeJS.Timeout | null = null;
+
   /**
    * 🔥 PRODUCTION: Background readiness polling
    */
   private startReadinessPolling(): void {
-    setInterval(async () => {
+    this.readinessInterval = setInterval(async () => {
       try {
         await this.checkReadiness();
       } catch (error) {
         logger.warn('[PythonBridge] Readiness poll failed:', error);
       }
     }, 20000); // Poll every 20 seconds
+  }
+
+  /**
+   * 🔥 CRITICAL FIX: Clean up intervals to prevent memory leaks
+   */
+  public cleanup(): void {
+    if (this.readinessInterval) {
+      clearInterval(this.readinessInterval);
+      this.readinessInterval = null;
+    }
   }
   
   /**

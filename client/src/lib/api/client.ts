@@ -400,7 +400,29 @@ const processBatch = async () => {
   }
 };
 
-setInterval(processBatch, batchInterval);
+// 🔥 CRITICAL FIX: Memory leak prevention - store interval reference
+let batchIntervalId: NodeJS.Timeout;
+
+// Start batching with cleanup mechanism
+const startBatching = () => {
+  batchIntervalId = setInterval(processBatch, batchInterval);
+};
+
+// Cleanup function to prevent memory leaks
+const cleanupBatching = () => {
+  if (batchIntervalId) {
+    clearInterval(batchIntervalId);
+    batchIntervalId = null as any;
+  }
+};
+
+// Start batching
+startBatching();
+
+// Add cleanup on page unload to prevent memory leaks
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', cleanupBatching);
+}
 
 // Request interceptor for batching
 apiClient.interceptors.request.use(

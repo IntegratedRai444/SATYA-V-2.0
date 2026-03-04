@@ -1,20 +1,47 @@
 """
-Authentication Middleware - DISABLED
-Python service is now stateless - auth handled by Node gateway only.
+Authentication Middleware - Validates Bearer token from Node gateway
+Python service validates internal API key for security
 """
 
+import os
 import logging
-from typing import Dict, Any
+from fastapi import HTTPException, Header
+from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# Python service is stateless - no auth validation
-# All authentication handled by Node gateway for security and consistency
+# Expected API key from environment
+INTERNAL_API_KEY = os.getenv('INTERNAL_API_KEY', 'python-service-api-key-set-in-env')
 
-def get_current_user() -> Dict[str, Any]:
-    """No auth validation - Python is stateless"""
-    logger.warning("Auth validation disabled - Python service is stateless")
-    return {"id": "stateless", "email": "stateless@ml.service"}
+def get_current_user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
+    """Validate Bearer token from Node gateway"""
+    if not authorization:
+        logger.error("❌ No authorization header provided")
+        raise HTTPException(
+            status_code=401, 
+            detail="Authorization header required"
+        )
+    
+    # Expected format: "Bearer <token>"
+    if not authorization.startswith("Bearer "):
+        logger.error("❌ Invalid authorization format")
+        raise HTTPException(
+            status_code=401, 
+            detail="Invalid authorization format. Expected: 'Bearer <token>'"
+        )
+    
+    token = authorization.split(" ")[1]
+    
+    # Validate token
+    if token != INTERNAL_API_KEY:
+        logger.error(f"❌ Invalid token provided: {token[:10]}...")
+        raise HTTPException(
+            status_code=401, 
+            detail="Invalid authentication token"
+        )
+    
+    logger.debug("✅ Authentication validated successfully")
+    return {"id": "authenticated", "email": "node-gateway@ml.service"}
 
-# Export placeholder for compatibility
+# Export for compatibility
 __all__ = ['get_current_user']

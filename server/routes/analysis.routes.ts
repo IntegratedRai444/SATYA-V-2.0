@@ -15,7 +15,7 @@ import { incrementConcurrentJobs, decrementConcurrentJobs, analysisRateLimit } f
 import { createFallbackMiddleware } from '../middleware/fallback-middleware';
 import { recordJobStart } from './system-metrics';
 import { ContractGuard } from '../types/canonical-contracts';
-import { normalizePythonError } from '../normalizers/python-response-normalizer';
+import { normalizePythonError, normalizePythonResponse } from '../normalizers/python-response-normalizer';
 import { logger } from '../config/logger';
 
 // Type definitions
@@ -101,6 +101,20 @@ router.post('/analysis/unified/:type',
         });
       }
 
+      // Validate file type
+      if (!ALLOWED_MIME_TYPES[type].includes(file.mimetype)) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
+          requestId: correlationId,
+          details: {
+            receivedType: file.mimetype,
+            allowedTypes: ALLOWED_MIME_TYPES[type],
+            analysisType: type
+          }
+        });
+      }
+
       // Validate file size
       if (file.size > MAX_FILE_SIZE) {
         return res.status(413).json({
@@ -132,6 +146,10 @@ router.post('/analysis/unified/:type',
           requestId: correlationId
         }
       });
+
+      if (!job?.id) {
+        throw new Error('Task creation succeeded but no valid job ID returned');
+      }
 
       logger.info('[JOB_CREATION] Success', {
         requestId: correlationId,
@@ -176,7 +194,7 @@ router.post('/analysis/unified/:type',
             }
           }, timeout);
 
-          // Forward to Python service
+          // Forward to Python service with retry logic
           const formData = new FormData();
           formData.append('file', file.buffer, {
             filename: file.originalname,
@@ -186,35 +204,96 @@ router.post('/analysis/unified/:type',
           formData.append('userId', userId || 'anonymous');
           formData.append('type', type);
 
-          const pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, formData, {
-            headers: {
-              'x-user-id': userId || 'anonymous',
-              'x-request-id': correlationId,
-              'x-job-id': job.id
-            },
-            timeout
-          });
+          interface PythonResponse {
+            status: number;
+            data?: any;
+            error?: string;
+          }
+
+          let pythonResponse: PythonResponse | null = null;
+          let retryCount = 0;
+          const maxRetries = 3;
+          
+          while (retryCount < maxRetries) {
+            try {
+              pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, formData, {
+                headers: {
+                  'x-user-id': userId || 'anonymous',
+                  'x-request-id': correlationId,
+                  'x-job-id': job.id
+                },
+                timeout
+              });
+              
+              // If successful, break retry loop
+              if (pythonResponse?.status === 200) {
+                break;
+              }
+              
+            } catch (error) {
+              retryCount++;
+              logger.warn(`[PYTHON_RETRY] Attempt ${retryCount} failed for job ${job.id}`, {
+                error: error instanceof Error ? error.message : 'Unknown error',
+                retryCount,
+                maxRetries
+              });
+              
+              // If last retry, rethrow error
+              if (retryCount >= maxRetries) {
+                throw error;
+              }
+              
+              // Wait before retry (exponential backoff)
+              const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 5000);
+              await new Promise(resolve => setTimeout(resolve, delay));
+            }
+          }
+
+          // Validate response exists after retries
+          if (!pythonResponse) {
+            throw new Error('Failed to get response from Python service after retries');
+          }
 
           // Clear timeout
           if (inferenceTimeout) {
             clearTimeout(inferenceTimeout);
           }
 
-          // Validate response
-          ContractGuard.assertValidNodeResponse(pythonResponse);
+          // Normalize Python response before validation
+          try {
+            const normalizedResponse = normalizePythonResponse(pythonResponse.data);
+            ContractGuard.assertValidNodeResponse(normalizedResponse);
 
-          // Update task with results
-          await updateTask(job.id, {
-            result: {
-              status: 'completed',
-              ...pythonResponse.data
-            },
-            confidence_score: pythonResponse.data?.confidence || 0
-          });
+            // Update task with normalized results first
+            await updateTask(job.id, {
+              result: {
+                status: 'completed',
+                ...normalizedResponse.data
+              },
+              confidence_score: normalizedResponse.data?.confidence || 0
+            });
 
-          // Send completion event
-          if (userId) {
-            webSocketManager.sendJobUpdate(userId, job.id, 'completed', 100, 'Analysis completed');
+            // Send completion event after database update
+            if (userId) {
+              webSocketManager.sendJobUpdate(userId, job.id, 'completed', 100, 'Analysis completed');
+            }
+
+          } catch (validationError) {
+            logger.error('[VALIDATION_ERROR] Python response validation failed', {
+              jobId: job.id,
+              error: validationError instanceof Error ? validationError.message : 'Unknown validation error',
+              pythonResponseData: pythonResponse.data
+            });
+            
+            // Mark task as failed due to validation error
+            await failTask(job.id, `Response validation failed: ${validationError instanceof Error ? validationError.message : 'Unknown error'}`);
+            
+            // Send error event
+            if (userId) {
+              webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, 'Analysis response validation failed');
+            }
+            
+            throw validationError;
           }
 
           // Remove from manager
@@ -226,46 +305,96 @@ router.post('/analysis/unified/:type',
             clearTimeout(inferenceTimeout);
           }
 
-          // Handle error
+          // Handle error with better context
           const normalizedError = normalizePythonError(error);
           logger.error('[JOB_ERROR]', {
             jobId: job.id,
             error: normalizedError.message,
-            correlationId
+            errorCode: normalizedError.code,
+            correlationId,
+            pythonServiceStatus: pythonBridge.getStatus()
           });
 
-          // Mark task as failed
-          await failTask(job.id, normalizedError.message);
+          // Check if Python service is down
+          if (normalizedError.code === 'PYTHON_DOWN' || normalizedError.code === 'NETWORK_ERROR') {
+            logger.error('[PYTHON_SERVICE_DOWN] Python service is not reachable', {
+              jobId: job.id,
+              error: normalizedError.message
+            });
+            
+            // Mark task as failed with specific message
+            await failTask(job.id, 'Python AI service is temporarily unavailable. Please try again later.');
+            
+            // Send specific error event
+            if (userId) {
+              webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, 'AI service temporarily unavailable');
+            }
+          } else {
+            // Generic error handling
+            await failTask(job.id, normalizedError.message);
 
-          // Send error event
-          if (userId) {
-            webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, normalizedError.message);
+            // Send error event
+            if (userId) {
+              webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, normalizedError.message);
+            }
           }
 
           // Remove from manager
           jobManager.removeJob(job.id);
         } finally {
-          // Decrement concurrent job counter
+          // Always decrement concurrent job counter
           if (req.user?.id) {
-            decrementConcurrentJobs(req.user.id);
+            try {
+              decrementConcurrentJobs(req.user.id);
+            } catch (counterError) {
+              logger.error('[COUNTER_ERROR] Failed to decrement concurrent job counter', {
+                userId: req.user.id,
+                jobId: job.id,
+                error: counterError instanceof Error ? counterError.message : 'Unknown error'
+              });
+            }
           }
         }
       });
 
     } catch (error) {
+      // Ensure we decrement counter even on main route errors
+      if (req.user?.id) {
+        try {
+          decrementConcurrentJobs(req.user.id);
+        } catch (counterError) {
+          logger.error('[COUNTER_ERROR] Failed to decrement concurrent job counter on main error', {
+            userId: req.user.id,
+            error: counterError instanceof Error ? counterError.message : 'Unknown error'
+          });
+        }
+      }
+
       logger.error('[ANALYSIS_ERROR]', {
         error: error instanceof Error ? error.message : 'Unknown error',
-        requestId: correlationId
+        stack: error instanceof Error ? error.stack : undefined,
+        requestId: correlationId,
+        userId,
+        analysisType: type,
+        fileName: file?.originalname
       });
 
-      return res.status(500).json({
+      // Return appropriate error response
+      const statusCode = error instanceof Error && error.message.includes('File too large') ? 413 :
+                        error instanceof Error && error.message.includes('Invalid file type') ? 400 :
+                        error instanceof Error && error.message.includes('Invalid analysis type') ? 400 : 500;
+
+      res.status(statusCode).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Analysis failed',
-        requestId: correlationId
+        error: error instanceof Error ? error.message : 'Unknown analysis error',
+        requestId: correlationId,
+        details: statusCode >= 500 ? {
+          userMessage: 'An internal error occurred during analysis. Please try again later.',
+          errorCode: 'ANALYSIS_FAILED'
+        } : undefined
       });
     }
-  }
-);
+});
 
 // Health check endpoint
 router.get('/health', (req: Request, res: Response) => {

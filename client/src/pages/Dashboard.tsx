@@ -20,7 +20,6 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
-  Loader,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
@@ -182,11 +181,6 @@ const Dashboard: React.FC = () => {
   const handleRefresh = useCallback(() => {
     window.location.reload();
   }, []);
-
-  const handleSignOut = useCallback(async () => {
-    await signOut();
-    navigate('/login');
-  }, [signOut, navigate]);
 
   // Rotate models every 15 seconds (reduced frequency) - only when tab is visible
   useEffect(() => {
@@ -437,7 +431,7 @@ const Dashboard: React.FC = () => {
                           {/* Enhanced Model Title */}
                           <div className="space-y-3 text-center w-full">
                             <h3 className="text-lg font-semibold text-white tracking-tight">
-                              {model.title}
+                              {model.name}
                             </h3>
                             <p className="text-sm text-cyan-200/80 leading-relaxed text-center font-medium">
                               {model.subtitle}

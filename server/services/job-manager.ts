@@ -135,18 +135,19 @@ class JobManager {
         this.runningJobs.delete(jobId);
       }
       
-      // Timeout jobs running too long
-      if (job.status === 'running' && (now - job.startTime > JOB_TIMEOUTS.MAX_PROCESSING_TIME)) {
-        logger.warn(`Timing out job: ${jobId}`, { 
+      // Timeout jobs running too long (backup timeout only)
+      if (job.status === 'running' && (now - job.startTime > JOB_TIMEOUTS.MAX_PROCESSING_TIME * 1.5)) {
+        logger.warn(`BACKUP TIMEOUT: Job ${jobId} exceeded maximum processing time`, { 
           processingTime: now - job.startTime,
+          maxTime: JOB_TIMEOUTS.MAX_PROCESSING_TIME,
           status: job.status 
         });
         
-        // Mark as failed in database
+        // Mark as failed in database (backup only)
         const updateResult = await this.supabase
           .from('tasks')
           .update({ 
-            result: safeJson({ status: 'failed', reason: 'timeout' }),
+            result: safeJson({ status: 'failed', reason: 'backup_timeout', processing_time: now - job.startTime }),
             confidence_score: 0,
             updated_at: new Date().toISOString()
           })
@@ -155,12 +156,12 @@ class JobManager {
         if (updateResult.error) {
           logger.error(`Failed to update timed out job ${jobId}:`, updateResult.error);
         } else {
-          // Send WebSocket notification for timeout
-          webSocketManager.sendJobFailed(job.userId, jobId, 'Job timed out after maximum processing time');
+          // Send WebSocket notification for backup timeout
+          webSocketManager.sendJobFailed(job.userId, jobId, 'Job timed out (backup timeout)');
           
           // Remove from tracking
           this.runningJobs.delete(jobId);
-          logger.info(`Job ${jobId} marked as failed due to timeout`);
+          logger.info(`Job ${jobId} marked as failed due to backup timeout`);
         }
       }
     }

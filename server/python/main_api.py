@@ -62,7 +62,7 @@ if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-from config import Settings
+from config import settings
 
 # Import authentication middleware for compatibility
 try:
@@ -74,7 +74,6 @@ except ImportError as e:
     MIDDLEWARE_AVAILABLE = False
 
 try:
-    settings = Settings()
     logger.info("✅ Configuration loaded successfully")
 except Exception as e:
     logger.error(f"❌ Failed to load configuration: {e}")
@@ -2575,24 +2574,18 @@ if __name__ == "__main__":
 
     import uvicorn
 
-
-    from config import settings
-
+    logger.info("🚀 Starting SatyaAI Python ML Service...")
+    logger.info(f"📍 Host: {settings.HOST}")
+    logger.info(f"🌐 Port: {settings.PORT}")
+    logger.info(f"🔧 Environment: {settings.APP_ENV}")
     
     uvicorn.run(
-
         "main_api:app",
-
         host=settings.HOST,
-
         port=settings.PORT,
-
         reload=settings.APP_ENV == "development",
-
         log_level="info",
-
         access_log=True,
-
     )
 
 

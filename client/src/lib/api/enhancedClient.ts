@@ -81,11 +81,13 @@ class EnhancedApiClient {
     this.setupCacheCleanup();
   }
 
+  private cacheCleanupInterval: NodeJS.Timeout | null = null;
+
   /**
    * Set up periodic cache cleanup
    */
   private setupCacheCleanup(): void {
-    setInterval(() => {
+    this.cacheCleanupInterval = setInterval(() => {
       const now = Date.now();
       for (const [key, entry] of this.cache.entries()) {
         if (now - entry.timestamp > entry.expiry) {
@@ -93,6 +95,16 @@ class EnhancedApiClient {
         }
       }
     }, 60 * 1000); // Check every minute
+  }
+
+  /**
+   * Clean up intervals to prevent memory leaks
+   */
+  public cleanup(): void {
+    if (this.cacheCleanupInterval) {
+      clearInterval(this.cacheCleanupInterval);
+      this.cacheCleanupInterval = null;
+    }
   }
 
   /**
