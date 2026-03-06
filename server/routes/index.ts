@@ -13,6 +13,10 @@ import { createApiError } from '../middleware/api-version';
 import { requireAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 
+interface ExtendedRequest extends Request {
+  id?: string;
+}
+
 const router = Router();
 
 // Health check route (unversioned)
@@ -95,8 +99,7 @@ router.get('/', (req: Request, res: Response) => {
 // REMOVED: Legacy redirect logic - Frontend must use canonical routes directly
 
 // 404 handler for API routes (must be after all other routes)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.use('/api', (req: any, res: Response) => {
+router.use('/api', (req: ExtendedRequest, res: Response) => {
   res.status(404).json({
     error: {
       code: 'NOT_FOUND',
@@ -109,8 +112,7 @@ router.use('/api', (req: any, res: Response) => {
 });
 
 // 404 handler for all other routes (must be the last route)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.use((req: any, res: Response) => {
+router.use((req: Request, res: Response) => {
   res.status(404).send(`
     <!DOCTYPE html>
     <html>

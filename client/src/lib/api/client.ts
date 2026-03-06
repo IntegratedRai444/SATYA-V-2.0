@@ -91,7 +91,7 @@ const pendingRequests = new Map<string, Promise<AxiosResponse>>();
 
 // Helpers
 const generateCacheKey = (config: RequestConfig): string => {
-  const { method, url, params, data } = config;
+  const { method = 'GET', url = '', params, data } = config;
   const serializedParams = params ? JSON.stringify(params) : '';
   const serializedData = data ? (typeof data === 'string' ? data : JSON.stringify(data)) : '';
   return `${method}:${url}:${serializedParams}:${serializedData}`;
@@ -147,7 +147,7 @@ const createAxiosInstance = (baseURL: string): AxiosInstance => {
     },
     withCredentials: true,
     signal: createCancellableSource().signal,
-    validateStatus: (status) => status >= 200 && status < 300
+    validateStatus: (status: number) => status >= 200 && status < 300
   });
 
   return instance;
@@ -227,7 +227,7 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
 
       return config;
     },
-    (error) => {
+    (error: any) => {
       logError(error, 'request_error');
       return Promise.reject(error);
     }
@@ -235,7 +235,7 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
 
   // Response interceptor for caching and error handling
   instance.interceptors.response.use(
-    (response) => {
+    (response: any) => {
       const { config } = response;
       const requestConfig = config as RequestConfig;
       const { cacheKey, startTime } = requestConfig.metadata || {};
@@ -249,7 +249,7 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
       // Removed noisy request logging for production
       
       // Cache successful GET responses
-      if (requestConfig.method?.toUpperCase() === 'GET' && response.status === 200 && cacheKey) {
+      if ((requestConfig.method?.toUpperCase() === 'GET') && response.status === 200 && cacheKey) {
         setCachedResponse(cacheKey, response, requestConfig.cacheTtl);
       }
       
@@ -260,7 +260,7 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
       
       return response;
     },
-    async (error) => {
+    async (error: any) => {
       const { config } = error;
       const requestConfig = config as RequestConfig;
       const { retryCount = 0, retryConfig = {} } = requestConfig;
@@ -301,7 +301,7 @@ const createEnhancedAxiosInstance = (baseURL: string): AxiosInstance => {
 };
 
 // Create unified API client instance
-const apiClient = createEnhancedAxiosInstance(import.meta.env.VITE_API_URL);
+const apiClient = createEnhancedAxiosInstance((import.meta as any).env?.VITE_API_URL || 'http://localhost:5001');
 
 // Function to set the auth service reference (kept for backward compatibility)
 export const setAuthService = () => {
@@ -405,7 +405,7 @@ let batchIntervalId: NodeJS.Timeout;
 
 // Start batching with cleanup mechanism
 const startBatching = () => {
-  batchIntervalId = setInterval(processBatch, batchInterval);
+  batchIntervalId = setInterval(processBatch, batchInterval) as unknown as NodeJS.Timeout;
 };
 
 // Cleanup function to prevent memory leaks
@@ -490,7 +490,7 @@ apiClient.interceptors.request.use(
     
     return requestConfig;
   },
-  (error) => {
+  (error: any) => {
     logError(new Error(`Request interceptor error: ${error.message}`), 'request_interceptor');
     return Promise.reject({
       code: 'REQUEST_ERROR',
@@ -570,8 +570,8 @@ apiClient.interceptors.response.use(
     }
 
     // Skip refresh for login/register endpoints
-    if (originalRequest.url?.includes('/auth/login') || 
-        originalRequest.url?.includes('/auth/register')) {
+    if ((originalRequest.url?.includes('/auth/login')) || 
+        (originalRequest.url?.includes('/auth/register'))) {
       return Promise.reject(axiosError);
     }
 
@@ -582,8 +582,8 @@ apiClient.interceptors.response.use(
       const accessToken = await refreshTokenWithQueue();
       
       // Update the authorization header
-      originalRequest.headers = originalRequest.headers || {};
-      originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+      (originalRequest.headers as any) = (originalRequest.headers as any) || {};
+      (originalRequest.headers as any).Authorization = `Bearer ${accessToken}`;
       
       // Retry the original request
       return apiClient(originalRequest);
@@ -592,12 +592,12 @@ apiClient.interceptors.response.use(
       if (refreshError instanceof Error) {
         logError(refreshError, 'auth.refresh_token', {
           requestId,
-          url: originalRequest?.url,
+          url: (originalRequest as any)?.url,
         });
       } else {
         logError(new Error(String(refreshError)), 'auth.refresh_token', {
           requestId,
-          url: originalRequest?.url,
+          url: (originalRequest as any)?.url,
         });
       }
       console.error('Session expired. Please log in again.');

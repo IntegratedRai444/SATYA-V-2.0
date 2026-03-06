@@ -109,7 +109,7 @@ export function validateEnvironment(): void {
 
   const errors: string[] = [];
   const warnings: string[] = [];
-  const env = import.meta.env;
+  const env = (import.meta as any).env;
 
   // Check for missing required variables
   Object.entries(ENV_CONFIG).forEach(([key, config]) => {

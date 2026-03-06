@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-import express, { type Request, type Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { createServer } from 'http';
 import path from 'path';
 import cookieParser from 'cookie-parser';
@@ -130,7 +130,7 @@ app.use('/api/v2', routes);
 app.use('/system', systemRouter);
 
 // Error handling middleware (must be last)
-app.use((err: Error, req: Request, res: Response) => {
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   console.error('Unhandled error:', err);
   console.error('Error details:', {
     message: err.message,
@@ -140,6 +140,12 @@ app.use((err: Error, req: Request, res: Response) => {
     // Don't log entire request body for security
     headers: req.headers
   });
+  
+  // Check if res is valid
+  if (!res || typeof res.status !== 'function') {
+    console.error('Invalid response object in error handler');
+    return;
+  }
   
   res.status(500).json({
     success: false,

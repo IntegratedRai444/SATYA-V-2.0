@@ -2,7 +2,7 @@
 import { validateEnvironment } from './lib/config/validate-env';
 
 // Production console guard - silence all console.log in production
-if (import.meta.env.PROD) {
+if ((import.meta as any).env?.PROD) {
   console.log = () => {};
   console.debug = () => {};
 }
@@ -30,7 +30,7 @@ if (typeof window !== 'undefined') {
     }
     
     // Log other errors but don't crash
-    if (import.meta.env.DEV) {
+    if ((import.meta as any).env?.DEV) {
       console.warn('Unhandled promise rejection (suppressed):', event.reason);
     }
   });
@@ -58,7 +58,7 @@ if (typeof window !== 'undefined') {
 try {
   validateEnvironment();
 } catch (error) {
-  if (import.meta.env.DEV) {
+  if ((import.meta as any).env?.DEV) {
     console.error('Environment validation failed:', error);
   }
   // Continue anyway for development
@@ -74,6 +74,7 @@ import { NotificationProvider } from '@/contexts/NotificationContext';
 import { RealtimeProvider } from '@/contexts/RealtimeContext';
 import { BatchProcessingProvider } from '@/contexts/BatchProcessingContext';
 import { RouterProvider } from 'react-router-dom';
+import { createBrowserRouter } from 'react-router-dom';
 import { router } from './utils/router';
 import React from 'react';
 // import { PerformanceMonitor, MemoryMonitor } from './utils/performanceOptimizer';
@@ -126,22 +127,22 @@ root.render(
   <StrictMode>
     <SentryErrorBoundary fallback={FallbackComponent}>
       <HelmetProvider>
-      <QueryClientProvider client={queryClient}>
-        <SimpleThemeProvider>
-          <NotificationProvider>
-            <AppProvider>
-              {/* 6. RealtimeProvider - Real-time updates and WebSocket management */}
-              <RealtimeProvider>
-                {/* 7. BatchProcessingProvider - Batch operation management */}
-                <BatchProcessingProvider>
-                  <RouterProvider router={router} />
-                </BatchProcessingProvider>
-              </RealtimeProvider>
-            </AppProvider>
-          </NotificationProvider>
-        </SimpleThemeProvider>
-      </QueryClientProvider>
-    </HelmetProvider>
+        <QueryClientProvider client={queryClient}>
+          <SimpleThemeProvider>
+            <NotificationProvider>
+              <AppProvider>
+                {/* 6. RealtimeProvider - Real-time updates and WebSocket management */}
+                <RealtimeProvider>
+                  <BatchProcessingProvider>
+                    <RouterProvider router={router}>
+                    </RouterProvider>
+                  </BatchProcessingProvider>
+                </RealtimeProvider>
+              </AppProvider>
+            </NotificationProvider>
+          </SimpleThemeProvider>
+        </QueryClientProvider>
+      </HelmetProvider>
     </SentryErrorBoundary>
   </StrictMode>
 );
@@ -151,7 +152,7 @@ root.render(
 // PerformanceMonitor.measure('app-initialization', 'app-init-start', 'app-init-end');
 
 // Log memory usage in development
-if (import.meta.env.DEV) {
+if ((import.meta as any).env?.DEV) {
   setTimeout(() => {
     // MemoryMonitor.logMemoryUsage('Initial Load');
     // logger.debug('Performance Metrics', PerformanceMonitor.getMetrics());
