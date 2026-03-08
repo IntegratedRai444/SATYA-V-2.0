@@ -42,7 +42,7 @@ export function normalizePythonResponse(pythonResponse: unknown): CanonicalNodeR
       filename: `analysis_${response.media_type}_${Date.now()}.${getFileExtension(response.media_type)}`,
       result: {
         confidence,
-        is_deepfake: isDeepfake,
+        isAuthentic: !isDeepfake, // FIXED: Changed from is_deepfake to isAuthentic for frontend compatibility
         model_name: (response.metadata?.model_name as string) || 'unified_detector',
         model_version: (response.metadata?.model_version as string) || '1.0',
         summary: {

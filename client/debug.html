@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SatyaAI - Debug Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .test-section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .success { background-color: #d4edda; color: #155724; }
+        .error { background-color: #f8d7da; color: #721c24; }
+        .warning { background-color: #fff3cd; color: #856404; }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #0056b3; }
+        .log {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-family: monospace;
+            white-space: pre-wrap;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 SatyaAI Debug Test Page</h1>
+    <p>This page helps identify why the main application is hanging.</p>
+    
+    <div class="test-section">
+        <h2>📊 Service Connectivity Tests</h2>
+        <button onclick="testBackend()">Test Backend (5001)</button>
+        <button onclick="testPython()">Test Python ML (8000)</button>
+        <button onclick="testAll()">Test All Services</button>
+        <div id="service-status"></div>
+    </div>
+    
+    <div class="test-section">
+        <h2>🔧 Environment Check</h2>
+        <button onclick="checkEnvironment()">Check Environment</button>
+        <div id="env-status"></div>
+    </div>
+    
+    <div class="test-section">
+        <h2>🌐 Network Diagnostics</h2>
+        <button onclick="testNetwork()">Test Network</button>
+        <div id="network-status"></div>
+    </div>
+    
+    <div class="test-section">
+        <h2>📝 Test Logs</h2>
+        <div id="test-log" class="log"></div>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <script>
+        function log(message, type = 'info') {
+            const logDiv = document.getElementById('test-log');
+            const timestamp = new Date().toLocaleTimeString();
+            const className = type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success';
+            logDiv.innerHTML += `<div class="status ${className}">[${timestamp}] ${message}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function updateStatus(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            const className = type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success';
+            element.innerHTML = `<div class="status ${className}">${message}</div>`;
+        }
+
+        async function testBackend() {
+            log('Testing Backend API (http://localhost:5001)...');
+            try {
+                const response = await fetch('http://localhost:5001/api/v2/health');
+                if (response.ok) {
+                    const data = await response.json();
+                    updateStatus('service-status', `✅ Backend: ${data.status} (Database: ${data.checks?.database})`, 'success');
+                    log(`Backend responded: ${JSON.stringify(data, null, 2)}`);
+                } else {
+                    updateStatus('service-status', `❌ Backend: HTTP ${response.status}`, 'error');
+                    log(`Backend error: HTTP ${response.status}`);
+                }
+            } catch (error) {
+                updateStatus('service-status', `❌ Backend: ${error.message}`, 'error');
+                log(`Backend failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testPython() {
+            log('Testing Python ML Service (http://localhost:8000)...');
+            try {
+                const response = await fetch('http://localhost:8000/health');
+                if (response.ok) {
+                    const data = await response.json();
+                    updateStatus('service-status', `✅ Python ML: ${data.status} (ML Available: ${data.ml_available})`, 'success');
+                    log(`Python ML responded: ${JSON.stringify(data, null, 2)}`);
+                } else {
+                    updateStatus('service-status', `❌ Python ML: HTTP ${response.status}`, 'error');
+                    log(`Python ML error: HTTP ${response.status}`);
+                }
+            } catch (error) {
+                updateStatus('service-status', `❌ Python ML: ${error.message}`, 'error');
+                log(`Python ML failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testAll() {
+            log('Testing all services...');
+            await testBackend();
+            await new Promise(resolve => setTimeout(resolve, 500));
+            await testPython();
+        }
+
+        function checkEnvironment() {
+            log('Checking environment variables...');
+            const envVars = [
+                'VITE_API_URL',
+                'VITE_AUTH_API_URL', 
+                'VITE_ANALYSIS_API_URL',
+                'VITE_WS_URL',
+                'VITE_SUPABASE_URL'
+            ];
+
+            let missing = [];
+            let found = [];
+
+            envVars.forEach(varName => {
+                if (import.meta.env[varName]) {
+                    found.push(`${varName}: ${import.meta.env[varName]}`);
+                } else {
+                    missing.push(varName);
+                }
+            });
+
+            if (missing.length === 0) {
+                updateStatus('env-status', '✅ All required environment variables found', 'success');
+                log('Environment variables: ' + found.join(', '));
+            } else {
+                updateStatus('env-status', `❌ Missing: ${missing.join(', ')}`, 'error');
+                log('Missing environment variables: ' + missing.join(', '), 'error');
+            }
+        }
+
+        async function testNetwork() {
+            log('Testing network connectivity...');
+            try {
+                // Test same-origin request
+                const response = await fetch('/api/v2/health');
+                if (response.ok) {
+                    updateStatus('network-status', '✅ Proxy working: Backend accessible via /api', 'success');
+                    log('Proxy test successful - can reach backend through /api');
+                } else {
+                    updateStatus('network-status', `❌ Proxy issue: HTTP ${response.status}`, 'error');
+                    log(`Proxy test failed: HTTP ${response.status}`, 'error');
+                }
+            } catch (error) {
+                updateStatus('network-status', `❌ Network: ${error.message}`, 'error');
+                log(`Network test failed: ${error.message}`, 'error');
+            }
+        }
+
+        function clearLog() {
+            document.getElementById('test-log').innerHTML = '';
+        }
+
+        // Auto-run tests on page load
+        window.addEventListener('load', () => {
+            log('Debug page loaded successfully');
+            checkEnvironment();
+        });
+    </script>
+</body>
+</html>

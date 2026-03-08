@@ -348,7 +348,8 @@ router.get('/conversation/:id', auditLogger('sensitive_data_access', 'chat_conve
       });
     }
 
-    const history = await getConversationMessages(id);
+    // FIXED: Ensure id is a string
+    const history = await getConversationMessages(Array.isArray(id) ? id[0] : id);
     
     const messages = history.map((msg, index) => ({
       id: `${id}-${index}`,

@@ -45,14 +45,14 @@ export interface CanonicalNodeResponse {
     filename: string;
     result: {
       confidence: number; // 0.0-1.0
-      is_deepfake: boolean;
+      isAuthentic: boolean; // FIXED: Changed from is_deepfake to isAuthentic for frontend compatibility
       model_name?: string;
       model_version?: string;
       summary?: Record<string, unknown>;
     };
     timestamp: string;
-    isDeepfake: boolean;
-    confidence: number;
+    isDeepfake: boolean; // Kept for backward compatibility
+    confidence: number; // Kept for backward compatibility
     status: 'completed' | 'processing' | 'failed';
   };
   error?: CanonicalError;
@@ -64,6 +64,9 @@ export interface CanonicalError {
   code: string;
   message: string;
   details?: unknown;
+  statusCode?: number;
+  timestamp?: string;
+  requestId?: string;
 }
 
 export interface CanonicalErrorResponse {
@@ -71,33 +74,110 @@ export interface CanonicalErrorResponse {
   error: CanonicalError;
 }
 
+// ===== STANDARDIZED ERROR RESPONSES =====
+
+export const STANDARD_ERRORS = {
+  // Authentication errors
+  UNAUTHORIZED: {
+    code: 'UNAUTHORIZED',
+    message: 'Authentication required',
+    statusCode: 401
+  },
+  FORBIDDEN: {
+    code: 'FORBIDDEN',
+    message: 'Access denied',
+    statusCode: 403
+  },
+  TOKEN_EXPIRED: {
+    code: 'TOKEN_EXPIRED',
+    message: 'Session expired. Please log in again.',
+    statusCode: 401
+  },
+  
+  // Validation errors
+  VALIDATION_ERROR: {
+    code: 'VALIDATION_ERROR',
+    message: 'Invalid request data',
+    statusCode: 400
+  },
+  INVALID_FILE_TYPE: {
+    code: 'INVALID_FILE_TYPE',
+    message: 'Unsupported file type',
+    statusCode: 400
+  },
+  FILE_TOO_LARGE: {
+    code: 'FILE_TOO_LARGE',
+    message: 'File size exceeds maximum limit',
+    statusCode: 413
+  },
+  
+  // Rate limiting
+  RATE_LIMIT_EXCEEDED: {
+    code: 'RATE_LIMIT_EXCEEDED',
+    message: 'Too many requests. Please try again later.',
+    statusCode: 429
+  },
+  
+  // Service errors
+  SERVICE_UNAVAILABLE: {
+    code: 'SERVICE_UNAVAILABLE',
+    message: 'Service temporarily unavailable',
+    statusCode: 503
+  },
+  ANALYSIS_TIMEOUT: {
+    code: 'ANALYSIS_TIMEOUT',
+    message: 'Analysis request timed out',
+    statusCode: 504
+  },
+  PYTHON_SERVICE_DOWN: {
+    code: 'PYTHON_SERVICE_DOWN',
+    message: 'AI service temporarily unavailable',
+    statusCode: 503
+  },
+  
+  // Generic errors
+  INTERNAL_ERROR: {
+    code: 'INTERNAL_ERROR',
+    message: 'Internal server error',
+    statusCode: 500
+  },
+  NOT_FOUND: {
+    code: 'NOT_FOUND',
+    message: 'Resource not found',
+    statusCode: 404
+  }
+} as const;
+
 // ===== CANONICAL HEADER CONTRACTS =====
 
 export interface CanonicalHeaders {
   Authorization: string;
-  'X-Request-ID': string; // UPPERCASE ID - STANDARDIZED
-  'X-User-ID': string;
-  'X-User-Email': string;
+  'x-request-id': string; // FIXED: Use lowercase to match HTTP standards
+  'x-user-id': string;
+  'x-user-email': string;
 }
 
 // ===== CANONICAL TIMEOUT CONTRACTS =====
 
 export const CANONICAL_TIMEOUTS = {
-  FRONTEND_ANALYSIS: 10 * 60 * 1000, // 10 minutes
+  FRONTEND_ANALYSIS: 15 * 60 * 1000, // 15 minutes - ALIGNED with backend
   NODE_BRIDGE: 15 * 60 * 1000, // 15 minutes
   PYTHON_ML: 15 * 60 * 1000, // 15 minutes
-  FRONTEND_UPLOAD: 2 * 60 * 1000, // 2 minutes
+  FRONTEND_UPLOAD: 5 * 60 * 1000, // 5 minutes - ALIGNED for uploads
   FRONTEND_GET: 30 * 1000, // 30 seconds
+  IMAGE_INFERENCE: 5 * 60 * 1000, // 5 minutes - ALIGNED with backend
+  VIDEO_INFERENCE: 15 * 60 * 1000, // 15 minutes - ALIGNED with backend
+  AUDIO_INFERENCE: 10 * 60 * 1000, // 10 minutes - ALIGNED with backend
 } as const;
 
 // ===== CANONICAL ROUTE CONTRACTS =====
 
 export const CANONICAL_ROUTES = {
-  // Frontend → Node
-  FRONTEND_UPLOAD: '/api/v2/analysis/unified/{type}',
+  // Frontend → Node - FIXED: Use Express parameter syntax
+  FRONTEND_UPLOAD: '/api/v2/analysis/unified/:type',
   
   // Node → Python - CONTRACT SYNC: Matches unified endpoints
-  PYTHON_ANALYZE: '/api/v2/analysis/unified/{media_type}', // DRIFT REMOVED: Updated from /analyze to /unified
+  PYTHON_ANALYZE: '/api/v2/analysis/unified/:media_type', // DRIFT REMOVED: Updated from /analyze to /unified
   
   // Standardized endpoints
   HISTORY: '/api/v2/analysis/history',

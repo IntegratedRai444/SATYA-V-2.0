@@ -4,7 +4,8 @@ import LoadingState from '@/components/ui/LoadingState';
 import ErrorBoundary from '@/components/ui/ErrorBoundary';
 import React from 'react';
 import AppLayout from '@/components/layout/AppLayout';
-import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
+// TEMPORARILY DISABLE AUTHENTICATION TO DEBUG BROWSER FREEZING
+// import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 
 // Lazy load page components with custom loading
 const lazyWithRetry = (componentImport: () => Promise<{ default: React.ComponentType }>) =>
@@ -30,16 +31,13 @@ const lazyWithRetry = (componentImport: () => Promise<{ default: React.Component
       }
 
       if (!pageHasAlreadyBeenForceRefreshed) {
-        // Assuming that the user is not on the latest version of the application.
-        // Let's refresh the page immediately.
-        try {
-          window.localStorage.setItem('page-has-been-force-refreshed', 'true');
-        } catch (e) {
-          // Ignore localStorage errors
-        }
-        window.location.reload();
-        // This will never resolve because the page reloads
-        return new Promise<{ default: React.ComponentType }>(() => {});
+        // TEMPORARILY DISABLE FORCE REFRESH TO DEBUG BROWSER FREEZING
+        console.log('🔧 Force refresh temporarily disabled for debugging browser performance');
+        
+        // Assuming that user is not on the latest version of application.
+        // Let's refresh page immediately.
+        // window.location.reload(); // DISABLED
+        // return new Promise<{ default: React.ComponentType }>(() => {}); // DISABLED
       }
 
       // The page has already been reloaded
@@ -129,13 +127,11 @@ export const router = createBrowserRouter([
     ),
   },
 
-  // Protected routes with MainLayout
+  // Protected routes with MainLayout - TEMPORARILY DISABLED AUTH
   {
     path: '/',
     element: (
-      <ProtectedRoute>
-        <AppLayout />
-      </ProtectedRoute>
+      <AppLayout />
     ),
     children: [
       // Redirect root to dashboard

@@ -4,8 +4,8 @@ import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 
 function FloatingPaths({ position }: { position: number }) {
-    // Reduced from 36 to 6 paths for 83% performance improvement
-    const paths = Array.from({ length: 6 }, (_, i) => ({
+    // Further reduced from 6 to 3 paths for maximum performance
+    const paths = Array.from({ length: 3 }, (_, i) => ({
         id: i,
         d: `M-${380 - i * 30 * position} -${189 + i * 20}C${
             380 - i * 30 * position
@@ -16,7 +16,7 @@ function FloatingPaths({ position }: { position: number }) {
         } ${875 - i * 20} ${684 - i * 30 * position} ${875 - i * 20}`,
         color: `rgba(15,23,42,${0.05 + i * 0.02})`,
         width: 0.5 + i * 0.05,
-        duration: 15 + (i * 2), // Reduced duration for less CPU load
+        duration: 8 + (i * 1), // Further reduced duration for minimal CPU load
     }));
 
     return (
@@ -41,7 +41,7 @@ function FloatingPaths({ position }: { position: number }) {
                         }}
                         transition={{
                             duration: path.duration,
-                            repeat: Number.POSITIVE_INFINITY,
+                            repeat: 3, // Changed from Infinity to limit iterations
                             ease: "linear",
                         }}
                     />
@@ -62,7 +62,6 @@ export function BackgroundPaths({
         <div className="relative min-h-screen w-full flex items-center justify-center overflow-hidden bg-white dark:bg-neutral-950">
             <div className="absolute inset-0">
                 <FloatingPaths position={1} />
-                <FloatingPaths position={-1} />
             </div>
 
             <div className="relative z-10 container mx-auto px-4 md:px-6 text-center">

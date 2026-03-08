@@ -13,9 +13,12 @@ const fetchDashboardStats = async (): Promise<ApiDashboardStats> => {
     if (error instanceof Error && (
       error.message.includes('Network Error') ||
       error.message.includes('ERR_CONNECTION_REFUSED') ||
-      error.message.includes('ERR_CONNECTION_RESET')
+      error.message.includes('ERR_CONNECTION_RESET') ||
+      error.message.includes('timeout') ||
+      error.message.includes('ECONNREFUSED')
     )) {
       console.warn('Backend services not available - using mock data');
+      throw new Error('Backend services unavailable. Please ensure the backend servers are running.');
     }
     
     // Return enhanced default data to prevent crashes
@@ -35,6 +38,14 @@ export const useDashboardStats = (wsConnected: boolean = false) => {
     queryFn: fetchDashboardStats,
     staleTime: 5 * 60 * 1000, // 5 minutes
     refetchInterval: wsConnected ? false : 30 * 1000, // Disable polling when WebSocket active
+    retry: (failureCount, error) => {
+      // Don't retry if backend services are unavailable
+      if (error instanceof Error && error.message.includes('Backend services unavailable')) {
+        return false;
+      }
+      return failureCount < 2; // Only retry twice for other errors
+    },
+    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
     placeholderData: {
       totalAnalyses: 147,
       authenticMedia: 111,

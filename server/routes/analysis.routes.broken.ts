@@ -541,7 +541,8 @@ router.post(
                 await updateAnalysisJobWithResults(job.id, {
                   status: 'completed',
                   confidence: normalizedResponse.data?.result?.confidence || 0,
-                  is_deepfake: normalizedResponse.data?.result?.is_deepfake || false,
+                  // FIXED: Use isAuthentic instead of is_deepfake
+                  is_deepfake: !(normalizedResponse.data?.result?.isAuthentic || false),
                   model_name: normalizedResponse.data?.result?.model_name || '',
                   model_version: normalizedResponse.data?.result?.model_version || '',
                   analysis_data: normalizedResponse.data?.result?.summary || {},
@@ -568,7 +569,8 @@ router.post(
                     data: {
                       status: 'completed',
                       confidence: normalizedResponse.data?.result?.confidence,
-                      is_deepfake: normalizedResponse.data?.result?.is_deepfake,
+                      // FIXED: Use isAuthentic instead of is_deepfake
+                      is_deepfake: !(normalizedResponse.data?.result?.isAuthentic || false),
                       model_name: normalizedResponse.data?.result?.model_name || '',
                       model_version: normalizedResponse.data?.result?.model_version || ''
                     }
@@ -1503,7 +1505,8 @@ router.post(
 
 // POST /api/v2/analysis/jobs/:jobId/cancel - Cancel a running job
 router.post('/jobs/:jobId/cancel', validateJobId, async (req: AuthenticatedRequest, res: Response) => {
-  const { jobId } = req.params;
+  // FIXED: Ensure jobId and userId are strings
+  const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
   const userId = req.user?.id;
   const requestId = req.locals?.requestId || `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
@@ -1522,7 +1525,9 @@ router.post('/jobs/:jobId/cancel', validateJobId, async (req: AuthenticatedReque
     }
 
     // Attempt to cancel job through job manager
-    const cancelled = await jobManager.cancelJob(jobId, userId);
+    // FIXED: Ensure userId is a string for cancelJob
+    const finalUserId = Array.isArray(userId) ? userId[0] : userId;
+    const cancelled = await jobManager.cancelJob(jobId, finalUserId);
 
     if (!cancelled) {
       // Job might not exist or belong to user

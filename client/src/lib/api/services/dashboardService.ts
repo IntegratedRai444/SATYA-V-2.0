@@ -32,15 +32,18 @@ class DashboardService extends BaseService {
   }
 
   async getDashboardStats(): Promise<ApiDashboardStats> {
-    return this.get<ApiDashboardStats>('/dashboard/stats');
+    const response = await this.get<{ success: boolean; data: ApiDashboardStats }>('/dashboard/stats');
+    return response.data;
   }
 
   async getUserAnalytics(): Promise<unknown> {
-    return this.get<unknown>('/dashboard/analytics');
+    const response = await this.get<{ success: boolean; analytics: unknown }>('/dashboard/analytics');
+    return response.analytics;
   }
 
   async getAnalysisHistory(params?: { limit?: number }): Promise<unknown> {
-    return this.get<unknown>('/history', params);
+    const response = await this.get<{ success: boolean; data: unknown }>('/history', params);
+    return response.data;
   }
 }
 

@@ -203,9 +203,15 @@ class SentinelAgent:
         Lazy loading - models loaded only when first requested.
         """
         self.config = config or {}
-        # Enable GPU by default if available (with DLL error handling)
+        
+        # PERFORMANCE FIX: Optimize PyTorch for inference
         try:
             import torch
+            torch.set_num_threads(1)  # Reduce CPU threads to 1
+            torch.set_grad_enabled(False)  # Disable gradients globally
+            torch.backends.cudnn.benchmark = False  # Disable cuDNN benchmark
+            torch.backends.cudnn.deterministic = True  # Deterministic behavior
+            
             gpu_available = torch.cuda.is_available()
             if gpu_available:
                 # Test CUDA device to catch DLL issues
@@ -235,6 +241,11 @@ class SentinelAgent:
         # Use detector singleton to prevent multiple initialization
         from services.detector_singleton import get_detector_singleton
         self.detector_singleton = get_detector_singleton()
+        
+        # Initialize detector references for direct access
+        self.image_detector = None
+        self.video_detector = None
+        self.audio_detector = None
         
         # Set up analysis handlers for available detectors (check lazily)
         self.analysis_handlers = {}

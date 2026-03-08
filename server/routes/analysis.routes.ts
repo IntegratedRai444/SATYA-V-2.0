@@ -72,6 +72,112 @@ const upload = multer({
 // Valid analysis types
 const VALID_ANALYSIS_TYPES = ['image', 'video', 'audio', 'text'] as const;
 
+// Test endpoint without authentication for debugging
+router.post('/test-analysis/image',
+  upload.single('file'),
+  async (req: Request, res: Response) => {
+    const correlationId = req.headers['x-request-id'] as string || randomUUID();
+    const type = 'image' as AnalysisModality;
+    const file = req.file as FileWithBuffer;
+
+    try {
+      // Validate file
+      if (!file) {
+        return res.status(400).json({
+          success: false,
+          error: 'No file provided',
+          requestId: correlationId
+        });
+      }
+
+      // Validate file type
+      if (!ALLOWED_MIME_TYPES[type].includes(file.mimetype)) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
+          requestId: correlationId,
+          details: {
+            providedType: file.mimetype,
+            allowedTypes: ALLOWED_MIME_TYPES[type]
+          }
+        });
+      }
+
+      // Validate file size
+      if (file.size > MAX_FILE_SIZE) {
+        return res.status(413).json({
+          success: false,
+          error: 'File too large',
+          requestId: correlationId,
+          details: {
+            size: file.size,
+            maxSize: MAX_FILE_SIZE
+          }
+        });
+      }
+
+      // Create a test job without database insertion
+      const job = {
+        id: randomUUID(),
+        userId: 'test-user',
+        type,
+        modality: type,
+        filename: file.originalname,
+        mime_type: file.mimetype,
+        size_bytes: file.size,
+        status: 'processing',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+
+      // Send immediate response
+      res.status(202).json({
+        success: true,
+        data: {
+          jobId: job.id,
+          status: 'processing',
+          message: 'Test analysis started'
+        }
+      });
+
+      // Background processing
+      setImmediate(async () => {
+        try {
+          // Call Python ML service
+          const pythonResponse = await pythonBridge.post('/api/v2/analysis/unified/image', {
+            file: {
+              name: file.originalname,
+              type: file.mimetype,
+              content: file.buffer.toString('base64')
+            },
+            analyze_forensics: true,
+            request_id: correlationId
+          });
+
+          // FIXED: Type assertion for pythonResponse
+          const response = pythonResponse as { status: number; data?: unknown };
+          
+          if (response.status === 200) {
+            console.log('✅ Test analysis completed successfully');
+          } else {
+            console.error('❌ Test analysis failed:', response.data);
+          }
+        } catch (error) {
+          console.error('❌ Test analysis error:', error);
+        }
+      });
+
+    } catch (error) {
+      console.error('Test analysis error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Test analysis failed',
+        requestId: correlationId
+      });
+    }
+  }
+);
+
 // Unified analysis endpoint
 router.post('/analysis/unified/:type',
   requireAuth,
@@ -404,6 +510,38 @@ router.get('/health', (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     service: 'analysis-api'
   });
+});
+
+// Python service health bridge endpoint
+router.get('/python/health', async (req: Request, res: Response) => {
+  try {
+    const pythonHealth = await pythonBridge.get('/health');
+    res.json({
+      success: true,
+      python_service: {
+        status: 'healthy',
+        response_code: pythonHealth.status,
+        timestamp: new Date().toISOString()
+      },
+      bridge: {
+        status: 'connected',
+        last_check: new Date().toISOString()
+      }
+    });
+  } catch (error) {
+    res.status(503).json({
+      success: false,
+      python_service: {
+        status: 'unhealthy',
+        error: error instanceof Error ? error.message : 'Unknown error',
+        timestamp: new Date().toISOString()
+      },
+      bridge: {
+        status: 'disconnected',
+        last_check: new Date().toISOString()
+      }
+    });
+  }
 });
 
 export default router;

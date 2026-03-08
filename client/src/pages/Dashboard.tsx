@@ -194,7 +194,7 @@ const Dashboard: React.FC = () => {
   }, [aiModels.length, isTabVisible, prefersReducedMotion]);
 
   const { isConnected } = useDashboardWebSocket({
-    autoConnect: true,
+    autoConnect: false, // Don't auto-connect if services are down
     onStatsUpdate: () => {
       setError(null); // Clear error on successful update
     },
@@ -204,8 +204,7 @@ const Dashboard: React.FC = () => {
   });
 
   // Dashboard hooks with error handling
-  const { isConnected: wsConnected } = useDashboardWebSocket();
-  const statsQuery = useDashboardStats(wsConnected);
+  const statsQuery = useDashboardStats(isConnected);
 
   // Handle errors from hooks
   useEffect(() => {
@@ -223,9 +222,16 @@ const Dashboard: React.FC = () => {
 
     // Set error if any of the hooks report an error
     if (statsQuery.error) {
-      setError(statsQuery.error instanceof Error ? statsQuery.error.message : 'An error occurred');
+      const errorMessage = statsQuery.error instanceof Error ? statsQuery.error.message : 'An error occurred';
+      setError(errorMessage);
     }
   }, [statsQuery.isLoading, statsQuery.error]);
+
+  // Auto-retry functionality
+  const handleRetry = useCallback(() => {
+    setError(null);
+    statsQuery.refetch();
+  }, [statsQuery]);
 
   // Handle authentication errors
   useEffect(() => {
@@ -241,16 +247,30 @@ const Dashboard: React.FC = () => {
   const renderError = () => {
     if (!error) return null;
 
+    const isBackendUnavailable = error.includes('Backend services unavailable');
+
     return (
       <div className="mb-6">
-        <Alert variant="destructive">
+        <Alert variant={isBackendUnavailable ? "default" : "destructive"}>
           <AlertTriangle className="h-4 w-4 mr-2" />
           <AlertDescription className="flex justify-between items-center">
-            <span>{error}</span>
+            <div>
+              <span className="font-medium">{error}</span>
+              {isBackendUnavailable && (
+                <div className="mt-2 text-sm text-slate-600">
+                  <p>To start the backend services:</p>
+                  <ol className="list-decimal list-inside mt-1 space-y-1">
+                    <li>Open terminal in project root</li>
+                    <li>Run: <code className="bg-slate-100 px-1 py-0.5 rounded text-xs">npm run dev</code></li>
+                    <li>Wait for services to start (Node.js:5001, Python:8000)</li>
+                  </ol>
+                </div>
+              )}
+            </div>
             <Button
               variant="ghost"
               size="sm"
-              onClick={handleRefresh}
+              onClick={handleRetry}
               className="ml-4"
             >
               <RefreshCw className="h-4 w-4 mr-2" />
@@ -269,7 +289,12 @@ const Dashboard: React.FC = () => {
         <div className="text-center space-y-4">
           <Loader2 className="h-12 w-12 text-blue-500 animate-spin mx-auto" />
           <p className="text-lg text-slate-600">Loading dashboard...</p>
-          <p className="text-sm text-slate-500">This may take a moment</p>
+          <p className="text-sm text-slate-500">Checking connection...</p>
+          <div className="flex justify-center gap-2 mt-4">
+            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse delay-75"></div>
+            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse delay-150"></div>
+          </div>
         </div>
       </div>
     );

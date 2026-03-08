@@ -5,6 +5,7 @@ import { logger } from '../config/logger';
 import { getSupabaseClient } from '../lib/supabase';
 import { setInterval, clearInterval } from 'timers';
 import { URL } from 'url';
+import { validateSupabaseToken } from '../middleware/auth.middleware';
 
 // Get centralized Supabase client
 const supabaseAdmin = getSupabaseClient();
@@ -182,45 +183,37 @@ export class WebSocketManager {
     callback: (res: boolean, code?: number, message?: string) => void
   ) {
     try {
+      const req = info.req as import('http').IncomingMessage & {
+        user?: unknown;
+      };
+      
       // Check total connections
       if (this.clients.size >= this.MAX_CONNECTIONS) {
         logger.warn('Connection rejected: Maximum connections reached');
-        return callback(false, 429, 'Too many connections');
+        return callback(false, 401, 'Server busy');
       }
 
-      // Get client IP
-      const ip = info.req.socket.remoteAddress;
-
-      // Check IP-based connection limits
-      if (ip && this.getClientCountByIp(ip) >= this.MAX_CONNECTIONS_PER_IP) {
-        logger.warn(`Connection rejected: Too many connections from IP ${ip}`);
-        return callback(false, 429, 'Too many connections from your IP');
-      }
-
-      // Verify JWT token
-      const token = this.getTokenFromRequest(info.req);
+      // FIXED: Extract token using the same method as HTTP middleware
+      const token = this.getTokenFromRequest(req);
+      
       if (!token) {
+        logger.warn('WebSocket connection rejected: No token provided', {
+          origin: info.origin,
+          ip: req.socket.remoteAddress
+        });
         return callback(false, 401, 'Authentication required');
       }
 
-      // Verify token with Supabase
-      const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
-      if (error || !user) {
-        return callback(false, 403, 'Invalid or expired token');
+      // Validate token with Supabase
+      const user = await validateSupabaseToken(token);
+      
+      if (!user) {
+        logger.warn('WebSocket connection rejected: Invalid token', {
+          origin: info.origin,
+          ip: req.socket.remoteAddress
+        });
+        return callback(false, 401, 'Invalid token');
       }
-
-      // Add rate limiting info to request
-      const req = info.req as import('http').IncomingMessage & {
-        rateLimit?: { ip: string; userAgent?: string | undefined | null };
-        user?: unknown;
-      };
-      const rateLimitData: { ip: string; userAgent?: string | undefined | null } = {
-        ip
-      };
-      if (info.req.headers['user-agent']) {
-        rateLimitData.userAgent = info.req.headers['user-agent'];
-      }
-      req.rateLimit = rateLimitData;
 
       // Store user info for later use
       req.user = user;

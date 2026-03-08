@@ -184,8 +184,9 @@ export class WebSocketManager {
         rateLimit?: { ip: string; userAgent?: string | undefined | null };
         user?: unknown;
       };
+      // FIXED: Get IP from socket
       const rateLimitData: { ip: string; userAgent?: string | undefined | null } = {
-        ip
+        ip: req.socket.remoteAddress || 'unknown'
       };
       if (info.req.headers['user-agent']) {
         rateLimitData.userAgent = info.req.headers['user-agent'];

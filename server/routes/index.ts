@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { healthRouter } from './health.routes';
 import analysisRouter from './analysis.routes';
 import { dashboardRouter } from './dashboard.routes';
@@ -12,10 +12,25 @@ import { getSystemMetrics } from './system-metrics';
 import { createApiError } from '../middleware/api-version';
 import { requireAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
+import multer from 'multer';
 
 interface ExtendedRequest extends Request {
   id?: string;
 }
+
+// Configure multer for memory storage with better error handling
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 100 * 1024 * 1024, // 100MB
+    files: 1, // Limit to 1 file per request
+    fieldSize: 100 * 1024 * 1024, // 100MB field size
+  },
+  fileFilter: (req, file, cb) => {
+    // Allow all file types for now, validation will happen in the route
+    cb(null, true);
+  },
+});
 
 const router = Router();
 
@@ -34,6 +49,123 @@ v2Router.use('/dashboard', requireAuth, dashboardRouter);
 // Test route without authentication
 v2Router.get('/test', (req: Request, res: Response) => {
   res.json({ message: 'Test route working', timestamp: new Date().toISOString() });
+});
+
+// Simple test endpoint without multer
+v2Router.post('/simple-test', (req: Request, res: Response) => {
+  console.log('🔍 Simple test endpoint reached');
+  res.status(200).json({
+    success: true,
+    message: 'Simple test endpoint working',
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Test analysis route without authentication
+v2Router.post('/test-analysis/image', upload.single('file'), (req: Request, res: Response) => {
+  try {
+    console.log('🔍 Test upload request received:', {
+      headers: req.headers,
+      'content-type': req.headers['content-type'],
+      'content-length': req.headers['content-length'],
+      file: req.file ? {
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size
+      } : 'missing'
+    });
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        error: 'No file provided'
+      });
+    }
+
+    // Validate file type
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(req.file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid file type',
+        details: {
+          providedType: req.file.mimetype,
+          allowedTypes
+        }
+      });
+    }
+
+    // Validate file size
+    if (req.file.size > 100 * 1024 * 1024) {
+      return res.status(413).json({
+        success: false,
+        error: 'File too large',
+        details: {
+          size: req.file.size,
+          maxSize: 100 * 1024 * 1024
+        }
+      });
+    }
+
+    console.log('✅ File validation passed:', {
+      filename: req.file.originalname,
+      mimetype: req.file.mimetype,
+      size: req.file.size
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'File upload successful',
+      data: {
+        filename: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size,
+        jobId: 'test-' + Date.now()
+      }
+    });
+  } catch (error) {
+    console.error('Test upload error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Test upload failed',
+      details: error instanceof Error ? error.message : 'Unknown error'
+    });
+  }
+});
+
+// Multer error handling middleware
+v2Router.use((error: Error, req: Request, res: Response, next: NextFunction) => {
+  if (error instanceof multer.MulterError) {
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        success: false,
+        error: 'File too large',
+        details: {
+          maxSize: '100MB'
+        }
+      });
+    }
+    if (error.code === 'LIMIT_FILE_COUNT') {
+      return res.status(400).json({
+        success: false,
+        error: 'Too many files',
+        details: 'Only 1 file is allowed per request'
+      });
+    }
+    if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+      return res.status(400).json({
+        success: false,
+        error: 'Unexpected file field',
+        details: 'File field name does not match expected name'
+      });
+    }
+    return res.status(400).json({
+      success: false,
+      error: 'File upload error',
+      details: error.message
+    });
+  }
+  next(error);
 });
 
 // History routes (PROTECTED)

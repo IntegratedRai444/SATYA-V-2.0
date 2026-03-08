@@ -36,7 +36,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordBearer
 from fastapi_limiter.depends import RateLimiter
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, validator, HttpUrl, confloat, conint
+from pydantic import BaseModel, Field, validator, field_validator, HttpUrl, confloat, conint
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request as StarletteRequest
 import aiohttp
@@ -311,18 +311,20 @@ class AudioAnalysisRequest(BaseModel):
     )
     
     # Validation methods
-    @validator('audio_data', 'audio_path')
-    def validate_audio_source(cls, v, values, **kwargs):
-        field = kwargs['field'].name
-        other_field = 'audio_path' if field == 'audio_data' else 'audio_data'
+    @field_validator('audio_data', 'audio_path')
+    @classmethod
+    def validate_audio_source(cls, v, info):
+        field_name = info.field_name
+        other_field = 'audio_path' if field_name == 'audio_data' else 'audio_data'
+        other_value = info.data.get(other_field) if info.data else None
         
-        if v is None and values.get(other_field) is None:
+        if v is None and other_value is None:
             raise ValueError('Either audio_data or audio_path must be provided')
-        if v is not None and values.get(other_field) is not None:
+        if v is not None and other_value is not None:
             raise ValueError('Only one of audio_data or audio_path can be provided')
             
         # Additional validation for server-side paths
-        if field == 'audio_path' and v is not None:
+        if field_name == 'audio_path' and v is not None:
             if not os.path.isabs(v):
                 raise ValueError('Audio path must be absolute')
             if not os.path.exists(v):
@@ -330,7 +332,8 @@ class AudioAnalysisRequest(BaseModel):
                 
         return v
     
-    @validator('audio_data')
+    @field_validator('audio_data')
+    @classmethod
     def validate_audio_data(cls, v):
         if v is None:
             return v

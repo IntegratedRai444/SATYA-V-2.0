@@ -67,13 +67,16 @@ export interface RequestConfig extends AxiosRequestConfig {
 const API_VERSION = 'v2';
 const DEFAULT_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-// 🔥 CRITICAL FIX: Canonical timeouts from server contracts
+// 🔥 CRITICAL FIX: Aligned timeouts from server contracts
 const CANONICAL_TIMEOUTS = {
-  FRONTEND_ANALYSIS: 10 * 60 * 1000, // 10 minutes
+  FRONTEND_ANALYSIS: 15 * 60 * 1000, // 15 minutes - ALIGNED with backend
   NODE_BRIDGE: 15 * 60 * 1000, // 15 minutes
   PYTHON_ML: 15 * 60 * 1000, // 15 minutes
-  FRONTEND_UPLOAD: 2 * 60 * 1000, // 2 minutes
+  FRONTEND_UPLOAD: 5 * 60 * 1000, // 5 minutes - ALIGNED for uploads
   FRONTEND_GET: 30 * 1000, // 30 seconds
+  IMAGE_INFERENCE: 5 * 60 * 1000, // 5 minutes - ALIGNED with backend
+  VIDEO_INFERENCE: 15 * 60 * 1000, // 15 minutes - ALIGNED with backend
+  AUDIO_INFERENCE: 10 * 60 * 1000, // 10 minutes - ALIGNED with backend
 } as const;
 
 // ALIGNMENT FIX: Export for usage in request configurations
@@ -143,7 +146,7 @@ const createAxiosInstance = (baseURL: string): AxiosInstance => {
       'Content-Type': 'application/json',
       'Accept': `application/vnd.satyaai.${API_VERSION}+json`,
       'X-API-Version': API_VERSION,
-      'X-Request-Id': uuidv4()
+      'x-request-id': uuidv4() // FIXED: Use lowercase to match backend
     },
     withCredentials: true,
     signal: createCancellableSource().signal,

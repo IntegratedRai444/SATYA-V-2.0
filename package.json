@@ -5,6 +5,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "concurrently \"npm run dev:node\" \"npm run dev:python\" \"npm run dev:client\"",
+    "dev:backend": "concurrently \"npm run dev:node\" \"npm run dev:python\"",
     "dev:client": "cd client && npm run dev",
     "dev:node": "tsx server/index.ts",
     "dev:python": "powershell -ExecutionPolicy Bypass -File scripts/start-python.ps1",

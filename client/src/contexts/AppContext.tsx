@@ -55,20 +55,20 @@ const getLocalStorageBoolean = (key: string, defaultValue: boolean): boolean => 
 };
 
 const initialState: AppState = {
-  theme: 'system', // Will be updated in useEffect
+  theme: getLocalStorageItem('theme', 'system') as 'light' | 'dark' | 'system', // Load from localStorage immediately
   isOnline: navigator.onLine,
   isKeyboardUser: false,
   notifications: [],
   notificationSettings: {
-    email: true, // Will be updated in useEffect
-    push: true, // Will be updated in useEffect
-    sound: true, // Will be updated in useEffect
+    email: getLocalStorageBoolean('notification_email', true),
+    push: getLocalStorageBoolean('notification_push', true),
+    sound: getLocalStorageBoolean('notification_sound', true),
   },
   userPreferences: {
-    language: 'en-US', // Will be updated in useEffect
+    language: getLocalStorageItem('language', 'en-US'),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    dateFormat: 'yyyy-MM-dd', // Will be updated in useEffect
-    timeFormat: '24h', // Will be updated in useEffect
+    dateFormat: getLocalStorageItem('dateFormat', 'yyyy-MM-dd'),
+    timeFormat: getLocalStorageItem('timeFormat', '24h') as '12h' | '24h',
   },
 };
 
@@ -123,35 +123,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
   });
 
-  // Load localStorage values after mount (prevents freeze)
+  // Load localStorage values after mount (only for values not loaded in initialState)
   useEffect(() => {
-    // Load theme
-    const savedTheme = getLocalStorageItem('theme', 'system');
-    if (savedTheme && ['light', 'dark', 'system'].includes(savedTheme)) {
-      dispatch({ type: 'SET_THEME', payload: savedTheme as AppState['theme'] });
-    }
-
-    // Load notification settings
-    dispatch({
-      type: 'UPDATE_NOTIFICATION_SETTINGS',
-      payload: {
-        email: getLocalStorageBoolean('notification_email', true),
-        push: getLocalStorageBoolean('notification_push', true),
-        sound: getLocalStorageBoolean('notification_sound', true),
+    // Theme is already loaded in initialState, but listen for system theme changes
+    const handleSystemThemeChange = (e: MediaQueryListEvent) => {
+      if (state.theme === 'system') {
+        const isDark = e.matches ? 'dark' : 'light';
+        dispatch({ type: 'SET_THEME', payload: isDark });
       }
-    });
+    };
 
-    // Load user preferences
-    dispatch({
-      type: 'UPDATE_USER_PREFERENCES',
-      payload: {
-        language: getLocalStorageItem('language', 'en-US'),
-        timezone: getLocalStorageItem('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone),
-        dateFormat: getLocalStorageItem('dateFormat', 'yyyy-MM-dd'),
-        timeFormat: getLocalStorageItem('timeFormat', '24h') as '12h' | '24h',
-      }
-    });
-  }, []);
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    mediaQuery.addEventListener('change', handleSystemThemeChange);
+
+    return () => {
+      mediaQuery.removeEventListener('change', handleSystemThemeChange);
+    };
+  }, [state.theme]);
 
   // Handle online/offline status
   useEffect(() => {

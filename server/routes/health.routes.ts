@@ -122,3 +122,44 @@ healthRouter.get('/database', async (_req, res) => {
     });
   }
 });
+
+/**
+ * @swagger
+ * /health/python:
+ *   get:
+ *     summary: Python service health check
+ *     description: Check Python ML service specifically
+ *     responses:
+ *       200:
+ *         description: Python service is healthy
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: 'healthy'
+ *       503:
+ *         description: Python service is unhealthy
+ */
+healthRouter.get('/python', async (_req, res) => {
+  try {
+    // Check Python service connection
+    const { checkPythonService } = await import('../services/python-http-bridge');
+    const isHealthy = await checkPythonService();
+    
+    res.status(isHealthy ? 200 : 503).json({
+      status: isHealthy ? 'healthy' : 'unhealthy',
+      message: isHealthy ? 'Python service is healthy' : 'Python service is unhealthy',
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    res.status(503).json({
+      status: 'unhealthy',
+      message: 'Python service health check failed',
+      error: error instanceof Error ? error.message : 'Unknown error',
+      timestamp: new Date().toISOString()
+    });
+  }
+});

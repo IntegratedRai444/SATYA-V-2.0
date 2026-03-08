@@ -42,6 +42,33 @@ class DetectorSingleton:
         self._eager_load_image = os.getenv('EAGER_LOAD_IMAGE', 'true').lower() == 'true'
         
         logger.info(f"🔒 DetectorSingleton initialized (hybrid loading: image={'eager' if self._eager_load_image else 'lazy'})")
+        
+        # 🔥 CRITICAL FIX: Force initialize all detectors immediately
+        self._force_initialize_all_detectors()
+    
+    def _force_initialize_all_detectors(self):
+        """
+        🔥 CRITICAL FIX: Force initialize all detectors immediately
+        This ensures all detectors are available from startup
+        """
+        logger.info("🔥 Force initializing all detectors...")
+        
+        detector_types = ['image', 'video', 'audio', 'text']
+        
+        for detector_type in detector_types:
+            try:
+                logger.info(f"🔧 Initializing {detector_type} detector...")
+                detector = self._initialize_detector(detector_type, {'enable_gpu': False})
+                if detector:
+                    self._detectors[detector_type] = detector
+                    self._eager_loaded.add(detector_type)
+                    logger.info(f"✅ {detector_type} detector initialized and cached")
+                else:
+                    logger.warning(f"⚠️ {detector_type} detector initialization returned None")
+            except Exception as e:
+                logger.error(f"❌ Failed to initialize {detector_type} detector: {e}")
+        
+        logger.info(f"✅ All detectors initialization complete. Loaded: {list(self._detectors.keys())}")
     
     async def eager_load_image_detector(self):
         """
@@ -67,7 +94,8 @@ class DetectorSingleton:
                 
                 # 🔥 PRODUCTION: Safe memory guards for eager loading
                 import torch
-                torch.set_num_threads(2)  # Limit threads for memory efficiency
+                torch.set_num_threads(1)  # Reduce threads for CPU efficiency
+                torch.set_grad_enabled(False)  # Disable gradients for inference
                 
                 # Enable GPU by default if available
                 enable_gpu = self._is_cuda_available()

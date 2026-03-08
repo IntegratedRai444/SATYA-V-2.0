@@ -74,17 +74,16 @@ import { NotificationProvider } from '@/contexts/NotificationContext';
 import { RealtimeProvider } from '@/contexts/RealtimeContext';
 import { BatchProcessingProvider } from '@/contexts/BatchProcessingContext';
 import { RouterProvider } from 'react-router-dom';
-import { createBrowserRouter } from 'react-router-dom';
 import { router } from './utils/router';
 import React from 'react';
 // import { PerformanceMonitor, MemoryMonitor } from './utils/performanceOptimizer';
-import { initSentry } from './lib/sentry';
+// import { initSentry } from './lib/sentry'; // Temporarily disabled
 import './index.css';
 import { SimpleThemeProvider } from './components/ThemeProvider';
 import { FallbackComponent } from './components/ErrorFallback';
 
 // Initialize Sentry
-initSentry();
+// initSentry(); // Temporarily disabled to debug browser freezing
 
 // Start performance monitoring
 // PerformanceMonitor.mark('app-init-start');
@@ -94,6 +93,11 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
+      retry: 1,
+      staleTime: 5 * 60 * 1000, // 5 minutes
+      gcTime: 10 * 60 * 1000, // 10 minutes (renamed from cacheTime)
+    },
+    mutations: {
       retry: 1,
     },
   },
