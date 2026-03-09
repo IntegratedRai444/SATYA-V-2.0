@@ -153,7 +153,8 @@ class RetryManager {
   }
 
   private defaultRetryCondition(error: unknown): boolean {
-    // Retry on network errors and 5xx server errors
+    // Retry on network errors and 5xx server errors ONLY
+    // ❌ DO NOT retry 4xx client errors (including 400)
     if (!error || typeof error !== 'object' || !('response' in error)) {
       // Network error or invalid error object
       return true;
@@ -161,7 +162,10 @@ class RetryManager {
     
     const errorWithResponse = error as { response?: { status?: number } };
     const status = errorWithResponse.response?.status;
-    return typeof status === 'number' && (status >= 500 || status === 429); // Retry on server errors and rate limiting
+    
+    // ✅ ONLY retry on server errors (5xx) and rate limiting (429)
+    // ❌ DO NOT retry on client errors (4xx), especially 400
+    return typeof status === 'number' && (status >= 500 || status === 429);
   }
 
   private sleep(ms: number): Promise<void> {

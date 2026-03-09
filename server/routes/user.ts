@@ -333,7 +333,7 @@ router.get('/analytics', userRateLimit, auditLogger('sensitive_data_access', 'us
     // Get user's analysis data
     const { data: tasks, error: tasksError } = await supabase
       .from('tasks')
-      .select('id, type, created_at, filename, result, confidence_score')
+      .select('id, type, created_at, filename, result')
       .eq('user_id', userId)
       .is('deleted_at', null)
       .order('created_at', { ascending: false })

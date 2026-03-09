@@ -127,7 +127,7 @@ export class AnalysisService extends BaseService {
   };
 
   constructor() {
-    super('/api/v2/analysis'); // Correct base path for analysis endpoints
+    super('/analysis'); // FIXED: Use relative path since baseURL includes /api/v2
     // Note: setupOfflineSync method would be implemented for offline functionality
   }
 

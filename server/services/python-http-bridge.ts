@@ -1,4 +1,8 @@
 import axios from 'axios';
+import { pythonServiceCircuitBreaker } from '../utils/circuit-breaker';
+import { logger } from '../config/logger';
+import { pythonConfig } from '../config/python-config';
+import { PythonApiError, RetryConfig, ApiResponse } from '../types/python-api';
 
 // Define custom types since axios types are problematic
 type CustomAxiosRequestConfig = {
@@ -78,11 +82,8 @@ const isCustomAxiosError = (error: unknown): error is CustomAxiosError => {
   const err = error as Record<string, unknown>;
   return !!(err && (err.response || err.message));
 };
-import { logger } from '../config/logger';
-import { pythonConfig } from '../config/python-config';
-import { PythonApiError, RetryConfig, ApiResponse } from '../types/python-api';
+
 // CONTRACT VERIFIED: Node ↔ Python unified routes aligned
-import { pythonServiceCircuitBreaker } from './circuit-breaker'; // ACTIVE BREAKER: Used in runtime
 
 
 // Default configuration with increased timeout for ML operations

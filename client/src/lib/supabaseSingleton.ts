@@ -63,10 +63,6 @@ if (!supabaseUrl.includes('supabase.co')) {
 const TOKEN_REFRESH_MARGIN = 5 * 60 * 1000; // 5 minutes before expiry
 let refreshTimeout: ReturnType<typeof setTimeout> | null = null;
 
-// Debouncing to prevent rapid auth calls
-let lastAuthCall = 0;
-const AUTH_CALL_DEBOUNCE = 1000; // 1 second debounce
-
 // Set up auth state change listener only once
 let authListenerSetup = false;
 function setupSessionManagement(client: ReturnType<typeof createClient<Database>>) {
@@ -109,19 +105,16 @@ function setupSessionManagement(client: ReturnType<typeof createClient<Database>
     }
   }
 
-  // Initialize session refresh on first load
-  client.auth.getSession().then(({ data: { session } }) => {
-    const now = Date.now();
-    if (now - lastAuthCall < AUTH_CALL_DEBOUNCE) {
-      console.log('Auth call debounced, skipping duplicate call');
-      return session;
-    }
-    lastAuthCall = now;
-    
-    if (session?.expires_at) {
-      scheduleTokenRefresh(session.expires_at);
-    }
-  });
+  // Initialize session refresh on first load (simplified)
+  if (typeof window !== 'undefined' && !window._supabaseInitialized) {
+    client.auth.getSession().then(({ data: { session } }) => {
+      if (session?.expires_at) {
+        scheduleTokenRefresh(session.expires_at);
+      }
+    }).catch(error => {
+      console.warn('Failed to get initial session:', error);
+    });
+  }
 }
 
 // Create and export singleton Supabase client

@@ -24,8 +24,8 @@ export interface BaseWebSocketOptions {
 }
 
 /**
- * Base WebSocket hook with core connection logic
- * Provides reconnection, subscription management, and message handling
+ * Simplified Base WebSocket hook with proper cleanup and memory management
+ * Focuses on core functionality without over-engineering
  */
 export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
     const {
@@ -45,10 +45,10 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
 
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectCountRef = useRef(0);
-    const reconnectTimeoutRef = useRef<number | null>(null);
+    const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const messageHandlersRef = useRef<Set<(message: WebSocketMessage) => void>>(new Set());
     const isMountedRef = useRef(true);
-    const connectionAttemptedRef = useRef(false); // Prevent double connections in Strict Mode
+    const connectionAttemptedRef = useRef(false);
 
     // Get WebSocket URL with authentication
     const getWebSocketUrl = useCallback(async () => {
@@ -57,310 +57,118 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const configured = import.meta.env.VITE_WS_URL;
         
-        // Get authentication token
-        const token = await getAccessToken();
-        if (!token) {
-            throw new Error('No authentication token available');
-        }
+        try {
+            const token = await getAccessToken();
+            if (!token) {
+                throw new Error('No authentication token available');
+            }
 
-        if (configured) {
-            const hasProtocol = /^wss?:\/\//i.test(configured);
-            const baseUrl = hasProtocol ? configured : `${protocol}//${configured}`;
-            const wsUrl = new URL(baseUrl);
-            const path = wsUrl.pathname && wsUrl.pathname !== '/' ? wsUrl.pathname : '/api/v2/dashboard/ws';
-            wsUrl.pathname = path;
-            wsUrl.searchParams.set('token', token);
-            return wsUrl.toString();
-        }
+            if (configured) {
+                const hasProtocol = /^wss?:\/\//i.test(configured);
+                const baseUrl = hasProtocol ? configured : `${protocol}//${configured}`;
+                const wsUrl = new URL(baseUrl);
+                const path = wsUrl.pathname && wsUrl.pathname !== '/' ? wsUrl.pathname : '/api/v2/dashboard/ws';
+                wsUrl.pathname = path;
+                wsUrl.searchParams.set('token', token);
+                return wsUrl.toString();
+            }
 
-        return `${protocol}//localhost:5001/api/v2/dashboard/ws?token=${encodeURIComponent(token)}`;
+            return `${protocol}//localhost:5001/api/v2/dashboard/ws?token=${encodeURIComponent(token)}`;
+        } catch (error: unknown) {
+            logger.error('Failed to get WebSocket URL:', error instanceof Error ? error : new Error(String(error)));
+            throw error instanceof Error ? error : new Error(String(error));
+        }
     }, [url]);
 
     // Handle incoming messages
     const handleMessage = useCallback((event: MessageEvent) => {
         try {
-            // Defer JSON parsing to prevent main thread blocking
-            const data = event.data;
-            let parsedMessage: WebSocketMessage;
+            const parsedMessage: WebSocketMessage = JSON.parse(event.data);
             
-            if (typeof data === 'string') {
-                // Use setTimeout to defer parsing
-                setTimeout(() => {
-                    try {
-                        parsedMessage = JSON.parse(data);
-                        
-                        // Call registered handlers
-                        messageHandlersRef.current.forEach(handler => {
-                            try {
-                                handler(parsedMessage);
-                            } catch (error) {
-                                logger.error('Error in message handler', error as Error);
-                            }
-                        });
+            // Call registered handlers
+            messageHandlersRef.current.forEach(handler => {
+                try {
+                    handler(parsedMessage);
+                } catch (error) {
+                    logger.error('Error in message handler', error as Error);
+                }
+            });
 
-                        // Call option callback
-                        onMessage?.(parsedMessage);
-                    } catch (parseError) {
-                        logger.error('Failed to parse WebSocket message', parseError instanceof Error ? parseError : new Error(String(parseError)));
-                    }
-                }, 0);
-            } else {
-                // Handle non-string data
-                parsedMessage = data as WebSocketMessage;
-                
-                messageHandlersRef.current.forEach(handler => {
-                    try {
-                        handler(parsedMessage);
-                    } catch (error) {
-                        logger.error('Error in message handler', error as Error);
-                    }
-                });
-
-                onMessage?.(parsedMessage);
-            }
-        } catch (error) {
-            logger.error('Failed to handle WebSocket message', error instanceof Error ? error : new Error(String(error)));
+            // Call global message handler
+            onMessage?.(parsedMessage);
+        } catch (error: unknown) {
+            logger.error('Failed to parse WebSocket message:', error instanceof Error ? error : new Error(String(error)));
         }
     }, [onMessage]);
 
-    // Handle errors
-    const handleError = useCallback((error: Error | Event) => {
-        const errorObj = error instanceof Error ? error : new Error('WebSocket connection failed');
-        logger.error('WebSocket error', errorObj);
-        setConnectionError(errorObj.message);
-        setConnectionStatus('error');
-        onError?.(errorObj);
-    }, [onError]);
-
-    // Schedule reconnection with exponential backoff and jitter
-    const scheduleReconnect = useCallback(() => {
-        if (reconnectTimeoutRef.current || !isMountedRef.current) {
-            return;
-        }
-
-        // Exponential backoff with jitter to prevent thundering herd
-        const baseDelay = Math.min(
-            reconnectInterval * Math.pow(2, reconnectCountRef.current),
-            30000
-        );
-        
-        // Add jitter (randomness) to prevent synchronized reconnections
-        const jitter = Math.random() * 0.5 * baseDelay;
-        const delay = Math.floor(baseDelay + jitter);
-        
-        reconnectCountRef.current += 1;
-
-        logger.info(`Scheduling reconnect attempt ${reconnectCountRef.current} in ${delay}ms (with jitter)`);
-        
-        // Prevent infinite reconnection attempts
-        if (reconnectCountRef.current >= reconnectAttempts) {
-            logger.error(`Max reconnection attempts (${reconnectAttempts}) reached. Giving up.`);
-            return;
-        }
-
-        reconnectTimeoutRef.current = window.setTimeout(() => {
-            if (isMountedRef.current) {
-                // We'll call connect directly here to avoid circular dependency
-                // The actual connect function will be defined below
-                (async () => {
-                    try {
-                        setConnectionStatus('connecting');
-                        const wsUrl = await getWebSocketUrl();
-                        const ws = new WebSocket(wsUrl);
-
-                        ws.onopen = () => {
-                            logger.info('WebSocket connected');
-                            setIsConnected(true);
-                            setConnectionStatus('connected');
-                            reconnectCountRef.current = 0;
-                            onConnected?.();
-                        };
-
-                        ws.onmessage = (event: MessageEvent) => {
-                            try {
-                                const data = JSON.parse(event.data);
-                                handleMessage({
-                                    ...data,
-                                    timestamp: data.timestamp || new Date().toISOString()
-                                });
-                            } catch (error) {
-                                logger.error('Failed to parse WebSocket message', error instanceof Error ? error : new Error(String(error)), { 
-                                    data: event.data 
-                                });
-                            }
-                        };
-
-                        ws.onclose = (event: CloseEvent) => {
-                            logger.info('WebSocket disconnected', { code: event.code, reason: event.reason });
-                            setIsConnected(false);
-                            setConnectionStatus('disconnected');
-                            wsRef.current = null;
-                            onDisconnected?.();
-
-                            // Attempt to reconnect if not a normal closure
-                            if (event.code !== 1000 && reconnectCountRef.current < reconnectAttempts) {
-                                // Inline reconnection logic to avoid circular dependency
-                                if (reconnectTimeoutRef.current) {
-                                    clearTimeout(reconnectTimeoutRef.current);
-                                }
-
-                                if (isMountedRef.current) {
-                                    const delay = Math.min(reconnectInterval * Math.pow(2, reconnectCountRef.current), 30000);
-                                    reconnectCountRef.current += 1;
-
-                                    logger.info(`Scheduling reconnect attempt ${reconnectCountRef.current} in ${delay}ms`);
-
-                                    reconnectTimeoutRef.current = window.setTimeout(() => {
-                                        if (isMountedRef.current) {
-                                            // Create new connection directly
-                                            (async () => {
-                                                try {
-                                                    setConnectionStatus('connecting');
-                                                    const wsUrl = await getWebSocketUrl();
-                                                    const ws = new WebSocket(wsUrl);
-
-                                                    ws.onopen = () => {
-                                                        logger.info('WebSocket connected');
-                                                        setIsConnected(true);
-                                                        setConnectionStatus('connected');
-                                                        reconnectCountRef.current = 0;
-                                                        onConnected?.();
-                                                    };
-
-                                                    ws.onmessage = (event: MessageEvent) => {
-                                                        try {
-                                                            const data = JSON.parse(event.data);
-                                                            handleMessage({
-                                                                ...data,
-                                                                timestamp: data.timestamp || new Date().toISOString()
-                                                            });
-                                                        } catch (error) {
-                                                            logger.error('Failed to parse WebSocket message', error instanceof Error ? error : new Error(String(error)), { 
-                                                                data: event.data 
-                                                            });
-                                                        }
-                                                    };
-
-                                                    ws.onclose = (event: CloseEvent) => {
-                                                        logger.info('WebSocket disconnected', { code: event.code, reason: event.reason });
-                                                        setIsConnected(false);
-                                                        setConnectionStatus('disconnected');
-                                                        wsRef.current = null;
-                                                        onDisconnected?.();
-
-                                                        // Recursive reconnection
-                                                        if (event.code !== 1000 && reconnectCountRef.current < reconnectAttempts) {
-                                                            if (reconnectTimeoutRef.current) {
-                                                                clearTimeout(reconnectTimeoutRef.current);
-                                                            }
-
-                                                            if (isMountedRef.current) {
-                                                                const nextDelay = Math.min(reconnectInterval * Math.pow(2, reconnectCountRef.current), 30000);
-                                                                reconnectCountRef.current += 1;
-
-                                                                reconnectTimeoutRef.current = window.setTimeout(() => {
-                                                                    if (isMountedRef.current) {
-                                                                        // This will create another connection
-                                                                    }
-                                                                }, nextDelay);
-                                                            }
-                                                        }
-                                                    };
-
-                                                    ws.onerror = (event: Event) => {
-                                                        handleError(event);
-                                                    };
-
-                                                    wsRef.current = ws;
-                                                } catch (error) {
-                                                    handleError(error as Error);
-                                                }
-                                            })();
-                                        }
-                                    }, delay);
-                                }
-                            }
-                        };
-
-                        ws.onerror = (event: Event) => {
-                            handleError(event);
-                        };
-
-                        wsRef.current = ws;
-                    } catch (error) {
-                        handleError(error as Error);
-                    }
-                })();
-            }
-        }, delay);
-    }, [getWebSocketUrl, handleMessage, handleError, reconnectAttempts, onConnected, onDisconnected, reconnectInterval]);
-
-    // Connect to WebSocket
+    // Handle WebSocket connection
     const connect = useCallback(async () => {
-        // Prevent double connections in React Strict Mode
-        if (connectionAttemptedRef.current) {
-            return;
-        }
-        
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-            return;
-        }
-
-        if (!isMountedRef.current) {
-            return;
-        }
-
+        if (connectionAttemptedRef.current || !isMountedRef.current) return;
         connectionAttemptedRef.current = true;
 
         try {
             setConnectionStatus('connecting');
+            setConnectionError(null);
+
             const wsUrl = await getWebSocketUrl();
             const ws = new WebSocket(wsUrl);
+            wsRef.current = ws;
 
             ws.onopen = () => {
-                logger.info('WS Connected');
+                if (!isMountedRef.current) return;
                 setIsConnected(true);
                 setConnectionStatus('connected');
+                setConnectionError(null);
                 reconnectCountRef.current = 0;
                 onConnected?.();
+                logger.info('WebSocket connected');
             };
 
-            ws.onmessage = (event: MessageEvent) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    handleMessage({
-                        ...data,
-                        timestamp: data.timestamp || new Date().toISOString()
-                    });
-                } catch (error) {
-                    logger.error('Failed to parse WebSocket message', error instanceof Error ? error : new Error(String(error)));
-                }
-            };
+            ws.onmessage = handleMessage;
 
-            ws.onclose = (event: CloseEvent) => {
-                logger.info('WS Disconnected', { code: event.code, reason: event.reason });
+            ws.onclose = (event) => {
+                if (!isMountedRef.current) return;
                 setIsConnected(false);
                 setConnectionStatus('disconnected');
-                wsRef.current = null;
                 onDisconnected?.();
+                logger.info('WebSocket disconnected', { code: event.code, reason: event.reason });
 
-                // Attempt to reconnect if not a normal closure
+                // Attempt reconnection if not explicitly closed
                 if (event.code !== 1000 && reconnectCountRef.current < reconnectAttempts) {
-                    scheduleReconnect();
+                    reconnectCountRef.current++;
+                    const delay = reconnectInterval * Math.pow(2, reconnectCountRef.current - 1);
+                    
+                    reconnectTimeoutRef.current = setTimeout(() => {
+                        if (isMountedRef.current) {
+                            connectionAttemptedRef.current = false;
+                            connect();
+                        }
+                    }, delay);
+                    
+                    logger.info(`WebSocket reconnecting in ${delay}ms (attempt ${reconnectCountRef.current})`);
                 }
             };
 
-            ws.onerror = (event: Event) => {
-                handleError(event);
+            ws.onerror = (error) => {
+                if (!isMountedRef.current) return;
+                const errorMessage = 'WebSocket connection error';
+                setConnectionError(errorMessage);
+                setConnectionStatus('error');
+                onError?.(new Error(errorMessage));
+                logger.error('WebSocket error:', error instanceof Error ? error : new Error('WebSocket error'));
             };
 
-            wsRef.current = ws;
         } catch (error) {
-            handleError(error as Error);
+            if (!isMountedRef.current) return;
+            const errorMessage = error instanceof Error ? error.message : 'Failed to connect';
+            setConnectionError(errorMessage);
+            setConnectionStatus('error');
+            onError?.(error instanceof Error ? error : new Error(errorMessage));
+            logger.error('WebSocket connection failed:', error instanceof Error ? error : new Error(String(error)));
         }
-    }, [getWebSocketUrl, handleMessage, handleError, reconnectAttempts, onConnected, onDisconnected, scheduleReconnect]);
+    }, [getWebSocketUrl, handleMessage, onConnected, onDisconnected, onError, reconnectAttempts, reconnectInterval]);
 
-    // Disconnect from WebSocket
+    // Disconnect WebSocket
     const disconnect = useCallback(() => {
         if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current);
@@ -368,77 +176,36 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         }
 
         if (wsRef.current) {
-            wsRef.current.close(1000, 'Manual disconnect');
+            wsRef.current.close(1000, 'Disconnected by user');
             wsRef.current = null;
         }
 
         setIsConnected(false);
         setConnectionStatus('disconnected');
-        connectionAttemptedRef.current = false; // Reset for reconnection
-        onDisconnected?.();
-    }, [onDisconnected]);
-
-    // Send message
-    const sendMessage = useCallback((message: unknown) => {
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-            try {
-                const messageWithId: Record<string, unknown> = {
-                    ...(typeof message === 'object' ? message : {}),
-                    timestamp: new Date().toISOString(),
-                    id: crypto.randomUUID()
-                };
-                wsRef.current.send(JSON.stringify(messageWithId));
-                logger.debug('WebSocket message sent', { type: typeof message === 'object' && message !== null && 'type' in message ? (message as { type?: string }).type : 'unknown' });
-                return true;
-            } catch (error) {
-                logger.error('Failed to send WebSocket message', error instanceof Error ? error : new Error(String(error)));
-                return false;
-            }
-        } else {
-            logger.warn('WebSocket is not connected, cannot send message');
-            return false;
-        }
+        connectionAttemptedRef.current = false;
     }, []);
 
-    // Subscribe to messages
-    const subscribe = useCallback((handler: (message: WebSocketMessage) => void) => {
-        messageHandlersRef.current.add(handler);
+    // Send message
+    const sendMessage = useCallback((message: WebSocketMessage) => {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify(message));
+            return true;
+        }
+        return false;
+    }, []);
 
+    // Add message handler
+    const addMessageHandler = useCallback((handler: (message: WebSocketMessage) => void) => {
+        messageHandlersRef.current.add(handler);
         return () => {
             messageHandlersRef.current.delete(handler);
         };
     }, []);
 
-    // Auto-connect on mount if enabled
+    // Auto-connect on mount
     useEffect(() => {
         if (autoConnect) {
-            // Defer connection to prevent blocking first paint
-            const scheduleConnection = () => {
-                if (typeof requestIdleCallback !== 'undefined') {
-                    requestIdleCallback(() => {
-                        connect().catch((error: Error) => {
-                            logger.error('Auto-connect failed', error);
-                        });
-                    }, { timeout: 2000 }); // Fallback after 2s
-                } else {
-                    // Fallback for older browsers
-                    setTimeout(() => {
-                        connect().catch((error: Error) => {
-                            logger.error('Auto-connect failed', error);
-                        });
-                    }, 100);
-                }
-            };
-
-            scheduleConnection();
-
-            return () => {
-                if (reconnectTimeoutRef.current) {
-                    clearTimeout(reconnectTimeoutRef.current);
-                }
-                isMountedRef.current = false;
-                disconnect();
-            };
+            connect();
         }
 
         return () => {
@@ -447,27 +214,13 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         };
     }, [autoConnect, connect, disconnect]);
 
-    // Cleanup on unmount
-    useEffect(() => {
-        return () => {
-            if (reconnectTimeoutRef.current) {
-                clearTimeout(reconnectTimeoutRef.current);
-            }
-        };
-    }, []);
-
     return {
         isConnected,
         connectionError,
         connectionStatus,
-        connect: () => connect().catch((error: Error) => {
-            logger.error('Connection failed', error);
-            setConnectionError('Connection failed');
-            setConnectionStatus('error');
-        }),
+        connect,
         disconnect,
         sendMessage,
-        subscribe,
-        reconnect: connect,
+        addMessageHandler,
     };
 }

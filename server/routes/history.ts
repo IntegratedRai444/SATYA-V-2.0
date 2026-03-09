@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { randomUUID } from 'node:crypto';
-import { safeJson } from '../utils/result-parser';
+import { safeJson, parseAnalysisResult } from '../utils/result-parser';
 
 // Centralized table constant to prevent schema drift
 const ANALYSIS_TABLE = 'tasks';
@@ -38,7 +38,6 @@ router.get('/',
           type,
           filename,
           result,
-          confidence_score,
           detection_details,
           metadata,
           created_at,
@@ -76,7 +75,6 @@ router.get('/',
             type: string;
             filename: string;
             result: string;
-            confidence_score: number;
             detection_details: string;
             metadata: Record<string, unknown>;
             created_at: string;
@@ -85,7 +83,7 @@ router.get('/',
             ...job,
             modality: job.type,
             filename: job.filename,
-            confidence: job.confidence_score,
+            confidence: parseAnalysisResult(job.result).confidence,
             detectionDetails: job.detection_details,
             metadata: job.metadata,
             reportCode: job.filename, // ADD THIS LINE
@@ -217,7 +215,6 @@ export const createAnalysisJob = async (
           type: jobData.modality,
           filename: jobData.filename,
           result: safeJson({ status: 'processing' }),
-          confidence_score: 0,
           detection_details: null,
           metadata: {
             ...jobData.metadata,
@@ -307,7 +304,6 @@ export const getPaginatedAnalysisHistory = async (
       type,
       filename,
       result,
-      confidence_score,
       detection_details,
       metadata,
       created_at,
@@ -368,7 +364,6 @@ export const updateAnalysisJobWithResults = async (
     .from(ANALYSIS_TABLE)
     .update({
       result: safeJson({ status: results.status }),
-      confidence_score: results.confidence || (results.is_deepfake ? 0.8 : 0.2),
       detection_details: {
         confidence: results.confidence || 0,
         is_deepfake: results.is_deepfake || false,

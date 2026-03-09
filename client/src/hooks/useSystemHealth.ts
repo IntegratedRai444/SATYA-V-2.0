@@ -53,12 +53,8 @@ export const useSystemHealth = () => {
 
       const isHealthy = apiHealthy && pythonHealthy;
 
-      // TEMPORARILY DISABLED FOR DEVELOPMENT
-      // In development, disable automatic health checks to reduce backend pressure
-      if (import.meta.env.DEV) {
-        console.log('Health monitoring disabled in development mode');
-        return { isHealthy, apiHealthy, pythonHealthy };
-      }
+      // Always perform health checks regardless of environment
+      // Remove development bypass to ensure proper monitoring
 
       setSystemHealth(prev => ({
         ...prev,

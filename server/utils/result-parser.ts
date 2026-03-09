@@ -18,7 +18,7 @@ export interface StandardAnalysisResult {
  * Safe JSON wrapper for JSONB columns
  * Ensures all writes to JSONB columns are valid JSON objects
  */
-export function safeJson(value: any): any {
+export function safeJson(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (typeof value === 'object') return value;
   
@@ -52,7 +52,7 @@ export function safeJson(value: any): any {
  * JSONB guard rail for runtime validation
  * Prevents invalid JSONB writes with logging
  */
-export function assertJsonbSafe(value: any): any {
+export function assertJsonbSafe(value: unknown): unknown {
   if (typeof value === 'string') {
     logger.warn('[JSONB GUARD] Prevented invalid JSONB write', { 
       type: 'string',
@@ -209,7 +209,6 @@ export function mapTaskToLegacyScan(task: {
   type: string;
   filename: string;
   result: unknown;
-  confidence_score: number;
   detection_details: unknown;
   created_at: string;
   updated_at?: string;
@@ -221,7 +220,7 @@ export function mapTaskToLegacyScan(task: {
     filename: task.filename,
     type: task.type,
     result: task.result,
-    confidence_score: task.confidence_score,
+    confidence_score: parsedResult.confidence,
     detection_details: task.detection_details,
     created_at: task.created_at,
     updated_at: task.updated_at,

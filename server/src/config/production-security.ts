@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { logger } from '../../config/logger';
+import type { Express } from 'express';
 
 /**
  * Production Security Configuration
@@ -178,7 +179,7 @@ const validateRequest = (req: Request, res: Response, next: NextFunction) => {
  * Apply production security middleware
  */
 export const applyProductionSecurity = (
-  app: any,
+  app: Express,
   config: Partial<ProductionSecurityConfig> = {}
 ) => {
   const securityConfig = { ...defaultProductionConfig, ...config };

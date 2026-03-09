@@ -4,8 +4,7 @@ import LoadingState from '@/components/ui/LoadingState';
 import ErrorBoundary from '@/components/ui/ErrorBoundary';
 import React from 'react';
 import AppLayout from '@/components/layout/AppLayout';
-// TEMPORARILY DISABLE AUTHENTICATION TO DEBUG BROWSER FREEZING
-// import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
+import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 
 // Lazy load page components with custom loading
 const lazyWithRetry = (componentImport: () => Promise<{ default: React.ComponentType }>) =>
@@ -31,13 +30,10 @@ const lazyWithRetry = (componentImport: () => Promise<{ default: React.Component
       }
 
       if (!pageHasAlreadyBeenForceRefreshed) {
-        // TEMPORARILY DISABLE FORCE REFRESH TO DEBUG BROWSER FREEZING
-        console.log('🔧 Force refresh temporarily disabled for debugging browser performance');
-        
         // Assuming that user is not on the latest version of application.
         // Let's refresh page immediately.
-        // window.location.reload(); // DISABLED
-        // return new Promise<{ default: React.ComponentType }>(() => {}); // DISABLED
+        window.location.reload();
+        return new Promise<{ default: React.ComponentType }>(() => {});
       }
 
       // The page has already been reloaded
@@ -105,33 +101,41 @@ export const router = createBrowserRouter([
   {
     path: '/forgot-password',
     element: (
-      <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
-        <div>Forgot Password Page</div>
-      </Suspense>
+      <ErrorBoundary level="page">
+        <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
+          <div>Forgot Password Page</div>
+        </Suspense>
+      </ErrorBoundary>
     ),
   },
   {
     path: '/reset-password/:token',
     element: (
-      <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
-        <div>Reset Password Page</div>
-      </Suspense>
+      <ErrorBoundary level="page">
+        <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
+          <div>Reset Password Page</div>
+        </Suspense>
+      </ErrorBoundary>
     ),
   },
   {
     path: '/about',
     element: (
-      <Suspense fallback={<LoadingState message="Loading..." isLoading={true} />}>
-        <div>About Page</div>
-      </Suspense>
+      <ErrorBoundary level="page">
+        <Suspense fallback={<LoadingState message="Loading..." isLoading={true} />}>
+          <div>About Page</div>
+        </Suspense>
+      </ErrorBoundary>
     ),
   },
 
-  // Protected routes with MainLayout - TEMPORARILY DISABLED AUTH
+  // Protected routes with MainLayout
   {
     path: '/',
     element: (
-      <AppLayout />
+      <ProtectedRoute>
+        <AppLayout />
+      </ProtectedRoute>
     ),
     children: [
       // Redirect root to dashboard
@@ -293,9 +297,11 @@ export const router = createBrowserRouter([
   {
     path: '/dev-wiring',
     element: (
-      <Suspense fallback={<LoadingState variant="page" message="Loading verification..." />}>
-        <WiringVerification />
-      </Suspense>
+      <ErrorBoundary level="page">
+        <Suspense fallback={<LoadingState variant="page" message="Loading verification..." />}>
+          <WiringVerification />
+        </Suspense>
+      </ErrorBoundary>
     ),
   },
 

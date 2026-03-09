@@ -148,7 +148,6 @@ class JobManager {
           .from('tasks')
           .update({ 
             result: safeJson({ status: 'failed', reason: 'backup_timeout', processing_time: now - job.startTime }),
-            confidence_score: 0,
             updated_at: new Date().toISOString()
           })
           .eq('id', jobId);

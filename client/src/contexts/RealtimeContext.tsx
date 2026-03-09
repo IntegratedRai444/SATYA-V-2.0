@@ -190,10 +190,6 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    // TEMPORARILY DISABLE WEBSOCKET TO DEBUG BROWSER FREEZING
-    console.log('🔧 WebSocket temporarily disabled for debugging browser performance');
-    return;
-
     const handleConnectionStatus = (status: 'connected' | 'disconnected') => {
       setConnectionStatus(status);
       if (status === 'connected') {

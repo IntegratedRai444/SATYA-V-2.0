@@ -19,6 +19,7 @@ class RateLimiter {
   private userLimits = new Map<string, RateLimitEntry>();
   private concurrentJobs = new Map<string, number>();
   private configs = new Map<string, RateLimitConfig>();
+  private locks = new Map<string, boolean>(); // Fix race conditions
 
   constructor() {
     // Configure different limits for different endpoint types
@@ -40,6 +41,55 @@ class RateLimiter {
     setInterval(() => this.cleanup(), 5 * 60 * 1000);
   }
 
+  // Atomic rate limit check to prevent race conditions
+  private atomicRateLimitCheck(userKey: string, config: RateLimitConfig, now: number): { 
+    allowed: boolean; 
+    resetTime?: number; 
+    currentCount?: number;
+  } {
+    // Acquire lock for this user
+    if (this.locks.get(userKey)) {
+      // If locked, assume not allowed to be safe
+      return { allowed: false };
+    }
+
+    try {
+      this.locks.set(userKey, true);
+
+      const userLimit = this.userLimits.get(userKey);
+      
+      if (!userLimit || now > userLimit.resetTime) {
+        // New window or expired window
+        const newResetTime = now + config.windowMs;
+        this.userLimits.set(userKey, {
+          count: 1,
+          resetTime: newResetTime,
+          lastAccess: now
+        });
+        
+        return { 
+          allowed: true, 
+          resetTime: newResetTime, 
+          currentCount: 1 
+        };
+      } else {
+        // Existing window - atomic increment
+        userLimit.count++;
+        userLimit.lastAccess = now;
+        
+        const allowed = userLimit.count <= config.maxRequests;
+        return { 
+          allowed, 
+          resetTime: userLimit.resetTime, 
+          currentCount: userLimit.count 
+        };
+      }
+    } finally {
+      // Always release lock
+      this.locks.delete(userKey);
+    }
+  }
+
   // Middleware function
   middleware(type: 'analysis' | 'upload' = 'analysis') {
     const config = this.configs.get(type);
@@ -58,42 +108,29 @@ class RateLimiter {
       const now = Date.now();
       const userKey = `${type}:${userId}`;
 
-      // Check rate limit
-      const userLimit = this.userLimits.get(userKey);
+      // Use atomic rate limit check
+      const rateLimitResult = this.atomicRateLimitCheck(userKey, config, now);
       
-      if (!userLimit || now > userLimit.resetTime) {
-        // New window or expired window
-        this.userLimits.set(userKey, {
-          count: 1,
-          resetTime: now + config.windowMs,
-          lastAccess: now
+      if (!rateLimitResult.allowed) {
+        logger.warn('[RATE LIMIT] User exceeded rate limit', {
+          userId,
+          type,
+          count: rateLimitResult.currentCount,
+          limit: config.maxRequests,
+          windowMs: config.windowMs
         });
-      } else {
-        // Existing window
-        userLimit.count++;
-        userLimit.lastAccess = now;
-        
-        if (userLimit.count > config.maxRequests) {
-          logger.warn('[RATE LIMIT] User exceeded rate limit', {
-            userId,
-            type,
-            count: userLimit.count,
-            limit: config.maxRequests,
-            windowMs: config.windowMs
-          });
 
-          return res.status(429).json({
-            success: false,
-            error: {
-              code: 'RATE_LIMIT_EXCEEDED',
-              message: config.message,
-              retryAfter: Math.ceil((userLimit.resetTime - now) / 1000)
-            }
-          });
-        }
+        return res.status(429).json({
+          success: false,
+          error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: config.message,
+            retryAfter: rateLimitResult.resetTime ? Math.ceil((rateLimitResult.resetTime - now) / 1000) : 60
+          }
+        });
       }
 
-      // Check concurrent job limit
+      // Check concurrent job limit (atomic)
       const currentConcurrent = this.concurrentJobs.get(userId) || 0;
       
       if (currentConcurrent >= config.maxConcurrent) {
@@ -117,8 +154,8 @@ class RateLimiter {
       // Add rate limit headers
       res.set({
         'X-RateLimit-Limit': config.maxRequests.toString(),
-        'X-RateLimit-Remaining': Math.max(0, config.maxRequests - (userLimit?.count || 0)).toString(),
-        'X-RateLimit-Reset': new Date((userLimit?.resetTime || now) + config.windowMs).toISOString(),
+        'X-RateLimit-Remaining': Math.max(0, config.maxRequests - (rateLimitResult.currentCount || 0)).toString(),
+        'X-RateLimit-Reset': new Date(rateLimitResult.resetTime || (now + config.windowMs)).toISOString(),
         'X-Concurrent-Limit': config.maxConcurrent.toString(),
         'X-Concurrent-Remaining': Math.max(0, config.maxConcurrent - currentConcurrent).toString()
       });

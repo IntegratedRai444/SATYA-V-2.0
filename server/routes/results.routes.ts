@@ -28,7 +28,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     // Fetch analysis result from tasks table
     const { data: task, error } = await supabaseAdmin
       .from('tasks')
-      .select(`id, type, filename, result, confidence_score, detection_details, metadata, created_at, updated_at`)
+      .select(`id, type, filename, result, detection_details, metadata, created_at, updated_at`)
       .eq('id', id)
       .eq('user_id', userId)
       .eq('type', 'analysis')
@@ -86,7 +86,6 @@ router.get('/:id', async (req: Request, res: Response) => {
           .from('tasks')
           .update({
             result: safeJson({ status: 'failed', reason: 'timeout' }),
-            confidence_score: 0,
             updated_at: new Date().toISOString()
           })
           .eq('id', id);

@@ -16,7 +16,9 @@ interface AuthState {
   clearError: () => void;
 }
 
+// Single auth listener flag to prevent race conditions
 let authListenerSetup = false;
+let isInitializing = false;
 
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
@@ -25,32 +27,43 @@ export const useAuthStore = create<AuthState>((set) => ({
   error: null,
 
   initialize: async () => {
-    // Prevent multiple listeners
-    if (authListenerSetup) return;
-    authListenerSetup = true;
+    // Prevent multiple initializations
+    if (isInitializing || authListenerSetup) return;
+    isInitializing = true;
 
     try {
       // Get initial session
       const { data: { session } } = await supabase.auth.getSession();
-      set({ user: session?.user ?? null, session, loading: false });
+      
+      if (!authListenerSetup) {
+        // Set up single auth state listener
+        authListenerSetup = true;
+        supabase.auth.onAuthStateChange(
+          (event, session) => {
+            console.log(`[AUTH] State changed: ${event}`);
+            set({ 
+              user: session?.user ?? null, 
+              session, 
+              loading: false,
+              error: null 
+            });
+          }
+        );
+      }
 
-      // Set up single auth state listener
-      supabase.auth.onAuthStateChange(
-        (event, session) => {
-          console.log(`[AUTH] State changed: ${event}`);
-          set({ 
-            user: session?.user ?? null, 
-            session, 
-            loading: false,
-            error: null 
-          });
-        }
-      );
+      // Set initial state
+      set({ 
+        user: session?.user ?? null, 
+        session, 
+        loading: false 
+      });
     } catch (error) {
       set({ 
         error: error instanceof Error ? error.message : 'Failed to initialize auth',
         loading: false 
       });
+    } finally {
+      isInitializing = false;
     }
   },
 
@@ -76,8 +89,6 @@ export const useAuthStore = create<AuthState>((set) => ({
         options: { data: metadata }
       });
       if (error) throw error;
-      
-      // Profile creation would be implemented here if needed
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to sign up' });
     } finally {
@@ -101,12 +112,12 @@ export const useAuthStore = create<AuthState>((set) => ({
   clearError: () => set({ error: null }),
 }));
 
-// Initialize auth store on import with proper error handling
+// Initialize auth store once on import
 const initializeAuthStore = async () => {
   try {
-    const authStore = useAuthStore.getState();
-    if (!authListenerSetup) {
-      await authStore.initialize();
+    if (!authListenerSetup && !isInitializing) {
+      const store = useAuthStore.getState();
+      await store.initialize();
     }
   } catch (error) {
     console.error('Failed to initialize auth store:', error);

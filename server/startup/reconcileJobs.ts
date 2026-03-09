@@ -85,7 +85,6 @@ export async function reconcileStaleJobs(): Promise<void> {
           .from('tasks')
           .update({
             result: safeJson({ status: 'failed', reason: 'stale_job', recovered: true }),
-            confidence_score: 0,
             updated_at: new Date().toISOString()
           })
           .eq('id', job.id);
@@ -202,7 +201,6 @@ export async function cleanupRunningJobs(): Promise<void> {
           .from('tasks')
           .update({
             result: safeJson({ status: 'failed', reason: 'shutdown_cleanup' }),
-            confidence_score: 0,
             updated_at: new Date().toISOString()
           })
           .eq('id', job.id);

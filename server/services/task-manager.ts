@@ -1,6 +1,6 @@
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
-import { safeJson } from '../utils/result-parser';
+import { safeJson, parseAnalysisResult } from '../utils/result-parser';
 
 // Get centralized Supabase client
 const supabase = getSupabaseClient();
@@ -100,7 +100,6 @@ export class TaskManager {
         type,
         filename: fileInfo.name,
         result: safeJson({ status: 'processing' }),
-        confidence_score: 0,
         detection_details: null,
         metadata: {
           originalName: fileInfo.name,
@@ -151,14 +150,14 @@ export class TaskManager {
         userId: task.user_id,
         type: task.type,
         status: task.result === 'processing' ? 'processing' : task.result === 'failed' ? 'failed' : 'completed',
-        progress: task.confidence_score > 0 ? 100 : 0,
+        progress: parseAnalysisResult(task.result).confidence > 0 ? 100 : 0,
         fileName: task.filename,
         fileSize: 0, // Not stored in tasks table
         fileType: task.type,
         filePath: '', // Not stored in tasks table
         reportCode: '', // Not stored in tasks table
         result: task.detection_details ? task.detection_details : null,
-        error: task.confidence_score === 0 ? { message: 'Analysis failed' } : null,
+        error: parseAnalysisResult(task.result).confidence === 0 ? { message: 'Analysis failed' } : null,
         startedAt: task.created_at ? new Date(task.created_at) : null,
         completedAt: task.updated_at ? new Date(task.updated_at) : null,
         metadata: task.metadata ? task.metadata : {}
@@ -209,7 +208,6 @@ export class TaskManager {
         .from('tasks')
         .update({
           result: safeJson({ status: updateData.status, progress: updateData.progress }),
-          confidence_score: updateData.progress === 100 ? 1 : updateData.progress / 100,
           updated_at: new Date().toISOString()
         })
         .eq('id', taskId);
@@ -234,7 +232,6 @@ export class TaskManager {
         .from('tasks')
         .update({
           result: safeJson({ status: 'completed', prediction: result.prediction, confidence: result.confidence }),
-          confidence_score: result.confidence || 1,
           detection_details: result,
           updated_at: new Date().toISOString()
         })
@@ -260,7 +257,6 @@ export class TaskManager {
         .from('tasks')
         .update({
           result: safeJson({ status: 'failed', reason: 'task_failed' }),
-          confidence_score: 0,
           updated_at: new Date().toISOString()
         })
         .eq('id', taskId);
@@ -301,14 +297,14 @@ export class TaskManager {
         userId: task.user_id,
         type: task.type,
         status: task.result === 'processing' ? 'processing' : task.result === 'failed' ? 'failed' : 'completed',
-        progress: task.confidence_score > 0 ? 100 : 0,
+        progress: parseAnalysisResult(task.result).confidence > 0 ? 100 : 0,
         fileName: task.filename,
         fileSize: 0,
         fileType: task.type,
         filePath: '',
         reportCode: '',
         result: task.detection_details ? task.detection_details : null,
-        error: task.confidence_score === 0 ? { message: 'Analysis failed' } : null,
+        error: parseAnalysisResult(task.result).confidence === 0 ? { message: 'Analysis failed' } : null,
         startedAt: task.created_at ? new Date(task.created_at) : null,
         completedAt: task.updated_at ? new Date(task.updated_at) : null,
         metadata: task.metadata ? task.metadata : {}

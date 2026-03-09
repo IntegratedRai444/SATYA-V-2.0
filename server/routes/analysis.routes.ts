@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import multer, { FileFilterCallback } from 'multer';
 import { IMAGE_INFERENCE_TIMEOUT, VIDEO_INFERENCE_TIMEOUT, AUDIO_INFERENCE_TIMEOUT } from '../config/job-timeouts';
-import { insertTask, updateTask, failTask } from '../lib/supabase';
+import { insertTask, updateTask, failTask, getTask } from '../lib/supabase';
 import { pythonBridge } from '../services/python-http-bridge';
 import FormData from 'form-data';
 import { randomUUID } from 'crypto';
@@ -13,6 +13,7 @@ import { setImmediate } from 'timers';
 import { requestIdMiddleware } from '../middleware/request-id';
 import { incrementConcurrentJobs, decrementConcurrentJobs, analysisRateLimit } from '../middleware/rate-limiter';
 import { createFallbackMiddleware } from '../middleware/fallback-middleware';
+import { safeJson } from '../utils/result-parser';
 import { recordJobStart } from './system-metrics';
 import { ContractGuard } from '../types/canonical-contracts';
 import { normalizePythonError, normalizePythonResponse } from '../normalizers/python-response-normalizer';
@@ -312,7 +313,7 @@ router.post('/analysis/unified/:type',
 
           interface PythonResponse {
             status: number;
-            data?: any;
+            data?: Record<string, unknown>;
             error?: string;
           }
 
@@ -322,6 +323,9 @@ router.post('/analysis/unified/:type',
           
           while (retryCount < maxRetries) {
             try {
+              // 🔍 LATENCY TRACKING: Start timing
+              const pythonStartTime = Date.now();
+              
               pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, formData, {
                 headers: {
                   'x-user-id': userId || 'anonymous',
@@ -329,6 +333,17 @@ router.post('/analysis/unified/:type',
                   'x-job-id': job.id
                 },
                 timeout
+              });
+              
+              // 🔍 LATENCY TRACKING: Log Python service response time
+              const pythonLatency = Date.now() - pythonStartTime;
+              logger.info('[PYTHON_LATENCY]', {
+                jobId: job.id,
+                userId,
+                type,
+                latency: `${pythonLatency}ms`,
+                retryCount,
+                status: pythonResponse?.status
               });
               
               // If successful, break retry loop
@@ -372,11 +387,11 @@ router.post('/analysis/unified/:type',
 
             // Update task with normalized results first
             await updateTask(job.id, {
-              result: {
+              result: safeJson({
                 status: 'completed',
                 ...normalizedResponse.data
-              },
-              confidence_score: normalizedResponse.data?.confidence || 0
+              }),
+              detection_details: normalizedResponse.data
             });
 
             // Send completion event after database update
@@ -520,7 +535,7 @@ router.get('/python/health', async (req: Request, res: Response) => {
       success: true,
       python_service: {
         status: 'healthy',
-        response_code: pythonHealth.status,
+        response_code: (pythonHealth as { status: number }).status,
         timestamp: new Date().toISOString()
       },
       bridge: {
@@ -540,6 +555,42 @@ router.get('/python/health', async (req: Request, res: Response) => {
         status: 'disconnected',
         last_check: new Date().toISOString()
       }
+    });
+  }
+});
+
+// Get analysis job results
+router.get('/analysis/results/:jobId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const jobId = req.params.jobId;
+    const userId = req.user?.id;
+
+    // Get task from database with RLS enforcement
+    const task = await getTask(jobId);
+
+    // Ensure user can only access their own tasks
+    if (task.user_id !== userId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Access denied - you can only access your own analysis results'
+      });
+    }
+
+    res.json({
+      success: true,
+      data: task
+    });
+
+  } catch (error) {
+    logger.error('Failed to fetch job result', { 
+      jobId: req.params.jobId, 
+      userId: req.user?.id,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    });
+    
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch job result'
     });
   }
 });

@@ -76,17 +76,17 @@ import { BatchProcessingProvider } from '@/contexts/BatchProcessingContext';
 import { RouterProvider } from 'react-router-dom';
 import { router } from './utils/router';
 import React from 'react';
-// import { PerformanceMonitor, MemoryMonitor } from './utils/performanceOptimizer';
-// import { initSentry } from './lib/sentry'; // Temporarily disabled
+import { PerformanceMonitor } from './utils/performanceOptimizer';
+import { initSentry } from './lib/sentry';
 import './index.css';
 import { SimpleThemeProvider } from './components/ThemeProvider';
 import { FallbackComponent } from './components/ErrorFallback';
 
 // Initialize Sentry
-// initSentry(); // Temporarily disabled to debug browser freezing
+initSentry();
 
 // Start performance monitoring
-// PerformanceMonitor.mark('app-init-start');
+PerformanceMonitor.mark('app-init-start');
 
 // Create a client
 const queryClient = new QueryClient({
@@ -151,9 +151,11 @@ root.render(
   </StrictMode>
 );
 
+// Mark app initialization complete
+PerformanceMonitor.mark('app-init-end');
+
 // End performance monitoring
-// PerformanceMonitor.mark('app-init-end');
-// PerformanceMonitor.measure('app-initialization', 'app-init-start', 'app-init-end');
+performance.measure('app-initialization', 'app-init-start', 'app-init-end');
 
 // Log memory usage in development
 if ((import.meta as any).env?.DEV) {

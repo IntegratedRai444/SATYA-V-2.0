@@ -13,9 +13,6 @@ const ANALYSIS_TABLE = 'tasks';
 
 const router = Router();
 
-// 🔥 PRODUCTION: Development-friendly auth check
-const isDevelopment = process.env.NODE_ENV === 'development';
-
 // Rate limiter for dashboard endpoints
 const dashboardRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -25,15 +22,9 @@ const dashboardRateLimit = rateLimit({
   legacyHeaders: false,
 });
 
-// 🔥 PRODUCTION: Enhanced auth middleware with development fallback
+// 🔥 PRODUCTION: Enhanced auth middleware - ALWAYS REQUIRE AUTH
 const checkAuth = (req: Request, res: Response, next: (err?: unknown) => void) => {
-  // In development, allow requests without auth for easier testing
-  if (isDevelopment) {
-    logger.info('[DASHBOARD] Development mode - auth bypassed');
-    return next();
-  }
-  
-  // In production, require auth
+  // Always require authentication - remove development bypass
   return authenticate(req, res, next);
 };
 
@@ -41,36 +32,19 @@ const checkAuth = (req: Request, res: Response, next: (err?: unknown) => void) =
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Response) => {
   try {
-    // 🔥 PRODUCTION: Enhanced user detection with fallback
+    // 🔥 PRODUCTION: Enhanced user detection
     let userId = req.user?.id;
     
-    // Try to get user from Supabase auth if not in req.user
     if (!userId) {
-      try {
-        const supabase = getSupabaseClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        userId = user?.id;
-        logger.info('[DASHBOARD] User retrieved from Supabase auth', { userId });
-      } catch (authError) {
-        logger.warn('[DASHBOARD] No user found in request or Supabase auth', {
-          authError: authError instanceof Error ? authError.message : 'Unknown error'
-        });
-      }
-    }
-    
-    // 🔥 PRODUCTION: Development-friendly auth handling
-    if (!userId && !isDevelopment) {
       return res.status(401).json({
         success: false,
-        error: 'Unauthorized - No valid user session found',
-        devMode: isDevelopment
+        error: 'Unauthorized - No valid user session found'
       });
     }
     
-    // 🔥 PRODUCTION: Log user access for debugging
+    // 🔥 PRODUCTION: Log user access
     logger.info('[DASHBOARD_STATS] User access', {
-      userId: userId || 'development-user',
-      devMode: isDevelopment,
+      userId: userId,
       hasUserInReq: !!req.user,
       hasUserInAuth: !!userId
     });
@@ -81,13 +55,12 @@ router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Re
       result: unknown;
       type: string;
       created_at: string;
-      confidence_score: number;
       filename?: string;
     }> = [];
     try {
       const { data: tasksData, error: tasksError } = await supabase
         .from(ANALYSIS_TABLE)
-        .select('id, result, type, created_at, confidence_score, filename')
+        .select('id, result, type, created_at, filename')
         .eq('user_id', userId)
         .eq('type', 'analysis')
         .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
@@ -198,7 +171,7 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
     // Get user's analysis data
     const { data: tasks, error: tasksError } = await supabase
       .from(ANALYSIS_TABLE)
-      .select('id, type, created_at, filename, result, confidence_score')
+      .select('id, type, created_at, filename, result')
       .eq('user_id', userId)
       .eq('type', 'analysis')
       .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
@@ -282,7 +255,7 @@ router.get('/recent-activity', requireAuth, dashboardRateLimit, async (req: any,
     // Get recent analysis activities (last 10)
     const { data: activities, error: activitiesError } = await supabase
       .from(ANALYSIS_TABLE)
-      .select('id, type, result, created_at, confidence_score, filename')
+      .select('id, type, result, created_at, filename')
       .eq('user_id', userId)
       .eq('type', 'analysis')
       .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter

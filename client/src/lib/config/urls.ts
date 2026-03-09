@@ -60,12 +60,12 @@ export const API_ENDPOINTS = {
   REFRESH_TOKEN: '/auth/refresh-token',
   CSRF_TOKEN: '/auth/csrf-token',
   
-  // Analysis - Updated to use canonical unified endpoints
-  ANALYZE_IMAGE: '/api/v2/analysis/unified/image',
-  ANALYZE_VIDEO: '/api/v2/analysis/unified/video', 
-  ANALYZE_AUDIO: '/api/v2/analysis/unified/audio',
-  ANALYZE_MULTIMODAL: '/api/v2/analysis/unified/multimodal',
-  GET_ANALYSIS: '/api/v2/analysis/',
+  // Analysis - Updated to use canonical unified endpoints (no /api/v2 prefix)
+  ANALYZE_IMAGE: '/analysis/unified/image',
+  ANALYZE_VIDEO: '/analysis/unified/video', 
+  ANALYZE_AUDIO: '/analysis/unified/audio',
+  ANALYZE_MULTIMODAL: '/analysis/unified/multimodal',
+  GET_ANALYSIS: '/analysis/',
   
   // Dashboard
   DASHBOARD_STATS: '/dashboard/stats',

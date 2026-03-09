@@ -123,7 +123,6 @@ export async function insertTask(userId: string, taskData: {
  */
 export async function updateTask(taskId: string, updates: {
   result?: Record<string, unknown>;
-  confidence_score?: number;
   detection_details?: Record<string, unknown> | null;
   error?: string | null;
 }) {
@@ -135,10 +134,6 @@ export async function updateTask(taskId: string, updates: {
 
   if (updates.result !== undefined) {
     updateData.result = updates.result;
-  }
-  
-  if (updates.confidence_score !== undefined) {
-    updateData.confidence_score = updates.confidence_score;
   }
   
   if (updates.detection_details !== undefined) {

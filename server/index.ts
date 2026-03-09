@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-import express, { Request, Response, NextFunction } from 'express';
+import express, { Request, Response } from 'express';
 import { createServer } from 'http';
 import path from 'path';
 import cookieParser from 'cookie-parser';
@@ -12,6 +12,7 @@ import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs'
 import { migrateJsonbResults } from './scripts/fixJsonbResults';
 import globalErrorHandlers from './config/global-error-handlers';
 import { sanitizeInput } from './middleware/validation';
+import { logger } from './config/logger';
 
 // Load environment variables
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
@@ -24,33 +25,63 @@ const port = process.env.PORT || 5001;
 
 // 🔥 FIX 5 — Memory Hard Floor: Add memory monitoring
 const HARD_LIMIT_MB = 4096; // 4GB hard cap
+const WARNING_LIMIT_MB = 3072; // 3GB warning threshold
 
-// Memory monitoring function
+// Memory monitoring function with improved management
 const checkMemoryUsage = () => {
   const memUsage = process.memoryUsage();
   const rssMB = memUsage.rss / 1024 / 1024;
+  const heapUsedMB = memUsage.heapUsed / 1024 / 1024;
+  const heapTotalMB = memUsage.heapTotal / 1024 / 1024;
+  const externalMB = memUsage.external / 1024 / 1024;
+  
+  // Log memory usage metrics
+  if (rssMB > WARNING_LIMIT_MB) {
+    logger.warn('[MEMORY] High memory usage detected', {
+      rss: `${rssMB.toFixed(2)}MB`,
+      heapUsed: `${heapUsedMB.toFixed(2)}MB`,
+      heapTotal: `${heapTotalMB.toFixed(2)}MB`,
+      external: `${externalMB.toFixed(2)}MB`,
+      warning: WARNING_LIMIT_MB,
+      hard: HARD_LIMIT_MB
+    });
+  }
   
   if (rssMB > HARD_LIMIT_MB) {
-    console.error('🚨 HARD MEMORY CAP REACHED', {
+    logger.error('[MEMORY] HARD MEMORY CAP REACHED', {
       rss: `${rssMB.toFixed(2)}MB`,
-      heapTotal: `${(memUsage.heapTotal / 1024 / 1024).toFixed(2)}MB`,
-      heapUsed: `${(memUsage.heapUsed / 1024 / 1024).toFixed(2)}MB`,
-      external: `${(memUsage.external / 1024 / 1024).toFixed(2)}MB`,
+      heapUsed: `${heapUsedMB.toFixed(2)}MB`,
+      heapTotal: `${heapTotalMB.toFixed(2)}MB`,
+      external: `${externalMB.toFixed(2)}MB`,
       limit: `${HARD_LIMIT_MB}MB`
     });
     
     // Trigger emergency cleanup
-    console.error('🧹 Triggering emergency cleanup due to memory pressure');
+    logger.error('[MEMORY] Triggering emergency cleanup due to memory pressure');
     
-    // Force garbage collection
+    // Force garbage collection if available
     if (global.gc) {
+      logger.info('[MEMORY] Forcing garbage collection');
       global.gc();
+      
+      // Check memory after GC
+      setTimeout(() => {
+        const afterGC = process.memoryUsage();
+        const afterGCMB = afterGC.rss / 1024 / 1024;
+        logger.info('[MEMORY] Memory after garbage collection', {
+          before: `${rssMB.toFixed(2)}MB`,
+          after: `${afterGCMB.toFixed(2)}MB`,
+          freed: `${(rssMB - afterGCMB).toFixed(2)}MB`
+        });
+      }, 1000);
     }
     
-    // In production, you might want to restart the process
+    // In production, initiate graceful shutdown if memory is still critical
     if (process.env.NODE_ENV === 'production') {
-      console.error('💀 Memory limit exceeded in production - initiating graceful shutdown');
-      process.exit(1);
+      logger.error('[MEMORY] Memory limit exceeded in production - initiating graceful shutdown');
+      setTimeout(() => {
+        process.exit(1);
+      }, 5000); // Give 5 seconds for cleanup
     }
   }
 };
@@ -72,34 +103,36 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Input sanitization middleware
 app.use(sanitizeInput);
 
-// Request logging middleware
-app.use((req, res, next) => {
-  console.log('🔍 REQUEST DEBUG', {
-    path: req.path,
-    method: req.method,
-    headers: req.headers,
-    cookies: req.cookies,
-    rawCookies: req.headers.cookie
+// Request logging middleware (SECURITY: Disabled in production)
+if (process.env.NODE_ENV === 'development') {
+  app.use((req, res, next) => {
+    console.log('🔍 REQUEST DEBUG', {
+      path: req.path,
+      method: req.method,
+      headers: req.headers,
+      cookies: req.cookies,
+      rawCookies: req.headers.cookie
+    });
+    next();
   });
-  next();
-});
+}
 
 app.use(createRequestLogger());
 
-// CORS middleware with credentials support
+// CORS middleware with credentials support (SECURITY: Production-safe)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const allowedOrigins = [
-    'http://localhost:3000',
-    'http://localhost:5173',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:5173'
-  ];
+  const allowedOrigins = process.env.NODE_ENV === 'production' 
+    ? (process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
+    : [
+        'http://localhost:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:5173'
+      ];
   
   if (origin && allowedOrigins.includes(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
-  } else if (!origin) {
-    res.header('Access-Control-Allow-Origin', '*');
   }
   
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD');
@@ -129,12 +162,11 @@ app.get('/health', (req: Request, res: Response) => {
 app.use('/api/v2', routes);
 app.use('/system', systemRouter);
 
-// Error handling middleware (must be last)
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+// Error handling middleware (SECURITY: Limited information exposure)
+app.use((err: Error, req: Request, res: Response) => {
   console.error('Unhandled error:', err);
   console.error('Error details:', {
     message: err.message,
-    stack: err.stack,
     path: req.path,
     method: req.method,
     // Don't log entire request body for security
