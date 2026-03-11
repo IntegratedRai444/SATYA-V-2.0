@@ -929,7 +929,7 @@ class ImageDetector:
                     
                     # Extract key forensic findings
                     if 'ela_analysis' in forensic_results:
-                        ela_score = forensic_results['ela_analysis'].get('ela_score', 0.5)
+                        ela_score = forensic_results['ela_analysis'].get('score', 0.5)
                         if ela_score > 0.7:
                             result['key_findings'].append(f"High ELA score ({ela_score:.2f}) suggests possible manipulation")
                     
@@ -1052,7 +1052,7 @@ class ImageDetector:
         
         # ELA Analysis (weight: 0.25)
         if 'ela_analysis' in forensic_results:
-            ela_score = forensic_results['ela_analysis'].get('ela_score', 0.5)
+            ela_score = forensic_results['ela_analysis'].get('score', 0.5)
             # High ELA score suggests manipulation, so invert
             forensic_ela_score = 1.0 - min(ela_score, 1.0)
             scores.append(forensic_ela_score)

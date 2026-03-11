@@ -6,8 +6,8 @@ export const pythonConfig = {
   // Base URL of Python service (fixed for local development)
   apiUrl: process.env.PYTHON_SERVICE_URL || 'http://localhost:8000',
   
-  // API Key for authenticating with the Python service
-  apiKey: process.env.PYTHON_SERVICE_API_KEY || 'python-service-api-key-set-in-env',
+  // API Key for authenticating with the Python service - REMOVED (stateless service)
+  // apiKey: process.env.PYTHON_SERVICE_API_KEY || 'python-service-api-key-set-in-env',
   
   // Timeout for API requests (in milliseconds) - MATCH PYTHON 15 MIN
   requestTimeout: parseInt(process.env.PYTHON_SERVICE_TIMEOUT || '900000', 10), // 15 minutes

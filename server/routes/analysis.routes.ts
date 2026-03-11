@@ -326,7 +326,7 @@ router.post('/analysis/unified/:type',
               // 🔍 LATENCY TRACKING: Start timing
               const pythonStartTime = Date.now();
               
-              pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, formData, {
+              pythonResponse = await pythonBridge.post(`/ml/analyze/${type}`, formData, {
                 headers: {
                   'x-user-id': userId || 'anonymous',
                   'x-request-id': correlationId,
@@ -390,7 +390,7 @@ router.post('/analysis/unified/:type',
               result: safeJson({
                 status: 'completed',
                 ...normalizedResponse.data
-              }),
+              }) as Record<string, unknown>,
               detection_details: normalizedResponse.data
             });
 
@@ -562,7 +562,7 @@ router.get('/python/health', async (req: Request, res: Response) => {
 // Get analysis job results
 router.get('/analysis/results/:jobId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const jobId = req.params.jobId;
+    const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
     const userId = req.user?.id;
 
     // Get task from database with RLS enforcement

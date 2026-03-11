@@ -92,7 +92,7 @@ const DEFAULT_CONFIG: CustomAxiosRequestConfig = {
   timeout: pythonConfig.requestTimeout, // 15 minutes for ML operations
   headers: {
     'Content-Type': 'application/json',
-    'X-API-Key': pythonConfig.apiKey,
+    // API Key removed - Python service is now stateless
   },
   validateStatus: (status: number) => status < 500, // Don't throw for 4xx errors
 };

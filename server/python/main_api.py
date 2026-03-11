@@ -70,14 +70,10 @@ if sys.platform == "win32":
 
 from config import settings
 
-# Import authentication middleware for compatibility
-try:
-    from middleware.auth_middleware import get_current_user
-    MIDDLEWARE_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"⚠️ Could not import auth middleware: {e}")
-    get_current_user = None
-    MIDDLEWARE_AVAILABLE = False
+# Authentication middleware removed - Python service is now stateless
+# Node gateway handles all authentication
+MIDDLEWARE_AVAILABLE = False
+get_current_user = None
 
 try:
     logger.info("✅ Configuration loaded successfully")
@@ -1310,7 +1306,7 @@ async def test_analyze_image(
         }
 
 
-@app.post("/api/v2/analysis/unified/image")
+@app.post("/ml/analyze/image")
 
 async def analyze_image_unified(
 
@@ -1318,9 +1314,7 @@ async def analyze_image_unified(
 
     analyze_forensics: bool = True,
 
-    request_id: Optional[str] = None,
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+    request_id: Optional[str] = None
 
 ):
 
@@ -1335,8 +1329,9 @@ async def analyze_image_unified(
 
         analyze_forensics: Whether to perform forensic analysis
 
-        current_user: Authenticated user (if auth enabled)
+        request_id: Optional request ID for tracking
 
+        
         
     Returns:
 
@@ -1345,14 +1340,13 @@ async def analyze_image_unified(
     """
 
     # Apply timeout wrapper (5 minutes for image analysis)
-    return await timeout_wrapper(_analyze_image_internal, file, analyze_forensics, request_id, current_user, timeout=300)
+    return await timeout_wrapper(_analyze_image_internal, file, analyze_forensics, request_id, timeout=300)
 
 # Internal image analysis function
 async def _analyze_image_internal(
     file: UploadFile = File(...),
     analyze_forensics: bool = True,
-    request_id: Optional[str] = None,
-    current_user: Optional[Dict] = None
+    request_id: Optional[str] = None
 ):
 
     # Check unified detector availability, fallback to SentinelAgent if not available
@@ -1382,19 +1376,19 @@ async def _analyze_image_internal(
                     image_array = np.array(image)
                     
                     # Use image detector
-                    result_data = sentinel.image_detector.analyze_image(image_array)
+                    result_data = sentinel.image_detector.analyze(image_array, detect_faces=True, analyze_forensics=True)
                     
-                    # Convert to UNIVERSAL response format
+                    # Convert to NODE-COMPATIBLE response format
                     result_dict = {
                         "success": True,
                         "media_type": "image",
-                        "prediction": "fake" if result_data.get('is_deepfake', False) else "real",
-                        "confidence": float(result_data.get('confidence', 0.0)),
+                        "label": "Deepfake" if result_data.get('is_deepfake', False) else "Real",
+                        "fake_score": float(result_data.get('confidence', 0.0)),
                         "reasoning": result_data.get('reasoning', None),
                         "metadata": {
                             "filename": file.filename,
                             "file_size": len(contents),
-                            "user_id": current_user.get("id") if current_user else "anonymous",
+                            "user_id": "anonymous",  # Stateless - Node handles auth
                             "model_name": result_data.get('model_name', 'sentinel_agent'),
                             "is_deepfake": result_data.get('is_deepfake', False)
                         },
@@ -1489,12 +1483,11 @@ async def _analyze_image_internal(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v2/analysis/unified/video")
+@app.post("/ml/analyze/video")
 
 async def analyze_video_unified(
     file: UploadFile = File(...),
-    analyze_frames: Optional[int] = None,
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+    analyze_frames: Optional[int] = None
 ):
     """
     Unified video analysis with consistent interface.
@@ -1502,20 +1495,18 @@ async def analyze_video_unified(
     Args:
         file: Video file to analyze
         analyze_frames: Number of frames to analyze
-        current_user: Authenticated user (if auth enabled)
         
     Returns:
         Standardized analysis result
     """
 
     # Apply timeout wrapper (10 minutes for video analysis)
-    return await timeout_wrapper(_analyze_video_internal, file, analyze_frames, current_user, timeout=600)
+    return await timeout_wrapper(_analyze_video_internal, file, analyze_frames, timeout=600)
 
 # Internal video analysis function
 async def _analyze_video_internal(
     file: UploadFile,
-    analyze_frames: Optional[int] = None,
-    current_user: Optional[Dict] = None
+    analyze_frames: Optional[int] = None
 ):
     """
     Internal video analysis with timeout wrapper.
@@ -1538,26 +1529,28 @@ async def _analyze_video_internal(
                 
                 if hasattr(sentinel, 'video_detector') and sentinel.video_detector:
                     # Use video detector
-                    result_data = sentinel.video_detector.analyze_video(contents)
+                    result_data = sentinel.video_detector.detect(contents)
                     
-                    # Convert to unified format
+                    # Convert to NODE-COMPATIBLE response format
                     result_dict = {
-                        "filename": file.filename,
-                        "file_size": len(contents),
-                        "user_id": current_user.get("id") if current_user else "anonymous",
-                        "authenticity": "deepfake" if result_data.get('is_deepfake', False) else "authentic",
-                        "confidence": float(result_data.get('confidence', 0.0)),
-                        "is_deepfake": result_data.get('is_deepfake', False),
-                        "model_name": result_data.get('model_name', 'sentinel_agent'),
-                        "success": True
-                    }
-                    
-                    logger.info(f"SentinelAgent fallback video analysis: {result_dict['authenticity']} ({result_dict['confidence']:.2f})")
-                    
-                    return {
                         "success": True,
-                        "result": result_dict
+                        "media_type": "video",
+                        "label": "Deepfake" if result_data.get('is_deepfake', False) else "Real",
+                        "fake_score": float(result_data.get('confidence', 0.0)),
+                        "reasoning": result_data.get('reasoning', None),
+                        "metadata": {
+                            "filename": file.filename,
+                            "file_size": len(contents),
+                            "user_id": "anonymous",  # Stateless - Node handles auth
+                            "model_name": result_data.get('model_name', 'sentinel_agent'),
+                            "is_deepfake": result_data.get('is_deepfake', False)
+                        },
+                        "processing_time_ms": result_data.get('processing_time_ms', None)
                     }
+                    
+                    logger.info(f"SentinelAgent fallback video analysis: {result_dict['label']} ({result_dict['fake_score']:.2f})")
+                    
+                    return result_dict
                 else:
                     raise HTTPException(status_code=503, detail="Video detector not available in SentinelAgent")
                     
@@ -1622,30 +1615,27 @@ async def _analyze_video_internal(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v2/analysis/unified/audio")
+@app.post("/ml/analyze/audio")
 
 async def analyze_audio_unified(
-    file: UploadFile = File(...),
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+    file: UploadFile = File(...)
 ):
     """
     Unified audio analysis with consistent interface.
     
     Args:
         file: Audio file to analyze
-        current_user: Authenticated user (if auth enabled)
         
     Returns:
         Standardized analysis result
     """
 
     # Apply timeout wrapper (8 minutes for audio analysis)
-    return await timeout_wrapper(_analyze_audio_internal, file, current_user, timeout=480)
+    return await timeout_wrapper(_analyze_audio_internal, file, timeout=480)
 
 # Internal audio analysis function
 async def _analyze_audio_internal(
-    file: UploadFile,
-    current_user: Optional[Dict] = None
+    file: UploadFile
 ):
     """
     Internal audio analysis with timeout wrapper.
@@ -1668,26 +1658,28 @@ async def _analyze_audio_internal(
                 
                 if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector:
                     # Use audio detector
-                    result_data = sentinel.audio_detector.analyze_audio(contents)
+                    result_data = sentinel.audio_detector.detect(contents)
                     
-                    # Convert to unified format
+                    # Convert to NODE-COMPATIBLE response format
                     result_dict = {
-                        "filename": file.filename,
-                        "file_size": len(contents),
-                        "user_id": current_user.get("id") if current_user else "anonymous",
-                        "authenticity": "deepfake" if result_data.get('is_deepfake', False) else "authentic",
-                        "confidence": float(result_data.get('confidence', 0.0)),
-                        "is_deepfake": result_data.get('is_deepfake', False),
-                        "model_name": result_data.get('model_name', 'sentinel_agent'),
-                        "success": True
-                    }
-                    
-                    logger.info(f"SentinelAgent fallback audio analysis: {result_dict['authenticity']} ({result_dict['confidence']:.2f})")
-                    
-                    return {
                         "success": True,
-                        "result": result_dict
+                        "media_type": "audio",
+                        "label": "Deepfake" if result_data.get('is_deepfake', False) else "Real",
+                        "fake_score": float(result_data.get('confidence', 0.0)),
+                        "reasoning": result_data.get('reasoning', None),
+                        "metadata": {
+                            "filename": file.filename,
+                            "file_size": len(contents),
+                            "user_id": "anonymous",  # Stateless - Node handles auth
+                            "model_name": result_data.get('model_name', 'sentinel_agent'),
+                            "is_deepfake": result_data.get('is_deepfake', False)
+                        },
+                        "processing_time_ms": result_data.get('processing_time_ms', None)
                     }
+                    
+                    logger.info(f"SentinelAgent fallback audio analysis: {result_dict['label']} ({result_dict['fake_score']:.2f})")
+                    
+                    return result_dict
                 else:
                     raise HTTPException(status_code=503, detail="Audio detector not available in SentinelAgent")
                     
@@ -1874,13 +1866,11 @@ async def get_unified_detector_status():
         }
 
 
-@app.post("/api/v2/analysis/multimodal")
+@app.post("/ml/analyze/multimodal")
 
 async def analyze_multimodal(
 
-    request: Request,
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+    request: Request
 
 ):
 
@@ -2180,9 +2170,7 @@ async def get_database_status():
 
 async def analyze_canonical(
 
-    request: Request,
-
-    current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
+    request: Request
 
 ):
 
