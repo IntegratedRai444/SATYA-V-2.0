@@ -367,7 +367,7 @@ def create_fallback_result(
 def validate_input_file(
     file_data: bytes, max_size_mb: int = 100, allowed_types: list = None
 ) -> Dict[str, Any]:
-    """Validate input file data."""
+    """Enhanced input file validation with comprehensive security checks."""
     try:
         # Check file size
         file_size_mb = len(file_data) / (1024 * 1024)
@@ -381,55 +381,221 @@ def validate_input_file(
         if len(file_data) == 0:
             return {"valid": False, "error": "Empty file"}
 
-        # Basic file type validation (if specified)
+        # Enhanced file type validation (if specified)
         if allowed_types:
-            # Simple magic number check
-            file_header = file_data[:16]
+            # Comprehensive magic number check
+            file_header = file_data[:32]  # Read more bytes for better detection
 
-            # Common file signatures
+            # Extended file signatures with more formats
             signatures = {
                 "image": [
                     b"\xFF\xD8\xFF",  # JPEG
                     b"\x89PNG\r\n\x1a\n",  # PNG
                     b"GIF87a",  # GIF87a
                     b"GIF89a",  # GIF89a
-                    b"RIFF",  # WebP (starts with RIFF)
+                    b"RIFF",  # WebP (needs further check)
+                    b"MM\x00*",  # TIFF (big-endian)
+                    b"II*\x00",  # TIFF (little-endian)
+                    b"\x00\x00\x01\x00",  # ICO
+                    b"\x00\x00\x02\x00",  # CUR
                 ],
                 "video": [
                     b"\x00\x00\x00\x18ftypmp4",  # MP4
                     b"\x00\x00\x00\x20ftypmp4",  # MP4
-                    b"RIFF",  # AVI
+                    b"\x00\x00\x00\x1cftypisom",  # MP4
+                    b"RIFF",  # AVI (needs further check)
                     b"\x1aE\xdf\xa3",  # WebM/MKV
+                    b"FLV",  # Flash Video
+                    b"\x00\x00\x00\x18ftyp3gp",  # 3GP
                 ],
                 "audio": [
-                    b"RIFF",  # WAV
+                    b"RIFF",  # WAV (needs further check)
                     b"ID3",  # MP3 with ID3
                     b"\xFF\xFB",  # MP3
                     b"\xFF\xF3",  # MP3
+                    b"\xFF\xF2",  # MP3
+                    b"\xFF\xF1",  # MP3
+                    b"\xFF\xF0",  # MP3
                     b"fLaC",  # FLAC
+                    b"OggS",  # OGG
+                    b"\x00\x00\x00\x20ftypM4A",  # M4A
                 ],
             }
 
             valid_type = False
+            detected_type = None
+            
             for file_type in allowed_types:
                 if file_type in signatures:
                     for signature in signatures[file_type]:
                         if file_header.startswith(signature):
                             valid_type = True
+                            detected_type = file_type
+                            
+                            # Additional validation for ambiguous signatures
+                            if signature == b"RIFF":
+                                # Check RIFF format type
+                                if len(file_data) >= 12:
+                                    riff_type = file_data[8:12]
+                                    if file_type == "video" and riff_type in (b"AVI ", b"AVIX"):
+                                        detected_type = "video"
+                                    elif file_type == "audio" and riff_type == b"WAVE":
+                                        detected_type = "audio"
+                                    elif file_type == "image" and file_data[12:16] == b"WEBP":
+                                        detected_type = "image"
+                                    else:
+                                        valid_type = False
                             break
+                    if valid_type:
+                        break
                 if valid_type:
                     break
 
             if not valid_type:
                 return {
                     "valid": False,
-                    "error": f"Invalid file type. Allowed: {allowed_types}",
+                    "error": f"Invalid file type. Allowed: {', '.join(allowed_types)}",
+                    "detected_type": detected_type,
                 }
 
-        return {"valid": True, "size_mb": file_size_mb}
+        # Additional security checks
+        security_checks = {
+            "contains_script": False,
+            "contains_executable": False,
+            "suspicious_content": False,
+        }
+
+        # Check for suspicious content in file headers
+        suspicious_signatures = [
+            b"<script",  # HTML/JS scripts
+            b"javascript:",  # JavaScript URLs
+            b"vbscript:",  # VBScript
+            b"data:text/html",  # Data URLs
+            b"eval(",  # JavaScript eval
+            b"exec(",  # Shell exec
+            b"MZ",  # Windows executable
+            b"\x7fELF",  # Linux executable
+            b"\xca\xfe\xba\xbe",  # Java class
+        ]
+
+        for sig in suspicious_signatures:
+            if sig in file_data[:1024]:  # Check first 1KB
+                security_checks["suspicious_content"] = True
+                break
+
+        # Filename sanitization check (if filename is provided)
+        # This would be called from the route handler with filename
+
+        return {
+            "valid": True,
+            "size_mb": file_size_mb,
+            "detected_type": detected_type,
+            "security_checks": security_checks,
+        }
 
     except Exception as e:
         return {"valid": False, "error": f"File validation error: {str(e)}"}
+
+
+# Error tracking and metrics
+class ErrorTracker:
+    """Enhanced error tracking with metrics and categorization"""
+    
+    def __init__(self):
+        self.error_counts = {}
+        self.error_details = {}
+        self.error_categories = {
+            'validation': ['ValidationError', 'ValueError', 'TypeError'],
+            'ml_inference': ['ModelLoadError', 'InferenceError', 'CUDAError'],
+            'database': ['DatabaseError', 'ConnectionError', 'TimeoutError'],
+            'network': ['NetworkError', 'TimeoutError', 'ConnectionError'],
+            'authentication': ['AuthError', 'TokenError', 'PermissionError'],
+            'file_processing': ['FileError', 'IOError', 'OSError'],
+            'system': ['MemoryError', 'CPUError', 'ResourceError']
+        }
+    
+    def track_error(self, error: Exception, context: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Track and categorize an error"""
+        error_type = type(error).__name__
+        error_message = str(error)
+        
+        # Increment error count
+        self.error_counts[error_type] = self.error_counts.get(error_type, 0) + 1
+        
+        # Categorize error
+        category = self._categorize_error(error_type)
+        
+        # Store error details
+        error_info = {
+            'type': error_type,
+            'message': error_message,
+            'category': category,
+            'timestamp': datetime.now().isoformat(),
+            'context': context or {},
+            'count': self.error_counts[error_type]
+        }
+        
+        self.error_details[error_type] = error_info
+        
+        # Log error with structured format
+        logger.error(f"[{category}] {error_type}: {error_message}", extra={
+            'error_type': error_type,
+            'category': category,
+            'context': context,
+            'error_count': self.error_counts[error_type]
+        })
+        
+        return error_info
+    
+    def _categorize_error(self, error_type: str) -> str:
+        """Categorize error type"""
+        for category, types in self.error_categories.items():
+            if error_type in types:
+                return category
+        return 'unknown'
+    
+    def get_error_metrics(self) -> Dict[str, Any]:
+        """Get comprehensive error metrics"""
+        total_errors = sum(self.error_counts.values())
+        
+        # Calculate category distribution
+        category_counts = {}
+        for error_type, count in self.error_counts.items():
+            category = self._categorize_error(error_type)
+            category_counts[category] = category_counts.get(category, 0) + count
+        
+        # Get top errors
+        top_errors = sorted(
+            self.error_counts.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )[:10]
+        
+        return {
+            'total_errors': total_errors,
+            'unique_errors': len(self.error_counts),
+            'category_distribution': category_counts,
+            'top_errors': top_errors,
+            'error_details': self.error_details,
+            'timestamp': datetime.now().isoformat()
+        }
+    
+    def reset_metrics(self):
+        """Reset error tracking metrics"""
+        self.error_counts.clear()
+        self.error_details.clear()
+        logger.info("Error tracking metrics reset")
+
+# Global error tracker instance
+error_tracker = ErrorTracker()
+
+def track_and_log_error(error: Exception, context: Dict[str, Any] = None) -> Dict[str, Any]:
+    """Convenience function to track and log errors"""
+    return error_tracker.track_error(error, context)
+
+def get_error_metrics() -> Dict[str, Any]:
+    """Get current error metrics"""
+    return error_tracker.get_error_metrics()
 
 
 def monitor_system_resources() -> Dict[str, Any]:

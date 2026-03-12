@@ -3,6 +3,7 @@ Enhanced EfficientNet-B7 Model Verification & Testing Suite
 Comprehensive testing for model integrity, loading, and performance
 """
 
+import os
 import sys
 import logging
 import time
@@ -64,10 +65,12 @@ def test_model_loading():
 def test_model_file_integrity():
     """Test the model file integrity"""
     try:
-        model_path = Path("e:/SATYA-V-2.0/models/dfdc_efficientnet_b7/model.pth")
+        # Use configurable model path from environment or default
+        models_dir = Path(os.getenv('MODELS_DIR', 'e:/SATYA-V-2.0/models'))
+        model_path = models_dir / "dfdc_efficientnet_b7" / "model.pth"
         
         if not model_path.exists():
-            logger.error("❌ Model file does not exist")
+            logger.error(f"❌ Model file does not exist: {model_path}")
             return False
             
         # Check file size

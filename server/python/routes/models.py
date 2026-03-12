@@ -34,6 +34,9 @@ async def get_models_status():
     Returns availability, weights location, device info, and model details
     """
     try:
+        import sys
+        from pathlib import Path
+        sys.path.append(str(Path(__file__).parent.parent))
         import torch
         from model_loader import ensure_models_available
         

@@ -303,13 +303,19 @@ router.post('/analysis/unified/:type',
 
           // Forward to Python service with retry logic
           const formData = new FormData();
+          
+          // Convert file buffer to base64 for Python compatibility
+          const fileBase64 = file.buffer.toString('base64');
           formData.append('file', file.buffer, {
             filename: file.originalname,
             contentType: file.mimetype
           });
-          formData.append('jobId', job.id);
-          formData.append('userId', userId || 'anonymous');
-          formData.append('type', type);
+          formData.append('data_base64', fileBase64);  // Add base64 data for Python
+          formData.append('filename', file.originalname);  // Add filename for Python
+          formData.append('mime_type', file.mimetype);  // Add mime type for Python
+          formData.append('job_id', job.id);  // Fixed: jobId -> job_id
+          formData.append('user_id', userId || 'anonymous');  // Fixed: userId -> user_id
+          // Remove 'type' field - Python gets it from URL path
 
           interface PythonResponse {
             status: number;
@@ -326,7 +332,7 @@ router.post('/analysis/unified/:type',
               // 🔍 LATENCY TRACKING: Start timing
               const pythonStartTime = Date.now();
               
-              pythonResponse = await pythonBridge.post(`/ml/analyze/${type}`, formData, {
+              pythonResponse = await pythonBridge.post(`/unified/${type}`, formData, {
                 headers: {
                   'x-user-id': userId || 'anonymous',
                   'x-request-id': correlationId,

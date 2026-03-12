@@ -20,7 +20,7 @@ const REQUIRED_TABLES: TableSchema[] = [
   {
     name: 'tasks',
     requiredColumns: ['id', 'user_id', 'type', 'status', 'created_at'],
-    optionalColumns: ['confidence', 'is_deepfake', 'model_name', 'model_version', 'analysis_data', 'proof_json', 'file_name', 'mime_type', 'size_bytes', 'updated_at', 'completed_at', 'error_message', 'deleted_at']
+    optionalColumns: ['confidence', 'is_deepfake', 'model_name', 'model_version', 'analysis_data', 'proof_json', 'filename', 'mime_type', 'size_bytes', 'updated_at', 'completed_at', 'error_message', 'deleted_at', 'modality', 'confidence_score', 'detection_details', 'metadata']
   },
   {
     name: 'users',

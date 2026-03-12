@@ -89,13 +89,13 @@ export async function insertTask(userId: string, taskData: {
       type: taskData.type,
       modality: taskData.modality,
       filename: taskData.filename,
+      mime_type: taskData.mime_type,  // FIXED: Use correct column name
+      size_bytes: taskData.size_bytes,  // FIXED: Use correct column name
       result: { status: 'pending' },
       confidence_score: 0,
       detection_details: null,
       metadata: {
         ...taskData.metadata,
-        media_type: taskData.mime_type,
-        file_size: taskData.size_bytes,
         report_code: `SATYA-${new Date().toISOString().slice(0,10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
         source: 'satya_ai_v2',
         created_at: new Date().toISOString()

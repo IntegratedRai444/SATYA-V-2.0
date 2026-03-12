@@ -56,12 +56,33 @@ const createApiClient = (): AxiosInstance => {
   client.interceptors.request.use(
     async (config) => {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        // Wait for session to be ready
+        let retries = 0;
+        const maxRetries = 5;
+        let session = null;
+        
+        while (!session && retries < maxRetries) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          session = sessionData.session;
+          
+          if (!session) {
+            // Wait a bit and retry
+            await new Promise(resolve => setTimeout(resolve, 100));
+            retries++;
+          }
+        }
+        
         if (session?.access_token) {
           config.headers.Authorization = `Bearer ${session.access_token}`;
+        } else if (config.requiresAuth !== false) {
+          // Only throw error if auth is required for this request
+          throw new Error('Authentication required but no session available');
         }
       } catch (error) {
         console.warn('Failed to get auth token for request:', error);
+        if (config.requiresAuth !== false) {
+          throw error;
+        }
       }
       
       // Add request ID for tracking

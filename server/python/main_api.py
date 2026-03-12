@@ -28,13 +28,16 @@ os.environ['TRANSFORMERS_OFFLINE'] = 'true'
 os.environ['HF_DATASETS_OFFLINE'] = 'true'
 os.environ['DISABLE_HUGGINGFACE'] = 'true'
 
-# Setup logging first
-handlers = [logging.StreamHandler()]
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO").upper() if os.getenv("LOG_LEVEL") else "INFO",
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=handlers,
-)
+# Setup logging first (only if not already configured)
+if not logging.getLogger().handlers:
+    log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+    handlers = [logging.StreamHandler()]
+    logging.basicConfig(
+        level=log_level,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        handlers=handlers,
+        force=True  # Force reconfiguration to prevent duplicates
+    )
 logger = logging.getLogger(__name__)
 
 # Skip startup validation since startup_validator module doesn't exist
@@ -250,6 +253,7 @@ else:
 try:
     from routes.analysis import router as analysis_router
     from routes.health import router as health_router
+    from routes.jobs import router as jobs_router
 
     ROUTES_AVAILABLE = True
 except ImportError as e:
@@ -928,6 +932,7 @@ if ROUTES_AVAILABLE:
     route_configs = [
         (analysis_router, "/api/v2/analysis", ["Analysis"], "Analysis"),  # Only unified routes
         (health_router, "/api/v2/health", ["Health"], "Health"),
+        (jobs_router, "/api/v2/jobs", ["Jobs"], "Job Management"),
     ]
 
     # Register all routes with consistent error handling

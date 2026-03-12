@@ -20,7 +20,8 @@ from .deepfake_classifier import DeepfakeClassifier
 # Import legacy detectors
 try:
     import sys
-    sys.path.append('../../')
+    from pathlib import Path
+    sys.path.append(str(Path(__file__).parent.parent.parent))
     from legacy_models import (
         XceptionDeepfakeDetector,
         EfficientNetDeepfakeDetector,
@@ -40,7 +41,7 @@ except ImportError as e:
 
 # Fix relative import issue
 try:
-    from ..utils.error_handler import ModelLoadError, error_handler
+    from utils.error_handler import ModelLoadError, error_handler
 except ImportError:
     # Fallback if utils module not available
     class ModelLoadError(Exception):

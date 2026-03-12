@@ -23,14 +23,24 @@ class DatabaseManager:
         self.session_factory = None
         
     async def initialize(self):
-        """Initialize database connections"""
+        """Initialize database connections with enhanced timeout settings"""
         try:
-            # Create async engine
+            # Create async engine with optimized settings
             self.async_engine = create_async_engine(
                 self.database_url.replace('postgresql://', 'postgresql+asyncpg://'),
                 echo=False,
                 pool_pre_ping=True,
-                pool_recycle=300
+                pool_recycle=300,
+                pool_size=10,
+                max_overflow=20,
+                pool_timeout=60,  # Increased from 30 to 60 seconds for better reliability
+                connect_args={
+                    "command_timeout": 60,  # Command timeout increased to 60 seconds
+                    "server_settings": {
+                        "application_name": "satyai_ml_service",
+                        "jit": "off"  # Disable JIT for faster simple queries
+                    }
+                }
             )
             
             # Create session factory
@@ -38,11 +48,11 @@ class DatabaseManager:
                 self.async_engine, class_=AsyncSession, expire_on_commit=False
             )
             
-            # Test connection
+            # Test connection with timeout
             async with self.async_engine.begin() as conn:
                 await conn.execute(text("SELECT 1"))
                 
-            logger.info("✅ Database service initialized successfully")
+            logger.info("✅ Database service initialized successfully with enhanced timeout settings")
             return True
             
         except Exception as e:

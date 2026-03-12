@@ -9,10 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-try:
-    from ..services.database import get_db_manager
-except:
-    from services.database import get_db_manager
+from services.database import get_db_manager
 
 logger = logging.getLogger(__name__)
 

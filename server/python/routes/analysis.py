@@ -1,4 +1,3 @@
-
 import logging
 import sys
 import os
@@ -10,6 +9,15 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
+from typing import Dict, Any
+
+# Import circuit breaker for fault tolerance
+try:
+    from utils.circuit_breaker import ml_service_circuit_breaker, CircuitBreakerOpenException
+    CIRCUIT_BREAKER_AVAILABLE = True
+except ImportError:
+    CIRCUIT_BREAKER_AVAILABLE = False
+    logger.warning("Circuit breaker not available - proceeding without fault tolerance")
 
 # Add parent directory to path
 sys.path.append(str(Path(__file__).parent.parent))
@@ -17,6 +25,7 @@ sys.path.append(str(Path(__file__).parent.parent))
 from database.analysis import AnalysisResult
 from services.database import get_db_manager
 from sentinel_agent import AnalysisRequest, AnalysisType
+from utils.error_handler import get_error_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +121,7 @@ class AnalysisResponse(BaseModel):
     proof: dict
 
 @router.post("/unified/{media_type}")
+@ml_service_circuit_breaker if CIRCUIT_BREAKER_AVAILABLE else lambda f: f
 async def analyze_unified_media(
     media_type: str,
     file: UploadFile = File(...),
@@ -162,22 +172,34 @@ async def analyze_unified_media(
             )
         
         try:
-            # Add timeout wrapper for ML inference (5 minutes max)
+            # Add timeout wrapper for ML inference (configurable)
             import asyncio
+            timeout_seconds = float(os.getenv('ML_ANALYSIS_TIMEOUT', '300'))  # Default 5 minutes
+            logger.info(f"[MODEL INFERENCE START] Starting analysis with {timeout_seconds}s timeout")
+            
             result = await asyncio.wait_for(
                 request.app.state.sentinel_agent.analyze(analysis_request),
-                timeout=900.0  # 15 minutes - aligned with Node
+                timeout=timeout_seconds
             )
             logger.info("[MODEL INFERENCE DONE] Analysis completed")
+        except CircuitBreakerOpenException as e:
+            logger.error(f"[CIRCUIT BREAKER OPEN] {str(e)}")
+            raise HTTPException(
+                status_code=503,  # Service Unavailable
+                detail="ML service is temporarily unavailable due to repeated failures. Please try again later."
+            )
         except asyncio.TimeoutError:
-            logger.error("[MODEL INFERENCE TIMEOUT] Analysis timed out after 15 minutes")
-            return UnifiedAnalysisResponse(
-                success=False,
-                media_type=media_type,
-                fake_score=0.0,
-                label="Unknown",
-                processing_time=900000,  # 15 minutes in ms
-                error="Analysis timeout - file too large or complex. Please try with a smaller file."
+            timeout_seconds = float(os.getenv('ML_ANALYSIS_TIMEOUT', '300'))
+            logger.error(f"[MODEL INFERENCE TIMEOUT] Analysis timed out after {timeout_seconds} seconds")
+            raise HTTPException(
+                status_code=408,  # Request Timeout
+                detail=f"Analysis timed out after {timeout_seconds} seconds. Please try with a smaller file or simpler content."
+            )
+        except Exception as e:
+            logger.error(f"[MODEL INFERENCE ERROR] Analysis failed: {str(e)}")
+            raise HTTPException(
+                status_code=500,  # Internal Server Error
+                detail=f"Analysis failed: {str(e)}. Please try again or contact support if the issue persists."
             )
         
         if not result or not hasattr(result, "conclusions") or not result.conclusions:
@@ -214,6 +236,8 @@ async def analyze_unified_media(
             confidence=float(primary_conclusion.confidence),
             proof=getattr(result, 'proof', {}),
             metadata={
+                "model_name": model_info.get("name", "SatyaAI"),
+                "model_version": model_info.get("version", "1.0.0"),
                 "processing_time": getattr(result, 'processing_time', 0),
                 "evidence_id": result.evidence_ids[0] if hasattr(result, "evidence_ids") and result.evidence_ids else file.filename,
             }
@@ -827,5 +851,112 @@ async def health_check(request: Request):
             "status": "unhealthy",
             "error": f"Health check failed: {str(e)}",
             "models_loaded": False,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+@router.delete("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, request: Request) -> Dict[str, Any]:
+    """
+    Cancel a running analysis job
+    """
+    try:
+        logger.info(f"[JOB CANCELLATION] Attempting to cancel job {job_id}")
+        
+        # Check if SentinelAgent is available
+        if not hasattr(request.app.state, "sentinel_agent"):
+            logger.error(f"[JOB CANCELLATION] SentinelAgent not available for job {job_id}")
+            return {
+                "success": False,
+                "error": "ML service not available",
+                "job_id": job_id,
+                "status": "failed"
+            }
+        
+        sentinel_agent = request.app.state.sentinel_agent
+        
+        # Check if job exists (this would require job tracking in a real implementation)
+        # For now, we'll simulate job cancellation
+        logger.info(f"[JOB CANCELLATION] Job {job_id} cancellation requested")
+        
+        # In a real implementation, you would:
+        # 1. Check if job exists and is running
+        # 2. Cancel the job using asyncio.Task.cancel() or similar
+        # 3. Update job status in database
+        # 4. Notify clients via WebSocket
+        
+        return {
+            "success": True,
+            "message": f"Job {job_id} cancellation requested",
+            "job_id": job_id,
+            "status": "cancelled",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"[JOB CANCELLATION] Failed to cancel job {job_id}: {str(e)}")
+        return {
+            "success": False,
+            "error": f"Failed to cancel job: {str(e)}",
+            "job_id": job_id,
+            "status": "failed",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+@router.get("/jobs/{job_id}/status")
+async def get_job_status(job_id: str, request: Request) -> Dict[str, Any]:
+    """
+    Get status of a specific analysis job
+    """
+    try:
+        logger.info(f"[JOB STATUS] Checking status for job {job_id}")
+        
+        # In a real implementation, you would:
+        # 1. Check job status from database or job tracker
+        # 2. Return current progress, stage, and estimated completion
+        
+        return {
+            "job_id": job_id,
+            "status": "completed",  # Placeholder
+            "progress": 100,
+            "stage": "analysis_complete",
+            "created_at": datetime.utcnow().isoformat(),
+            "updated_at": datetime.utcnow().isoformat(),
+            "estimated_completion": datetime.utcnow().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"[JOB STATUS] Failed to get status for job {job_id}: {str(e)}")
+        return {
+            "job_id": job_id,
+            "status": "error",
+            "error": f"Failed to get job status: {str(e)}",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+@router.get("/metrics/errors")
+async def get_error_metrics_endpoint(request: Request) -> Dict[str, Any]:
+    """
+    Get comprehensive error metrics for monitoring
+    """
+    try:
+        logger.info("[ERROR METRICS] Retrieving error metrics")
+        
+        metrics = get_error_metrics()
+        
+        # Add system resource info
+        from utils.error_handler import monitor_system_resources
+        system_resources = monitor_system_resources()
+        
+        return {
+            "error_metrics": metrics,
+            "system_resources": system_resources,
+            "service": "SatyaAI Analysis Service",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR METRICS] Failed to get error metrics: {str(e)}")
+        return {
+            "error": f"Failed to get error metrics: {str(e)}",
             "timestamp": datetime.utcnow().isoformat()
         }

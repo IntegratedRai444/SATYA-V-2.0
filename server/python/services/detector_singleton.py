@@ -252,17 +252,110 @@ class DetectorSingleton:
             return 'image' in self._eager_loaded and 'image' in self._detectors
     
     def clear_detector(self, detector_type: str):
-        """Clear a specific detector from cache"""
+        """Clear a specific detector from cache with memory cleanup"""
         with self._lock:
             if detector_type in self._detectors:
+                detector = self._detectors[detector_type]
+                
+                # Cleanup GPU memory if detector has CUDA tensors
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        # Clear CUDA cache
+                        torch.cuda.empty_cache()
+                        logger.info(f"🧹 Cleared CUDA cache for {detector_type} detector")
+                except Exception as e:
+                    logger.warning(f"Failed to clear CUDA cache: {e}")
+                
+                # Delete detector reference
                 del self._detectors[detector_type]
                 logger.info(f"🗑️ Cleared {detector_type} detector from singleton")
     
     def clear_all_detectors(self):
-        """Clear all detectors from cache"""
+        """Clear all detectors from cache with comprehensive memory cleanup"""
         with self._lock:
-            self._detectors.clear()
+            # Cleanup each detector individually
+            for detector_type in list(self._detectors.keys()):
+                self.clear_detector(detector_type)
+            
+            # Additional cleanup
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    # Force garbage collection
+                    import gc
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                    torch.cuda.synchronize()
+                    logger.info("🧹 Comprehensive CUDA memory cleanup completed")
+            except Exception as e:
+                logger.warning(f"Failed comprehensive memory cleanup: {e}")
+            
             logger.info("🗑️ Cleared all detectors from singleton")
+    
+    def get_memory_usage(self) -> dict:
+        """Get current memory usage statistics"""
+        memory_info = {}
+        
+        try:
+            import torch
+            if torch.cuda.is_available():
+                memory_info['cuda_allocated'] = torch.cuda.memory_allocated()
+                memory_info['cuda_reserved'] = torch.cuda.memory_reserved()
+                memory_info['cuda_max_allocated'] = torch.cuda.max_memory_allocated()
+                
+                # Get memory info for each device
+                for i in range(torch.cuda.device_count()):
+                    memory_info[f'cuda_{i}_allocated'] = torch.cuda.memory_allocated(i)
+                    memory_info[f'cuda_{i}_reserved'] = torch.cuda.memory_reserved(i)
+        except Exception as e:
+            logger.warning(f"Failed to get CUDA memory info: {e}")
+        
+        try:
+            import psutil
+            process = psutil.Process()
+            memory_info['rss_memory_mb'] = process.memory_info().rss / 1024 / 1024
+            memory_info['vms_memory_mb'] = process.memory_info().vms / 1024 / 1024
+        except Exception as e:
+            logger.warning(f"Failed to get system memory info: {e}")
+        
+        return memory_info
+    
+    def optimize_memory(self):
+        """Optimize memory usage by cleaning up unused resources"""
+        with self._lock:
+            # Check which detectors are actually being used
+            active_detectors = set()
+            
+            # Mark detectors as inactive initially
+            for detector_type in self._detectors:
+                # In a real implementation, you'd track usage patterns
+                # For now, we'll keep all detectors but clean memory
+                active_detectors.add(detector_type)
+            
+            # Cleanup inactive detectors (none in this implementation)
+            inactive_detectors = set(self._detectors.keys()) - active_detectors
+            for detector_type in inactive_detectors:
+                self.clear_detector(detector_type)
+            
+            # Force garbage collection
+            try:
+                import gc
+                gc.collect()
+                
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                    logger.info("🧹 Memory optimization completed")
+            except Exception as e:
+                logger.warning(f"Memory optimization failed: {e}")
+    
+    def __del__(self):
+        """Cleanup when singleton is destroyed"""
+        try:
+            self.clear_all_detectors()
+        except Exception:
+            pass
 
 # Global singleton instance
 _detector_singleton = None

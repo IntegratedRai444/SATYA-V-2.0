@@ -12,6 +12,7 @@ import { getSystemMetrics } from './system-metrics';
 import { createApiError } from '../middleware/api-version';
 import { requireAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
+import { websocketRouter } from './websocket';
 import multer from 'multer';
 
 interface ExtendedRequest extends Request {
@@ -265,5 +266,14 @@ router.use((req: Request, res: Response) => {
     </html>
   `);
 });
+
+// WebSocket route (PROTECTED)
+v2Router.use('/ws', requireAuth, websocketRouter);
+
+// API v2 Routes export
+export { v2Router };
+
+// Main router with v2 prefix
+router.use('/v2', v2Router);
 
 export { router as routes };
