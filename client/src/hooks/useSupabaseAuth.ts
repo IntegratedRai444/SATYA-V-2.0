@@ -10,6 +10,8 @@ export interface UseSupabaseAuthReturn {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, metadata?: Record<string, unknown>) => Promise<void>;
   signOut: () => Promise<void>;
+  authReady: boolean; // NEW: Global auth ready state
+  isAuthenticated: boolean; // NEW: Authentication status
 }
 
 export const useSupabaseAuth = (): UseSupabaseAuthReturn => {
@@ -30,5 +32,7 @@ export const useSupabaseAuth = (): UseSupabaseAuthReturn => {
     signIn: authState.signIn,
     signUp: authState.signUp,
     signOut: authState.signOut,
+    authReady: !authState.loading, // Auth is ready when not loading
+    isAuthenticated: !!authState.user, // User is authenticated when user exists
   };
 };

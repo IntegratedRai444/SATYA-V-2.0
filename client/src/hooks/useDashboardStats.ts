@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import dashboardService from '@/lib/api/services/dashboardService';
 import type { ApiDashboardStats } from '@/lib/api/services/dashboardService';
+import { useAuth } from '@/contexts/AuthContext';
 
 const fetchDashboardStats = async (): Promise<ApiDashboardStats> => {
   try {
@@ -33,9 +34,14 @@ const fetchDashboardStats = async (): Promise<ApiDashboardStats> => {
 };
 
 export const useDashboardStats = (wsConnected: boolean = false) => {
+  // Use the auth context which provides authReady and isAuthenticated
+  const auth = useAuth();
+  
   return useQuery({
     queryKey: ['dashboard-stats'],
     queryFn: fetchDashboardStats,
+    // CRITICAL: Only enable query when auth is ready and user is authenticated
+    enabled: auth.authReady && auth.isAuthenticated,
     staleTime: 5 * 60 * 1000, // 5 minutes
     refetchInterval: wsConnected ? false : 30 * 1000, // Disable polling when WebSocket active
     retry: (failureCount, error) => {
