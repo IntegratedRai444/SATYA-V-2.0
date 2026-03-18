@@ -318,9 +318,9 @@ router.post('/analysis/unified/:type',
           // Remove 'type' field - Python gets it from URL path
 
           interface PythonResponse {
-            status: number;
-            data?: Record<string, unknown>;
-            error?: string;
+            success?: boolean;
+            status?: string;
+            [key: string]: unknown;
           }
 
           let pythonResponse: PythonResponse | null = null;
@@ -339,7 +339,7 @@ router.post('/analysis/unified/:type',
                   'x-job-id': job.id
                 },
                 timeout
-              });
+              }) as PythonResponse;
               
               // 🔍 LATENCY TRACKING: Log Python service response time
               const pythonLatency = Date.now() - pythonStartTime;
@@ -349,11 +349,11 @@ router.post('/analysis/unified/:type',
                 type,
                 latency: `${pythonLatency}ms`,
                 retryCount,
-                status: pythonResponse?.status
+                success: pythonResponse?.success
               });
               
               // If successful, break retry loop
-              if (pythonResponse?.status === 200) {
+              if (pythonResponse && (pythonResponse.success || pythonResponse.status === 'success')) {
                 break;
               }
               
@@ -388,7 +388,7 @@ router.post('/analysis/unified/:type',
 
           // Normalize Python response before validation
           try {
-            const normalizedResponse = normalizePythonResponse(pythonResponse.data);
+            const normalizedResponse = normalizePythonResponse(pythonResponse as Record<string, unknown>);
             ContractGuard.assertValidNodeResponse(normalizedResponse);
 
             // Update task with normalized results first

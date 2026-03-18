@@ -72,16 +72,18 @@ export const sendMessage = async (
       formData
     );
 
-    if (!response.response) {
+    const apiData = response.data;
+
+    if (!apiData.response) {
       throw new Error('Failed to send message');
     }
 
     return {
-      response: response.response || '',
-      conversationId: (response as { conversationId?: string })?.conversationId || conversationId || uuidv4(),
+      response: apiData.response || '',
+      conversationId: (apiData as { conversationId?: string })?.conversationId || conversationId || uuidv4(),
       messageId: uuidv4(),
-      sources: response.sources,
-      suggestions: response.suggestions,
+      sources: apiData.sources,
+      suggestions: apiData.suggestions,
     };
   } catch (error) {
     logger.error('Error sending message', error as Error);
@@ -98,7 +100,7 @@ export const getChatHistory = async (): Promise<ChatHistoryItem[]> => {
       data: ChatHistoryItem[];
     }>('/chat/history');
 
-    return response.data;
+    return response.data?.data || [];
   } catch (error) {
     logger.error('Error fetching chat history', error as Error);
     return [];
@@ -116,7 +118,7 @@ export const getConversation = async (
       data: Message[];
     }>(`/chat/conversation/${conversationId}`);
 
-    return response.data.map((msg) => ({
+    return (response.data?.data || []).map((msg) => ({
       ...msg,
       timestamp: new Date(msg.timestamp),
     }));
@@ -137,7 +139,7 @@ export const deleteConversation = async (
       message: string;
     }>(`/chat/conversation/${conversationId}`);
 
-    return { success: true, message: response.message };
+    return { success: true, message: response.data?.message || 'Deleted' };
   } catch (error: unknown) {
     logger.error('Error deleting conversation', error as Error);
     return { success: false, message: (error as Error).message };
@@ -159,7 +161,7 @@ export const getSuggestedResponses = async (
       conversationContext,
     });
 
-    return response.data;
+    return response.data?.data || [];
   } catch (error) {
     logger.error('Error getting suggested responses', error as Error);
     return [];

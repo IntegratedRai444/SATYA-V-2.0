@@ -74,13 +74,13 @@ const createApiClient = (): AxiosInstance => {
         
         if (session?.access_token) {
           config.headers.Authorization = `Bearer ${session.access_token}`;
-        } else if (config.requiresAuth !== false) {
+        } else if ((config as any).requiresAuth !== false) {
           // Only throw error if auth is required for this request
           throw new Error('Authentication required but no session available');
         }
       } catch (error) {
         console.warn('Failed to get auth token for request:', error);
-        if (config.requiresAuth !== false) {
+        if ((config as any).requiresAuth !== false) {
           throw error;
         }
       }

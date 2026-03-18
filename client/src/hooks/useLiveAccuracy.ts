@@ -23,19 +23,21 @@ interface UseLiveAccuracyOptions {
 
 const fetchRecentAnalyses = async (sampleSize: number = 10): Promise<HistoryItem[]> => {
   try {
-    const response = await api.get('/history', { 
+    const response = await api.get<ApiResponse<{ history: HistoryItem[] }>>('/history', { 
       params: { 
         limit: sampleSize,
         sortBy: 'date',
         sortOrder: 'desc'
       }
-    }) as ApiResponse<{ history: HistoryItem[] }>
+    });
     
-    if (!response.success || !response.data) {
+    const apiData = response.data;
+    
+    if (!apiData.success || !apiData.data) {
       throw new Error('Failed to fetch recent analyses')
     }
     
-    return response.data.history || []
+    return apiData.data.history || []
   } catch (error) {
     console.error('Failed to fetch recent analyses:', error)
     throw error

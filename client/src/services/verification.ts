@@ -16,8 +16,8 @@ export const testAuthFlow = async () => {
     log('Starting Auth Flow Verification...');
 
     try {
-        // Check if user is already authenticated
-        const currentUser = await apiClient.get('/auth/me') as { success: boolean; user?: unknown };
+        const response = await apiClient.get<{ success: boolean; user?: unknown }>('/auth/me');
+        const currentUser = response.data;
         if (currentUser && currentUser.success) {
             log('✅ User is already authenticated');
             return { success: true, logs, user: currentUser.user };
@@ -39,8 +39,8 @@ export const testAuthFlow = async () => {
  */
 export const fetchBackendRoutes = async (): Promise<unknown[]> => {
     try {
-        const response = await apiClient.get('/health/wiring') as { data?: unknown[] };
-        return response.data || [];
+        const response = await apiClient.get<{ data?: unknown[] }>('/health/wiring');
+        return response.data?.data || [];
     } catch (error) {
         logger.error('Failed to fetch backend routes', error as Error);
         return [];

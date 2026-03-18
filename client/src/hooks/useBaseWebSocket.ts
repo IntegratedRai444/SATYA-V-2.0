@@ -214,6 +214,13 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         };
     }, [autoConnect, connect, disconnect]);
 
+    // Reconnect method
+    const reconnect = useCallback(() => {
+        disconnect();
+        // Small delay to ensure complete disconnect before reconnecting
+        setTimeout(() => connect(), 100);
+    }, [connect, disconnect]);
+
     return {
         isConnected,
         connectionError,
@@ -222,5 +229,6 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         disconnect,
         sendMessage,
         addMessageHandler,
+        reconnect,
     };
 }

@@ -50,7 +50,7 @@ export function useScanWebSocket({
   const { toast } = useToast();
   const subscribedScans = useRef<Set<string>>(new Set());
   const retryCountRef = useRef<Map<string, number>>(new Map());
-  const baseRef = useRef<{ sendMessage: (message: unknown) => boolean } | null>(null);
+  const baseRef = useRef<{ sendMessage: (message: WebSocketMessage) => boolean } | null>(null);
 
   // Handle scan-specific messages
   const handleMessage = useCallback((message: WebSocketMessage) => {
@@ -90,7 +90,7 @@ export function useScanWebSocket({
             if (baseRef.current?.sendMessage) {
               baseRef.current.sendMessage({
                 type: 'retry_scan',
-                scanId: scanMessage.scanId
+                payload: { scanId: scanMessage.scanId }
               });
             }
           }, retryDelay * Math.pow(2, retryCount));

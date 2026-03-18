@@ -391,8 +391,9 @@ class PythonHttpBridge {
     }
     
     // Never assume response.data.success exists - check safely
-    if (response.data.success === true && response.data.data !== undefined) {
-      return response.data.data as T;
+    if (response.data.success === true || (response.data as any).status === 'success') {
+      if (response.data.data !== undefined) return response.data.data as T;
+      return response.data as unknown as T;
     }
     
     // Fail gracefully with structured error - use proper type guards

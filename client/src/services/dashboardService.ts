@@ -130,18 +130,17 @@ export const fetchDashboardData = async (params: {
 }): Promise<DashboardData> => {
 
   try {
-    // Fetch all dashboard data in parallel using apiClient methods
     const [statsRes, analyticsRes, activityRes] = await Promise.all([
-      api.get('/dashboard/stats', { params: { timeRange: params.timeRange, analysisType: params.analysisType } }) as Promise<ApiResponse<ApiDashboardStats>>,
-      api.get('/dashboard/analytics', { params: { timeRange: params.timeRange, analysisType: params.analysisType } }) as Promise<ApiResponse<DashboardAnalytics>>,
-      api.get('/history', { params: { limit: 5, timeRange: params.timeRange } }) as Promise<ApiResponse<HistoryResponse>>
+      api.get<ApiResponse<ApiDashboardStats>>('/dashboard/stats', { params: { timeRange: params.timeRange, analysisType: params.analysisType } }).then(res => res.data),
+      api.get<ApiResponse<DashboardAnalytics>>('/dashboard/analytics', { params: { timeRange: params.timeRange, analysisType: params.analysisType } }).then(res => res.data),
+      api.get<ApiResponse<HistoryResponse>>('/history', { params: { limit: 5, timeRange: params.timeRange } }).then(res => res.data)
     ]);
 
     // Validate and transform responses
     const stats = statsRes.success && statsRes.data ? transformStats(statsRes.data as ExtendedApiDashboardStats) : [];
     const monthlyAnalysis = analyticsRes.success ? (analyticsRes.data as DashboardAnalytics)?.monthly || [] : [];
     const performanceMetrics = analyticsRes.success ? (analyticsRes.data as DashboardAnalytics)?.metrics || [] : [];
-    const recentActivity = activityRes.success ? transformActivity((activityRes.data as HistoryResponse)?.history || []) : [];
+    const recentActivity = activityRes.success ? transformActivity(activityRes.data?.history || []) : [];
 
     // Validate data with Zod schemas
     const validatedData = {

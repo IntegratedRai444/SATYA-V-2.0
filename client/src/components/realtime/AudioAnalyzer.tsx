@@ -136,7 +136,7 @@ const AudioAnalyzer: React.FC = () => {
                   config: {
                     sensitivity
                   }
-                });
+                } as any);
               };
               reader.readAsDataURL(event.data);
             }

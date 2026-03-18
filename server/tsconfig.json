@@ -36,6 +36,7 @@
     "test-connection.js",
     "scripts/complete-satyaai.ts",
     "tests/run-validation.ts",
-    "tests/**"
+    "tests/**",
+    "python"
   ]
 }

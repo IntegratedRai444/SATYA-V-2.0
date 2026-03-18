@@ -65,7 +65,8 @@ class HealthService {
     const startTime = performance.now();
     
     try {
-      const result = await api.get<HealthCheckResult>('/health');
+      const response = await api.get<HealthCheckResult>('/health');
+      const result = response.data;
       this.lastCheck = result;
       
       // Track health check metrics
