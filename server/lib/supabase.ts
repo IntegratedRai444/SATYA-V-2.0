@@ -156,7 +156,8 @@ export async function updateTask(taskId: string, updates: {
     throw new Error(`Failed to update task: ${error.message}`);
   }
 
-  logger.info('Task updated successfully:', { taskId });
+  logger.info('Task updated successfully:', { taskId, updateData });
+  console.log('🔧 DEBUG: Database update data:', updateData);
   return data;
 }
 

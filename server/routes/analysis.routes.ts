@@ -1,6 +1,10 @@
 import { Router, Request, Response } from 'express';
 import multer, { FileFilterCallback } from 'multer';
-import { IMAGE_INFERENCE_TIMEOUT, VIDEO_INFERENCE_TIMEOUT, AUDIO_INFERENCE_TIMEOUT } from '../config/job-timeouts';
+import {
+  IMAGE_INFERENCE_TIMEOUT,
+  VIDEO_INFERENCE_TIMEOUT,
+  AUDIO_INFERENCE_TIMEOUT,
+} from '../config/job-timeouts';
 import { insertTask, updateTask, failTask, getTask } from '../lib/supabase';
 import { pythonBridge } from '../services/python-http-bridge';
 import FormData from 'form-data';
@@ -11,12 +15,19 @@ import webSocketManager from '../services/websocket-manager';
 import jobManager from '../services/job-manager';
 import { setImmediate } from 'timers';
 import { requestIdMiddleware } from '../middleware/request-id';
-import { incrementConcurrentJobs, decrementConcurrentJobs, analysisRateLimit } from '../middleware/rate-limiter';
+import {
+  incrementConcurrentJobs,
+  decrementConcurrentJobs,
+  analysisRateLimit,
+} from '../middleware/rate-limiter';
 import { createFallbackMiddleware } from '../middleware/fallback-middleware';
 import { safeJson } from '../utils/result-parser';
 import { recordJobStart } from './system-metrics';
 import { ContractGuard } from '../types/canonical-contracts';
-import { normalizePythonError, normalizePythonResponse } from '../normalizers/python-response-normalizer';
+import {
+  normalizePythonError,
+  normalizePythonResponse,
+} from '../normalizers/python-response-normalizer';
 import { logger } from '../config/logger';
 
 // Type definitions
@@ -40,7 +51,7 @@ const ALLOWED_MIME_TYPES = {
   image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'],
   audio: ['audio/mp3', 'audio/wav', 'audio/m4a', 'audio/ogg'],
-  text: ['text/plain', 'text/csv', 'application/json']
+  text: ['text/plain', 'text/csv', 'application/json'],
 };
 
 // Create router
@@ -74,117 +85,114 @@ const upload = multer({
 const VALID_ANALYSIS_TYPES = ['image', 'video', 'audio', 'text'] as const;
 
 // Test endpoint without authentication for debugging
-router.post('/test-analysis/image',
-  upload.single('file'),
-  async (req: Request, res: Response) => {
-    const correlationId = req.headers['x-request-id'] as string || randomUUID();
-    const type = 'image' as AnalysisModality;
-    const file = req.file as FileWithBuffer;
+router.post('/test-analysis/image', upload.single('file'), async (req: Request, res: Response) => {
+  const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
+  const type = 'image' as AnalysisModality;
+  const file = req.file as FileWithBuffer;
 
-    try {
-      // Validate file
-      if (!file) {
-        return res.status(400).json({
-          success: false,
-          error: 'No file provided',
-          requestId: correlationId
-        });
-      }
-
-      // Validate file type
-      if (!ALLOWED_MIME_TYPES[type].includes(file.mimetype)) {
-        return res.status(400).json({
-          success: false,
-          error: `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
-          requestId: correlationId,
-          details: {
-            providedType: file.mimetype,
-            allowedTypes: ALLOWED_MIME_TYPES[type]
-          }
-        });
-      }
-
-      // Validate file size
-      if (file.size > MAX_FILE_SIZE) {
-        return res.status(413).json({
-          success: false,
-          error: 'File too large',
-          requestId: correlationId,
-          details: {
-            size: file.size,
-            maxSize: MAX_FILE_SIZE
-          }
-        });
-      }
-
-      // Create a test job without database insertion
-      const job = {
-        id: randomUUID(),
-        userId: 'test-user',
-        type,
-        modality: type,
-        filename: file.originalname,
-        mime_type: file.mimetype,
-        size_bytes: file.size,
-        status: 'processing',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-
-      // Send immediate response
-      res.status(202).json({
-        success: true,
-        data: {
-          jobId: job.id,
-          status: 'processing',
-          message: 'Test analysis started'
-        }
-      });
-
-      // Background processing
-      setImmediate(async () => {
-        try {
-          // Call Python ML service
-          const pythonResponse = await pythonBridge.post('/api/v2/analysis/unified/image', {
-            file: {
-              name: file.originalname,
-              type: file.mimetype,
-              content: file.buffer.toString('base64')
-            },
-            analyze_forensics: true,
-            request_id: correlationId
-          });
-
-          // FIXED: Type assertion for pythonResponse
-          const response = pythonResponse as { status: number; data?: unknown };
-          
-          if (response.status === 200) {
-            console.log('✅ Test analysis completed successfully');
-          } else {
-            console.error('❌ Test analysis failed:', response.data);
-          }
-        } catch (error) {
-          console.error('❌ Test analysis error:', error);
-        }
-      });
-
-    } catch (error) {
-      console.error('Test analysis error:', error);
-      res.status(500).json({
+  try {
+    // Validate file
+    if (!file) {
+      return res.status(400).json({
         success: false,
-        error: 'Test analysis failed',
-        requestId: correlationId
+        error: 'No file provided',
+        requestId: correlationId,
       });
     }
+
+    // Validate file type
+    if (!ALLOWED_MIME_TYPES[type].includes(file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
+        requestId: correlationId,
+        details: {
+          providedType: file.mimetype,
+          allowedTypes: ALLOWED_MIME_TYPES[type],
+        },
+      });
+    }
+
+    // Validate file size
+    if (file.size > MAX_FILE_SIZE) {
+      return res.status(413).json({
+        success: false,
+        error: 'File too large',
+        requestId: correlationId,
+        details: {
+          size: file.size,
+          maxSize: MAX_FILE_SIZE,
+        },
+      });
+    }
+
+    // Create a test job without database insertion
+    const job = {
+      id: randomUUID(),
+      userId: 'test-user',
+      type,
+      modality: type,
+      filename: file.originalname,
+      mime_type: file.mimetype,
+      size_bytes: file.size,
+      status: 'processing',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    // Send immediate response
+    res.status(202).json({
+      success: true,
+      data: {
+        jobId: job.id,
+        status: 'processing',
+        message: 'Test analysis started',
+      },
+    });
+
+    // Background processing
+    setImmediate(async () => {
+      try {
+        // Call Python ML service
+        const pythonResponse = await pythonBridge.post('/api/v2/analysis/unified/image', {
+          file: {
+            name: file.originalname,
+            type: file.mimetype,
+            content: file.buffer.toString('base64'),
+          },
+          analyze_forensics: true,
+          request_id: correlationId,
+        });
+
+        // FIXED: Type assertion for pythonResponse
+        const response = pythonResponse as { status: number; data?: unknown };
+
+        if (response.status === 200) {
+          console.log('✅ Test analysis completed successfully');
+        } else {
+          console.error('❌ Test analysis failed:', response.data);
+        }
+      } catch (error) {
+        console.error('❌ Test analysis error:', error);
+      }
+    });
+  } catch (error) {
+    console.error('Test analysis error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Test analysis failed',
+      requestId: correlationId,
+    });
   }
-);
+});
 
 // Unified analysis endpoint
-router.post('/analysis/unified/:type',
+router.post(
+  '/analysis/unified/:type',
   requireAuth,
   upload.single('file'),
   async (req: AuthenticatedRequest, res: Response) => {
-    const correlationId = req.headers['x-request-id'] as string || randomUUID();
+    const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
     const userId = req.user?.id;
     const type = req.params.type as AnalysisModality;
     const file = req.file as FileWithBuffer;
@@ -195,7 +203,7 @@ router.post('/analysis/unified/:type',
         return res.status(400).json({
           success: false,
           error: 'No file provided',
-          requestId: correlationId
+          requestId: correlationId,
         });
       }
 
@@ -204,7 +212,7 @@ router.post('/analysis/unified/:type',
         return res.status(400).json({
           success: false,
           error: `Invalid analysis type: ${type}`,
-          requestId: correlationId
+          requestId: correlationId,
         });
       }
 
@@ -217,8 +225,8 @@ router.post('/analysis/unified/:type',
           details: {
             receivedType: file.mimetype,
             allowedTypes: ALLOWED_MIME_TYPES[type],
-            analysisType: type
-          }
+            analysisType: type,
+          },
         });
       }
 
@@ -227,7 +235,7 @@ router.post('/analysis/unified/:type',
         return res.status(413).json({
           success: false,
           error: 'File too large',
-          requestId: correlationId
+          requestId: correlationId,
         });
       }
 
@@ -250,8 +258,8 @@ router.post('/analysis/unified/:type',
           originalName: file.originalname,
           mimeType: file.mimetype,
           fileSize: file.size,
-          requestId: correlationId
-        }
+          requestId: correlationId,
+        },
       });
 
       if (!job?.id) {
@@ -261,7 +269,7 @@ router.post('/analysis/unified/:type',
       logger.info('[JOB_CREATION] Success', {
         requestId: correlationId,
         jobId: job.id,
-        userId
+        userId,
       });
 
       // Send immediate response
@@ -270,18 +278,33 @@ router.post('/analysis/unified/:type',
         data: {
           jobId: job.id,
           status: 'processing',
-          message: 'Analysis job created and processing started'
+          message: 'Analysis job created and processing started',
         },
-        requestId: correlationId
+        requestId: correlationId,
       });
 
       // Process job in background
       setImmediate(async () => {
         let inferenceTimeout: ReturnType<typeof setTimeout> | null = null;
-        
+
         try {
           // Send job started event
           if (userId) {
+            // Emit JOB_STARTED for frontend compatibility
+            webSocketManager.sendEventToUser(userId, {
+              type: 'JOB_STARTED',
+              jobId: job.id,
+              payload: {
+                jobId: job.id,
+                status: 'processing',
+                progress: 0,
+                message: 'Job started',
+                startTime: new Date().toISOString()
+              },
+              timestamp: Date.now()
+            });
+            
+            // Keep legacy JOB_UPDATE for backward compatibility
             webSocketManager.sendJobUpdate(userId, job.id, 'processing', 0, 'Job started');
           }
 
@@ -289,32 +312,52 @@ router.post('/analysis/unified/:type',
           jobManager.addJob(job.id, userId || 'anonymous', type);
 
           // Set timeout
-          const timeout = type === 'video' ? VIDEO_INFERENCE_TIMEOUT : 
-                          type === 'audio' ? AUDIO_INFERENCE_TIMEOUT : IMAGE_INFERENCE_TIMEOUT;
-          
+          const timeout =
+            type === 'video'
+              ? VIDEO_INFERENCE_TIMEOUT
+              : type === 'audio'
+                ? AUDIO_INFERENCE_TIMEOUT
+                : IMAGE_INFERENCE_TIMEOUT;
+
           inferenceTimeout = setTimeout(() => {
             logger.warn(`[JOB_TIMEOUT] Job ${job.id} timed out`);
             failTask(job.id, 'Analysis timed out');
             jobManager.removeJob(job.id);
             if (userId) {
+              // Emit JOB_FAILED for frontend compatibility
+              webSocketManager.sendEventToUser(userId, {
+                type: 'JOB_FAILED',
+                jobId: job.id,
+                payload: {
+                  jobId: job.id,
+                  status: 'failed',
+                  progress: 0,
+                  message: 'Analysis timed out',
+                  error: 'Analysis timed out',
+                  endTime: new Date().toISOString()
+                },
+                timestamp: Date.now()
+              });
+              
+              // Keep legacy JOB_UPDATE for backward compatibility
               webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, 'Analysis timed out');
             }
           }, timeout);
 
           // Forward to Python service with retry logic
           const formData = new FormData();
-          
+
           // Convert file buffer to base64 for Python compatibility
           const fileBase64 = file.buffer.toString('base64');
           formData.append('file', file.buffer, {
             filename: file.originalname,
-            contentType: file.mimetype
+            contentType: file.mimetype,
           });
-          formData.append('data_base64', fileBase64);  // Add base64 data for Python
-          formData.append('filename', file.originalname);  // Add filename for Python
-          formData.append('mime_type', file.mimetype);  // Add mime type for Python
-          formData.append('job_id', job.id);  // Fixed: jobId -> job_id
-          formData.append('user_id', userId || 'anonymous');  // Fixed: userId -> user_id
+          formData.append('data_base64', fileBase64); // Add base64 data for Python
+          formData.append('filename', file.originalname); // Add filename for Python
+          formData.append('mime_type', file.mimetype); // Add mime type for Python
+          formData.append('job_id', job.id); // Fixed: jobId -> job_id
+          formData.append('user_id', userId || 'anonymous'); // Fixed: userId -> user_id
           // Remove 'type' field - Python gets it from URL path
 
           interface PythonResponse {
@@ -326,21 +369,21 @@ router.post('/analysis/unified/:type',
           let pythonResponse: PythonResponse | null = null;
           let retryCount = 0;
           const maxRetries = 3;
-          
+
           while (retryCount < maxRetries) {
             try {
               // 🔍 LATENCY TRACKING: Start timing
               const pythonStartTime = Date.now();
-              
-              pythonResponse = await pythonBridge.post(`/unified/${type}`, formData, {
+
+              pythonResponse = (await pythonBridge.post(`/ml/analyze/${type}`, formData, {
                 headers: {
                   'x-user-id': userId || 'anonymous',
                   'x-request-id': correlationId,
-                  'x-job-id': job.id
+                  'x-job-id': job.id,
                 },
-                timeout
-              }) as PythonResponse;
-              
+                timeout,
+              })) as PythonResponse;
+
               // 🔍 LATENCY TRACKING: Log Python service response time
               const pythonLatency = Date.now() - pythonStartTime;
               logger.info('[PYTHON_LATENCY]', {
@@ -349,30 +392,32 @@ router.post('/analysis/unified/:type',
                 type,
                 latency: `${pythonLatency}ms`,
                 retryCount,
-                success: pythonResponse?.success
+                success: pythonResponse?.success,
               });
-              
+
               // If successful, break retry loop
-              if (pythonResponse && (pythonResponse.success || pythonResponse.status === 'success')) {
+              if (
+                pythonResponse &&
+                (pythonResponse.success || pythonResponse.status === 'success')
+              ) {
                 break;
               }
-              
             } catch (error) {
               retryCount++;
               logger.warn(`[PYTHON_RETRY] Attempt ${retryCount} failed for job ${job.id}`, {
                 error: error instanceof Error ? error.message : 'Unknown error',
                 retryCount,
-                maxRetries
+                maxRetries,
               });
-              
+
               // If last retry, rethrow error
               if (retryCount >= maxRetries) {
                 throw error;
               }
-              
+
               // Wait before retry (exponential backoff)
               const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 5000);
-              await new Promise(resolve => setTimeout(resolve, delay));
+              await new Promise((resolve) => setTimeout(resolve, delay));
             }
           }
 
@@ -388,44 +433,98 @@ router.post('/analysis/unified/:type',
 
           // Normalize Python response before validation
           try {
-            const normalizedResponse = normalizePythonResponse(pythonResponse as Record<string, unknown>);
+            const normalizedResponse = normalizePythonResponse(
+              pythonResponse as Record<string, unknown>
+            );
             ContractGuard.assertValidNodeResponse(normalizedResponse);
 
             // Update task with normalized results first
             await updateTask(job.id, {
               result: safeJson({
                 status: 'completed',
-                ...normalizedResponse.data
+                ...normalizedResponse.data,
               }) as Record<string, unknown>,
-              detection_details: normalizedResponse.data
+              detection_details: normalizedResponse.data,
             });
 
             // Send completion event after database update
             if (userId) {
-              webSocketManager.sendJobUpdate(userId, job.id, 'completed', 100, 'Analysis completed');
+              logger.info(`[WEBSOCKET] Sending JOB_COMPLETED event for job ${job.id} to user ${userId}`);
+              
+              // Emit JOB_COMPLETED for frontend compatibility
+              webSocketManager.sendEventToUser(userId, {
+                type: 'JOB_COMPLETED',
+                jobId: job.id,
+                payload: {
+                  jobId: job.id,
+                  status: 'completed',
+                  progress: 100,
+                  message: 'Analysis completed',
+                  result: normalizedResponse.data,
+                  endTime: new Date().toISOString()
+                },
+                timestamp: Date.now()
+              });
+              
+              // Keep legacy JOB_UPDATE for backward compatibility
+              webSocketManager.sendJobUpdate(
+                userId,
+                job.id,
+                'completed',
+                100,
+                'Analysis completed'
+              );
+              
+              logger.info(`[WEBSOCKET] JOB_COMPLETED event sent successfully for job ${job.id}`);
             }
-
           } catch (validationError) {
             logger.error('[VALIDATION_ERROR] Python response validation failed', {
               jobId: job.id,
-              error: validationError instanceof Error ? validationError.message : 'Unknown validation error',
-              pythonResponseData: pythonResponse.data
+              error:
+                validationError instanceof Error
+                  ? validationError.message
+                  : 'Unknown validation error',
+              pythonResponseData: pythonResponse.data,
             });
-            
+
             // Mark task as failed due to validation error
-            await failTask(job.id, `Response validation failed: ${validationError instanceof Error ? validationError.message : 'Unknown error'}`);
-            
+            await failTask(
+              job.id,
+              `Response validation failed: ${validationError instanceof Error ? validationError.message : 'Unknown error'}`
+            );
+
             // Send error event
             if (userId) {
-              webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, 'Analysis response validation failed');
+              // Emit JOB_FAILED for frontend compatibility
+              webSocketManager.sendEventToUser(userId, {
+                type: 'JOB_FAILED',
+                jobId: job.id,
+                payload: {
+                  jobId: job.id,
+                  status: 'failed',
+                  progress: 0,
+                  message: 'Analysis response validation failed',
+                  error: 'Analysis response validation failed',
+                  endTime: new Date().toISOString()
+                },
+                timestamp: Date.now()
+              });
+              
+              // Keep legacy JOB_UPDATE for backward compatibility
+              webSocketManager.sendJobUpdate(
+                userId,
+                job.id,
+                'failed',
+                0,
+                'Analysis response validation failed'
+              );
             }
-            
+
             throw validationError;
           }
 
           // Remove from manager
           jobManager.removeJob(job.id);
-
         } catch (error) {
           // Clear timeout
           if (inferenceTimeout) {
@@ -439,22 +538,47 @@ router.post('/analysis/unified/:type',
             error: normalizedError.message,
             errorCode: normalizedError.code,
             correlationId,
-            pythonServiceStatus: pythonBridge.getStatus()
+            pythonServiceStatus: pythonBridge.getStatus(),
           });
 
           // Check if Python service is down
           if (normalizedError.code === 'PYTHON_DOWN' || normalizedError.code === 'NETWORK_ERROR') {
             logger.error('[PYTHON_SERVICE_DOWN] Python service is not reachable', {
               jobId: job.id,
-              error: normalizedError.message
+              error: normalizedError.message,
             });
-            
+
             // Mark task as failed with specific message
-            await failTask(job.id, 'Python AI service is temporarily unavailable. Please try again later.');
-            
+            await failTask(
+              job.id,
+              'Python AI service is temporarily unavailable. Please try again later.'
+            );
+
             // Send specific error event
             if (userId) {
-              webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, 'AI service temporarily unavailable');
+              // Emit JOB_FAILED for frontend compatibility
+              webSocketManager.sendEventToUser(userId, {
+                type: 'JOB_FAILED',
+                jobId: job.id,
+                payload: {
+                  jobId: job.id,
+                  status: 'failed',
+                  progress: 0,
+                  message: 'AI service temporarily unavailable',
+                  error: 'AI service temporarily unavailable',
+                  endTime: new Date().toISOString()
+                },
+                timestamp: Date.now()
+              });
+              
+              // Keep legacy JOB_UPDATE for backward compatibility
+              webSocketManager.sendJobUpdate(
+                userId,
+                job.id,
+                'failed',
+                0,
+                'AI service temporarily unavailable'
+              );
             }
           } else {
             // Generic error handling
@@ -462,6 +586,22 @@ router.post('/analysis/unified/:type',
 
             // Send error event
             if (userId) {
+              // Emit JOB_FAILED for frontend compatibility
+              webSocketManager.sendEventToUser(userId, {
+                type: 'JOB_FAILED',
+                jobId: job.id,
+                payload: {
+                  jobId: job.id,
+                  status: 'failed',
+                  progress: 0,
+                  message: normalizedError.message,
+                  error: normalizedError.message,
+                  endTime: new Date().toISOString()
+                },
+                timestamp: Date.now()
+              });
+              
+              // Keep legacy JOB_UPDATE for backward compatibility
               webSocketManager.sendJobUpdate(userId, job.id, 'failed', 0, normalizedError.message);
             }
           }
@@ -477,13 +617,12 @@ router.post('/analysis/unified/:type',
               logger.error('[COUNTER_ERROR] Failed to decrement concurrent job counter', {
                 userId: req.user.id,
                 jobId: job.id,
-                error: counterError instanceof Error ? counterError.message : 'Unknown error'
+                error: counterError instanceof Error ? counterError.message : 'Unknown error',
               });
             }
           }
         }
       });
-
     } catch (error) {
       // Ensure we decrement counter even on main route errors
       if (req.user?.id) {
@@ -492,7 +631,7 @@ router.post('/analysis/unified/:type',
         } catch (counterError) {
           logger.error('[COUNTER_ERROR] Failed to decrement concurrent job counter on main error', {
             userId: req.user.id,
-            error: counterError instanceof Error ? counterError.message : 'Unknown error'
+            error: counterError instanceof Error ? counterError.message : 'Unknown error',
           });
         }
       }
@@ -503,25 +642,34 @@ router.post('/analysis/unified/:type',
         requestId: correlationId,
         userId,
         analysisType: type,
-        fileName: file?.originalname
+        fileName: file?.originalname,
       });
 
       // Return appropriate error response
-      const statusCode = error instanceof Error && error.message.includes('File too large') ? 413 :
-                        error instanceof Error && error.message.includes('Invalid file type') ? 400 :
-                        error instanceof Error && error.message.includes('Invalid analysis type') ? 400 : 500;
+      const statusCode =
+        error instanceof Error && error.message.includes('File too large')
+          ? 413
+          : error instanceof Error && error.message.includes('Invalid file type')
+            ? 400
+            : error instanceof Error && error.message.includes('Invalid analysis type')
+              ? 400
+              : 500;
 
       res.status(statusCode).json({
         success: false,
         error: error instanceof Error ? error.message : 'Unknown analysis error',
         requestId: correlationId,
-        details: statusCode >= 500 ? {
-          userMessage: 'An internal error occurred during analysis. Please try again later.',
-          errorCode: 'ANALYSIS_FAILED'
-        } : undefined
+        details:
+          statusCode >= 500
+            ? {
+                userMessage: 'An internal error occurred during analysis. Please try again later.',
+                errorCode: 'ANALYSIS_FAILED',
+              }
+            : undefined,
       });
     }
-});
+  }
+);
 
 // Health check endpoint
 router.get('/health', (req: Request, res: Response) => {
@@ -529,7 +677,7 @@ router.get('/health', (req: Request, res: Response) => {
     success: true,
     status: 'healthy',
     timestamp: new Date().toISOString(),
-    service: 'analysis-api'
+    service: 'analysis-api',
   });
 });
 
@@ -542,12 +690,12 @@ router.get('/python/health', async (req: Request, res: Response) => {
       python_service: {
         status: 'healthy',
         response_code: (pythonHealth as { status: number }).status,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       },
       bridge: {
         status: 'connected',
-        last_check: new Date().toISOString()
-      }
+        last_check: new Date().toISOString(),
+      },
     });
   } catch (error) {
     res.status(503).json({
@@ -555,50 +703,53 @@ router.get('/python/health', async (req: Request, res: Response) => {
       python_service: {
         status: 'unhealthy',
         error: error instanceof Error ? error.message : 'Unknown error',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       },
       bridge: {
         status: 'disconnected',
-        last_check: new Date().toISOString()
-      }
+        last_check: new Date().toISOString(),
+      },
     });
   }
 });
 
 // Get analysis job results
-router.get('/analysis/results/:jobId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
-    const userId = req.user?.id;
+router.get(
+  '/analysis/results/:jobId',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
+      const userId = req.user?.id;
 
-    // Get task from database with RLS enforcement
-    const task = await getTask(jobId);
+      // Get task from database with RLS enforcement
+      const task = await getTask(jobId);
 
-    // Ensure user can only access their own tasks
-    if (task.user_id !== userId) {
-      return res.status(403).json({
+      // Ensure user can only access their own tasks
+      if (task.user_id !== userId) {
+        return res.status(403).json({
+          success: false,
+          error: 'Access denied - you can only access your own analysis results',
+        });
+      }
+
+      res.json({
+        success: true,
+        data: task,
+      });
+    } catch (error) {
+      logger.error('Failed to fetch job result', {
+        jobId: req.params.jobId,
+        userId: req.user?.id,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      res.status(500).json({
         success: false,
-        error: 'Access denied - you can only access your own analysis results'
+        error: 'Failed to fetch job result',
       });
     }
-
-    res.json({
-      success: true,
-      data: task
-    });
-
-  } catch (error) {
-    logger.error('Failed to fetch job result', { 
-      jobId: req.params.jobId, 
-      userId: req.user?.id,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    });
-    
-    res.status(500).json({
-      success: false,
-      error: 'Failed to fetch job result'
-    });
   }
-});
+);
 
 export default router;

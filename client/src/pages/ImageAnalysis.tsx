@@ -1,13 +1,8 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Loader2, Upload, Eye, CheckCircle, AlertCircle, FileText, BarChart3, Camera } from 'lucide-react';
 import { useImageAnalysis } from '@/hooks/useApi';
-import { pollAnalysisResult, AnalysisJobStatus } from '@/lib/analysis/pollResult';
-import { normalizeJobResponse } from '@/lib/analysis/jobIdNormalizer';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-
-interface PollError {
-  message: string;
-}
 
 interface LocalAnalysisResult {
   result: {
@@ -36,35 +31,74 @@ interface LocalAnalysisResult {
 
 const ImageAnalysis = () => {
   const [dragActive, setDragActive] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [analysisStatus, setAnalysisStatus] = useState<'idle' | 'uploading' | 'processing' | 'completed' | 'failed'>('idle');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [analysisResult, setAnalysisResult] = useState<LocalAnalysisResult | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
   const { analyzeImage, isAnalyzing } = useImageAnalysis();
+  
+  // 🔧 WEBSOCKET LISTENER FOR JOB UPDATES
+  const { subscribeToJob, getJobProgress, unsubscribeFromJob } = useWebSocket({ autoConnect: true });
+  
+  // Subscribe to job updates when jobId changes
+  useEffect(() => {
+    if (jobId) {
+      console.log('🔍 DEBUG: Subscribing to job updates for:', jobId);
+      subscribeToJob(jobId);
+      
+      // Check for existing progress
+      const progress = getJobProgress(jobId);
+      if (progress) {
+        console.log('🔍 DEBUG: Found existing job progress:', progress);
+        
+        if (progress.status === 'completed') {
+          setAnalysisResult({
+            result: {
+              isAuthentic: !(progress.result as any)?.details?.isDeepfake || true,
+              confidence: (progress.metrics as any)?.confidence || 0,
+              details: {
+                isDeepfake: (progress.result as any)?.details?.isDeepfake || false,
+                modelInfo: (progress.result as any)?.details?.modelInfo || {},
+              },
+              metrics: {
+                processingTime: (progress.metrics as any)?.processingTime || 0,
+                modelVersion: (progress.metrics as any)?.modelVersion || 'unknown'
+              }
+            },
+            key_findings: [
+              !(progress.result as any)?.details?.isDeepfake 
+                ? 'No signs of manipulation detected' 
+                : 'Potential signs of manipulation found',
+              `Confidence: ${(((progress.metrics as any)?.confidence || 0) * 100).toFixed(1)}%`,
+              `Model: ${(progress.result as any)?.details?.modelInfo?.name || 'SatyaAI'}`,
+              'Analysis completed successfully'
+            ],
+            case_id: `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+            analysis_date: new Date().toISOString(),
+            technical_details: {
+              processing_time_seconds: (progress.metrics as any)?.processingTime || 0,
+              model_used: (progress.result as any)?.details?.modelInfo?.name || 'SatyaAI',
+              model_version: (progress.metrics as any)?.modelVersion || 'unknown'
+            }
+          });
+        } else if (progress.status === 'failed') {
+          setError(progress.error || 'Analysis failed');
+        }
+      }
+    }
+  }, [jobId, subscribeToJob, getJobProgress]);
+
+  // Cleanup WebSocket subscription on unmount
+  useEffect(() => {
+    return () => {
+      if (jobId) {
+        unsubscribeFromJob(jobId);
+      }
+    };
+  }, [jobId, unsubscribeFromJob]);
 
   // Handler functions
-  const handleDrag = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
-  }, []);
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const fileInput = { target: { files: e.dataTransfer.files } } as React.ChangeEvent<HTMLInputElement>;
-      handleFileChange(fileInput);
-    }
-  }, []);
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -83,89 +117,110 @@ const ImageAnalysis = () => {
 
     setSelectedFile(file);
     setError('');
-  };
+  }, []);
 
-  const handleAnalyze = async () => {
+  const handleDrag = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') {
+      setDragActive(true);
+    } else if (e.type === 'dragleave') {
+      setDragActive(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      const file = e.dataTransfer.files[0];
+      // Create a proper synthetic event that matches ChangeEvent<HTMLInputElement>
+      const syntheticEvent = {
+        target: { files: [file] }
+      } as unknown as React.ChangeEvent<HTMLInputElement>;
+      handleFileChange(syntheticEvent);
+    }
+  }, [handleFileChange]);
+
+  const handleAnalyze = useCallback(async () => {
     if (!selectedFile) return;
     
     setError('');
     setAnalysisResult(null);
-    setAnalysisStatus('uploading');
     
     try {
-      const response = await analyzeImage({ file: selectedFile, options: {} });
+      const result = await analyzeImage({ file: selectedFile, options: {} });
       
-      if (!response?.jobId) {
-        throw new Error('No jobId returned from backend');
-      }
-
-      setJobId(response.jobId);
-      setAnalysisStatus('processing');
+      // Set processing status and store jobId for WebSocket updates
+      setJobId((result as any).jobId); // Store jobId for WebSocket updates
+      
+      console.log('🔍 DEBUG: Job started, waiting for WebSocket updates...');
+      
     } catch (err) {
       if (import.meta.env.DEV) {
         console.error('Analysis failed:', err);
       }
       setError(err instanceof Error ? err.message : 'Failed to analyze image. Please try again.');
-      setAnalysisStatus('failed');
     }
-  };
+  }, [selectedFile, analyzeImage]);
 
-  // Poll for results when jobId is available
-  useEffect(() => {
-    if (jobId && analysisStatus === 'processing') {
-      const polling = pollAnalysisResult(jobId, {
-        onProgress: () => {
-          // Update progress if needed
-        }
-      });
+  // 🔧 REMOVED: Hook now handles polling directly
+  // useEffect(() => {
+  //   if (jobId && analysisStatus === 'processing') {
+  //     const polling = pollAnalysisResult(jobId, {
+  //       onProgress: () => {
+  //         // Update progress if needed
+  //       }
+  //     });
       
-      // Handle the polling promise
-      polling.promise
-        .then((job: AnalysisJobStatus) => {
-          const normalizedJob = normalizeJobResponse(job);
-          if (normalizedJob.status === 'completed' && normalizedJob.result) {
-            const analysisResult: LocalAnalysisResult = {
-              result: {
-                isAuthentic: !normalizedJob.result.details.isDeepfake, // Use normalized response
-                confidence: normalizedJob.result.confidence,
-                details: {
-                  isDeepfake: normalizedJob.result.details.isDeepfake,
-                  modelInfo: normalizedJob.result.details.modelInfo,
-                },
-                metrics: {
-                  processingTime: normalizedJob.result.metrics.processingTime,
-                  modelVersion: normalizedJob.result.metrics.modelVersion
-                }
-              },
-              key_findings: [
-                !normalizedJob.result.details.isDeepfake 
-                  ? 'No signs of manipulation detected' 
-                  : 'Potential signs of manipulation found',
-                `Confidence: ${(normalizedJob.result.confidence * 100).toFixed(1)}%`,
-                `Model: ${normalizedJob.result.details.modelInfo?.name || 'SatyaAI'}`,
-                'Analysis completed successfully'
-              ],
-              case_id: normalizedJob.id || `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-              analysis_date: new Date().toISOString(),
-              technical_details: {
-                processing_time_seconds: normalizedJob.result.metrics.processingTime,
-                model_used: normalizedJob.result.details.modelInfo?.name as string || 'SatyaAI',
-                model_version: normalizedJob.result.metrics.modelVersion
-              }
-            };
-            setAnalysisResult(analysisResult);
-            setAnalysisStatus('completed');
-          }
-        })
-        .catch((err: PollError) => {
-          setError(err.message);
-          setAnalysisStatus('failed');
-        });
+  //     // Handle the polling promise
+  //     polling.promise
+  //       .then((job: AnalysisJobStatus) => {
+  //         const normalizedJob = normalizeJobResponse(job);
+  //         if (normalizedJob.status === 'completed' && normalizedJob.result) {
+  //           const analysisResult: LocalAnalysisResult = {
+  //             result: {
+  //               isAuthentic: !normalizedJob.result.details.isDeepfake, // Use normalized response
+  //               confidence: normalizedJob.result.confidence,
+  //               details: {
+  //                 isDeepfake: normalizedJob.result.details.isDeepfake,
+  //                 modelInfo: normalizedJob.result.details.modelInfo,
+  //               },
+  //               metrics: {
+  //                 processingTime: normalizedJob.result.metrics.processingTime,
+  //                 modelVersion: normalizedJob.result.metrics.modelVersion
+  //               }
+  //             },
+  //             key_findings: [
+  //               !normalizedJob.result.details.isDeepfake 
+  //                 ? 'No signs of manipulation detected' 
+  //                 : 'Potential signs of manipulation found',
+  //               `Confidence: ${(normalizedJob.result.confidence * 100).toFixed(1)}%`,
+  //               `Model: ${normalizedJob.result.details.modelInfo?.name || 'SatyaAI'}`,
+  //               'Analysis completed successfully'
+  //             ],
+  //             case_id: normalizedJob.id || `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+  //             analysis_date: new Date().toISOString(),
+  //             technical_details: {
+  //               processing_time_seconds: normalizedJob.result.metrics.processingTime,
+  //               model_used: normalizedJob.result.details.modelInfo?.name as string || 'SatyaAI',
+  //               model_version: normalizedJob.result.metrics.modelVersion
+  //             }
+  //           };
+  //           setAnalysisResult(analysisResult);
+  //           setAnalysisStatus('completed');
+  //         }
+  //       })
+  //       .catch((err: PollError) => {
+  //         setError(err.message);
+  //         setAnalysisStatus('failed');
+  //       });
       
-      // Return cleanup function
-      return polling.cancel;
-    }
-  }, [jobId, analysisStatus]);
+  //     // Return cleanup function
+  //     return polling.cancel;
+  //   }
+  // }, [jobId, analysisStatus]);
 
   return (
     <ErrorBoundary level="page">

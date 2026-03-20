@@ -106,6 +106,12 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
         const payload = message.payload;
         const jobId = payload.jobId;
         
+        logger.info(`[WEBSOCKET] Received ${message.type} event for job ${jobId}`, {
+          type: message.type,
+          status: payload.status,
+          progress: payload.progress
+        });
+        
         const progressData: JobProgress = {
           id: jobId,
           status: message.type === 'JOB_COMPLETED' ? 'completed' : 
@@ -121,6 +127,11 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
           result: payload.result,
           error: payload.error
         };
+
+        logger.info(`[WEBSOCKET] Updating job progress for ${jobId}`, {
+          newStatus: progressData.status,
+          isCompleted: progressData.status === 'completed'
+        });
 
         setJobUpdates(prev => {
           const newMap = new Map(prev);

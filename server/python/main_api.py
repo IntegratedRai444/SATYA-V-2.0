@@ -44,17 +44,27 @@ logger = logging.getLogger(__name__)
 logger.info("⚠️ Skipping startup validation (startup_validator module not found)")
 logger.info("⚠️ Continuing in development mode")
 
+# Force CPU mode to avoid CUDA issues
+os.environ['CUDA_VISIBLE_DEVICES'] = ''
+
 # Detect GPU availability safely
 os.environ['ENABLE_ML_MODELS'] = 'true'
 os.environ['FORCE_ML_LOADING'] = 'true'
-import torch
+
+# Try to import torch with error handling
+try:
+    import torch
+    logger.info("✅ PyTorch imported successfully")
+except ImportError as e:
+    logger.error(f"❌ Failed to import PyTorch: {e}")
+    torch = None
 
 # Only disable CUDA if not available
-if not torch.cuda.is_available():
-    os.environ['CUDA_VISIBLE_DEVICES'] = ''
+if torch and not torch.cuda.is_available():
     logger.warning("CUDA not available, falling back to CPU")
 else:
-    logger.info(f"CUDA available: {torch.cuda.device_count()} devices")
+    if torch:
+        logger.info(f"CUDA available: {torch.cuda.device_count()} devices")
 
 from fastapi import FastAPI, HTTPException, Request, status, UploadFile, File, Depends
 from fastapi.exceptions import RequestValidationError
@@ -357,7 +367,7 @@ def validate_environment():
     model_dir = Path(__file__).parent / "models"
     
     required_models = {
-        "EfficientNet-B7": model_dir / "dfdc_efficientnet_b7" / "model.safetensors",
+        "EfficientNet-B7": model_dir / "dfdc_efficientnet_b7_proper" / "model.safetensors",
         "Xception": model_dir / "xception" / "model.pth"
     }
     

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTextAnalysis } from '@/hooks/useApi';
-import { pollAnalysisResult, AnalysisJobStatus } from '@/lib/analysis/pollResult';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -21,9 +21,11 @@ const TextAnalysis: React.FC = () => {
   const [result, setResult] = useState<TextAnalysisResult | null>(null);
   const [error, setError] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [analysisStatus, setAnalysisStatus] = useState<'idle' | 'processing' | 'completed' | 'failed'>('idle');
   
   const { analyzeText, isAnalyzing } = useTextAnalysis();
+  
+  // 🔧 WEBSOCKET LISTENER FOR JOB UPDATES
+  const { subscribeToJob, getJobProgress, unsubscribeFromJob } = useWebSocket({ autoConnect: true });
 
   const handleAnalyze = async () => {
     if (!text.trim()) {
@@ -34,58 +36,55 @@ const TextAnalysis: React.FC = () => {
     try {
       setError('');
       setResult(null);
-      setAnalysisStatus('processing');
       
       const jobResult = await analyzeText({ text });
       setJobId(jobResult.jobId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Analysis failed');
-      setAnalysisStatus('failed');
     }
   };
 
-  // Poll for results when jobId is available
+  // Subscribe to job updates when jobId changes
   useEffect(() => {
-    if (jobId && analysisStatus === 'processing') {
-      const polling = pollAnalysisResult(jobId, {
-        onProgress: () => {
-          // Update progress if needed
+    if (jobId) {
+      console.log('🔍 DEBUG: Subscribing to text job updates for:', jobId);
+      subscribeToJob(jobId);
+      
+      // Check for existing progress
+      const progress = getJobProgress(jobId);
+      if (progress) {
+        console.log('🔍 DEBUG: Found existing text job progress:', progress);
+        
+        if (progress.status === 'completed') {
+          const analysisResult: TextAnalysisResult = {
+            success: true,
+            is_ai_generated: !(progress.result as any)?.isAuthentic, // For text, AI-generated = not authentic
+            confidence: (progress.result as any)?.confidence || 0,
+            explanation: `Analysis completed using ${(progress.result as any)?.details?.modelInfo?.modelName || 'Text Analysis Model'}. ${(progress.result as any)?.details?.features ? `Key indicators: ${Object.keys((progress.result as any)?.details?.features || {}).join(', ')}` : ''}`,
+            model_name: (progress.result as any)?.metrics?.modelVersion || 'Text Analysis Model'
+          };
+          setResult(analysisResult);
+        } else if (progress.status === 'failed') {
+          setError(progress.error || 'Analysis failed');
         }
-      });
-      
-      // Handle polling promise
-      polling.promise
-        .then((job: AnalysisJobStatus) => {
-          if (job.status === 'completed' && job.result) {
-            const analysisResult: TextAnalysisResult = {
-              success: true,
-              is_ai_generated: !job.result.isAuthentic, // For text, AI-generated = not authentic
-              confidence: job.result.confidence,
-              explanation: `Analysis completed using ${job.result.details.modelInfo?.modelName || 'Text Analysis Model'}. ${job.result.details.features ? `Key indicators: ${Object.keys(job.result.details.features).join(', ')}` : ''}`,
-              model_name: job.result.metrics.modelVersion || 'Text Analysis Model'
-            };
-            setResult(analysisResult);
-            setAnalysisStatus('completed');
-          } else if (job.status === 'failed') {
-            setError(job.error || 'Analysis failed');
-            setAnalysisStatus('failed');
-          }
-        })
-        .catch((err) => {
-          setError(err instanceof Error ? err.message : 'Analysis failed');
-          setAnalysisStatus('failed');
-        });
-      
-      return polling.cancel; // Return proper cleanup function
+      }
     }
-  }, [jobId, analysisStatus]);
+  }, [jobId, subscribeToJob, getJobProgress]);
+
+  // Cleanup WebSocket subscription on unmount
+  useEffect(() => {
+    return () => {
+      if (jobId) {
+        unsubscribeFromJob(jobId);
+      }
+    };
+  }, [jobId, unsubscribeFromJob]);
 
   const handleClear = () => {
     setText('');
     setResult(null);
     setError('');
     setJobId(null);
-    setAnalysisStatus('idle');
   };
 
   return (

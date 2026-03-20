@@ -1,8 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Loader2, Upload, Video, CheckCircle, AlertCircle, Eye, Film } from 'lucide-react';
 import { useVideoAnalysis } from '@/hooks/useApi';
-import { pollAnalysisResult } from '@/lib/analysis/pollResult';
-import { normalizeJobResponse } from '@/lib/analysis/jobIdNormalizer';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import logger from '@/lib/logger';
 import { formatFileSize } from '@/lib/file-utils';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -37,11 +36,13 @@ interface AnalysisResult {
 export default function VideoAnalysis() {
   const [dragActive, setDragActive] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [analysisStatus, setAnalysisStatus] = useState<'idle' | 'uploading' | 'processing' | 'completed' | 'failed'>('idle');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<string>('');
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
   const { analyzeVideo, isAnalyzing } = useVideoAnalysis();
+  
+  // 🔧 WEBSOCKET LISTENER FOR JOB UPDATES
+  const { subscribeToJob, getJobProgress, unsubscribeFromJob } = useWebSocket({ autoConnect: true });
 
   const handleDrag = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -103,7 +104,6 @@ export default function VideoAnalysis() {
     
     setError('');
     setAnalysisResult(null);
-    setAnalysisStatus('uploading');
     
     try {
       logger.info('Starting video analysis', {
@@ -121,82 +121,68 @@ export default function VideoAnalysis() {
       }
 
       setJobId(response.jobId);
-      setAnalysisStatus('processing');
     } catch (err) {
       if (import.meta.env.DEV) {
         console.error('Video analysis failed:', err);
       }
       setError(err instanceof Error ? err.message : 'Failed to analyze video. Please try again.');
-      setAnalysisStatus('failed');
     }
   };
 
-  // Poll for results when jobId is available
+  // Subscribe to job updates when jobId changes
   useEffect(() => {
-    if (jobId && analysisStatus === 'processing') {
-      const polling = pollAnalysisResult(
-        jobId,
-        {
-          timeout: 300000, // 5 minutes
-          maxRetries: 10,
-          onProgress: (progress: number) => {
-            // Update progress if needed
-            if (import.meta.env.DEV) {
-              console.log(`Analysis progress: ${progress}%`);
-            }
-          },
-          onStatusChange: (status: string) => {
-            if (import.meta.env.DEV) {
-              console.log(`Analysis status: ${status}`);
-            }
-          }
-        }
-      );
+    if (jobId) {
+      console.log('🔍 DEBUG: Subscribing to video job updates for:', jobId);
+      subscribeToJob(jobId);
       
-      // Handle polling result
-      polling.promise
-        .then((job: { status: string; result?: { isAuthentic?: boolean; confidence?: number; details?: Record<string, unknown>; metrics?: { processingTime?: number; modelVersion?: string } }; id?: string }) => {
-          const normalizedJob = normalizeJobResponse(job);
-          if (normalizedJob.status === 'completed' && normalizedJob.result) {
-            const analysisResult: AnalysisResult = {
-              result: {
-                isAuthentic: normalizedJob.result.isAuthentic ?? false,
-                confidence: normalizedJob.result.confidence ?? 0,
-                details: {
-                  isDeepfake: (normalizedJob.result.details?.isDeepfake as boolean) ?? false,
-                  modelInfo: (normalizedJob.result.details?.modelInfo as Record<string, unknown>) ?? {},
-                },
-                metrics: {
-                  processingTime: normalizedJob.result.metrics?.processingTime ?? 0,
-                  modelVersion: normalizedJob.result.metrics?.modelVersion ?? '1.0.0'
-                }
+      // Check for existing progress
+      const progress = getJobProgress(jobId);
+      if (progress) {
+        console.log('🔍 DEBUG: Found existing video job progress:', progress);
+        
+        if (progress.status === 'completed') {
+          setAnalysisResult({
+            result: {
+              isAuthentic: !(progress.result as any)?.details?.isDeepfake || true,
+              confidence: (progress.metrics as any)?.confidence || 0,
+              details: {
+                isDeepfake: (progress.result as any)?.details?.isDeepfake || false,
+                modelInfo: (progress.result as any)?.details?.modelInfo || {},
               },
-              key_findings: [
-                (normalizedJob.result.isAuthentic ?? false) 
-                  ? 'No signs of manipulation detected' 
-                  : 'Potential signs of manipulation found',
-                `Confidence: ${((normalizedJob.result.confidence ?? 0) * 100).toFixed(1)}%`,
-                'Video analysis completed successfully'
-              ],
-              case_id: normalizedJob.id || `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-              analysis_date: new Date().toISOString(),
-              technical_details: {
-                processing_time_seconds: normalizedJob.result.metrics?.processingTime ?? 0
+              metrics: {
+                processingTime: (progress.metrics as any)?.processingTime || 0,
+                modelVersion: (progress.metrics as any)?.modelVersion || 'unknown'
               }
-            };
-            setAnalysisResult(analysisResult);
-            setAnalysisStatus('completed');
-          }
-        })
-        .catch((err: Error | { message?: string }) => {
-          const errorMessage = err instanceof Error ? err.message : (err.message || 'Analysis failed');
-          setError(errorMessage);
-          setAnalysisStatus('failed');
-        });
-      
-      return polling.cancel;  // ✅ FIX: Return proper cleanup function
+            },
+            key_findings: [
+              !(progress.result as any)?.details?.isDeepfake 
+                ? 'No signs of manipulation detected' 
+                : 'Potential signs of manipulation found',
+              `Confidence: ${(((progress.metrics as any)?.confidence || 0) * 100).toFixed(1)}%`,
+              `Model: ${(progress.result as any)?.details?.modelInfo?.name || 'SatyaAI'}`,
+              'Video analysis completed successfully'
+            ],
+            case_id: `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+            analysis_date: new Date().toISOString(),
+            technical_details: {
+              processing_time_seconds: (progress.metrics as any)?.processingTime || 0
+            }
+          });
+        } else if (progress.status === 'failed') {
+          setError(progress.error || 'Analysis failed');
+        }
+      }
     }
-  }, [jobId, analysisStatus]);
+  }, [jobId, subscribeToJob, getJobProgress]);
+
+  // Cleanup WebSocket subscription on unmount
+  useEffect(() => {
+    return () => {
+      if (jobId) {
+        unsubscribeFromJob(jobId);
+      }
+    };
+  }, [jobId, unsubscribeFromJob]);
 
   return (
     <ErrorBoundary level="page">

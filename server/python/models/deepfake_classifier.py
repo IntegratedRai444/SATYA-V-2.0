@@ -316,7 +316,7 @@ class DeepfakeClassifier(nn.Module):
         
         try:
             # Try local deepfake model first
-            model_path = MODEL_DIR / "dfdc_efficientnet_b7"
+            model_path = MODEL_DIR / "dfdc_efficientnet_b7_proper"
             logger.info(f"Checking deepfake model path: {model_path}")
             
             if model_path.exists() and (model_path / "model.safetensors").exists():
@@ -337,7 +337,7 @@ class DeepfakeClassifier(nn.Module):
                 logger.error("🚨 USER ALERT: Only real deepfake models allowed!")
                 raise ModelLoadError(
                     f"SECURITY MODE: Cannot use HuggingFace fallbacks. "
-                    f"Ensure real deepfake model files exist at {MODEL_DIR}/dfdc_efficientnet_b7/model.safetensors"
+                    f"Ensure real deepfake model files exist at {MODEL_DIR}/dfdc_efficientnet_b7_proper/model.safetensors"
                 )
                 
         except Exception as e:
@@ -346,7 +346,7 @@ class DeepfakeClassifier(nn.Module):
             logger.error("🚨 SECURITY: No fallbacks allowed - system cannot continue!")
             raise ModelLoadError(
                 f"CRITICAL: Cannot load real deepfake models and fallbacks are disabled. "
-                f"Ensure real deepfake model files exist at {MODEL_DIR}/dfdc_efficientnet_b7/model.safetensors"
+                f"Ensure real deepfake model files exist at {MODEL_DIR}/dfdc_efficientnet_b7_proper/model.safetensors"
             )
     
     def _load_local_efficientnet(self, model_path: Path) -> nn.Module:

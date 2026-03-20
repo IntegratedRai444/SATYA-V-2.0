@@ -1,8 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Loader2, Upload, Mic, CheckCircle, AlertCircle, FileText, BarChart3, Eye } from 'lucide-react';
 import { useAudioAnalysis } from '@/hooks/useApi';
-import { pollAnalysisResult, AnalysisJobStatus } from '@/lib/analysis/pollResult';
-import { normalizeJobResponse } from '@/lib/analysis/jobIdNormalizer';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import { AnalysisResult } from '@/lib/api/services/analysisService';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 
@@ -10,10 +9,12 @@ export default function AudioAnalysis() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [activeTab, setActiveTab] = useState<'upload' | 'live'>('upload');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [analysisStatus, setAnalysisStatus] = useState<'idle' | 'uploading' | 'processing' | 'completed' | 'failed'>('idle');
   
   // Use the proper hook for audio analysis
   const { analyzeAudio: analyzeAudioHook } = useAudioAnalysis();
+  
+  // 🔧 WEBSOCKET LISTENER FOR JOB UPDATES
+  const { subscribeToJob, getJobProgress, unsubscribeFromJob } = useWebSocket({ autoConnect: true });
   
   const [analysisState, setAnalysisState] = useState<{
     status: 'idle' | 'analyzing' | 'success' | 'error';
@@ -92,7 +93,6 @@ export default function AudioAnalysis() {
   const handleAnalyzeAudio = useCallback(async () => {
     if (!selectedFile) return;
 
-    setAnalysisStatus('uploading');
     setAnalysisState({ status: 'analyzing', result: null, error: null });
 
     try {
@@ -106,7 +106,6 @@ export default function AudioAnalysis() {
       }
 
       setJobId(response.jobId);
-      setAnalysisStatus('processing');
     } catch (err) {
       if (import.meta.env.DEV) {
         console.error('Audio analysis failed:', err);
@@ -116,77 +115,66 @@ export default function AudioAnalysis() {
         result: null,
         error: err instanceof Error ? err.message : 'Failed to analyze audio. Please try again.'
       });
-      setAnalysisStatus('failed');
     }
   }, [selectedFile, analyzeAudioHook]);
 
-  // Poll for results when jobId is available
+  // Subscribe to job updates when jobId changes
   useEffect(() => {
-    let cleanup: (() => void) | null = null;
-    if (jobId && analysisStatus === 'processing') {
-      const pollResult = pollAnalysisResult(jobId, {
-        onProgress: () => {
-          // Handle progress updates if needed
-        },
-        onStatusChange: () => {
-          // Handle status changes if needed
-        }
-      });
+    if (jobId) {
+      console.log('🔍 DEBUG: Subscribing to audio job updates for:', jobId);
+      subscribeToJob(jobId);
       
-      pollResult.promise
-        .then((job: AnalysisJobStatus) => {
-          const normalizedJob = normalizeJobResponse(job);
-          if (normalizedJob.status === 'completed' && normalizedJob.result) {
-            const analysisResult: AnalysisResult = {
-              result: {
-                isAuthentic: normalizedJob.result.isAuthentic,
-                confidence: normalizedJob.result.confidence,
-                details: {
-                  isDeepfake: normalizedJob.result.details.isDeepfake,
-                  modelInfo: normalizedJob.result.details.modelInfo || {},
-                },
-                metrics: {
-                  processingTime: normalizedJob.result.metrics?.processingTime || 0,
-                  modelVersion: normalizedJob.result.metrics?.modelVersion || '1.0.0'
-                }
+      // Check for existing progress
+      const progress = getJobProgress(jobId);
+      if (progress) {
+        console.log('🔍 DEBUG: Found existing audio job progress:', progress);
+        
+        if (progress.status === 'completed') {
+          const analysisResult: AnalysisResult = {
+            result: {
+              isAuthentic: !(progress.result as any)?.details?.isDeepfake || true,
+              confidence: (progress.metrics as any)?.confidence || 0,
+              details: {
+                isDeepfake: (progress.result as any)?.details?.isDeepfake || false,
+                modelInfo: (progress.result as any)?.details?.modelInfo || {},
+                analysisType: 'audio',
+                features: {}
               },
-              id: normalizedJob.id || `audio_${Date.now()}`,
-              type: 'audio',
-              status: 'completed',
-              createdAt: new Date().toISOString(), // Use current time since not provided
-              updatedAt: new Date().toISOString()
-            };
-            setAnalysisState({
-              status: 'success',
-              result: analysisResult,
-              error: null
-            });
-            setAnalysisStatus('completed');
-          } else if (job.status === 'failed') {
-            setAnalysisState({
-              status: 'error',
-              result: null,
-              error: job.error || 'Analysis failed'
-            });
-            setAnalysisStatus('failed');
-          }
-        })
-        .catch((err: { message?: string }) => {
+              metrics: {
+                processingTime: (progress.metrics as any)?.processingTime || 0,
+                modelVersion: (progress.metrics as any)?.modelVersion || 'unknown'
+              }
+            },
+            id: jobId,
+            type: 'audio',
+            status: 'completed',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          setAnalysisState({
+            status: 'success',
+            result: analysisResult,
+            error: null
+          });
+        } else if (progress.status === 'failed') {
           setAnalysisState({
             status: 'error',
             result: null,
-            error: err.message || 'Analysis failed'
+            error: progress.error || 'Analysis failed'
           });
-          setAnalysisStatus('failed');
-        });
-      
-      cleanup = pollResult.cancel;
+        }
+      }
     }
-    
+  }, [jobId, subscribeToJob, getJobProgress]);
+
+  // Cleanup WebSocket subscription on unmount
+  useEffect(() => {
     return () => {
-      if (cleanup) cleanup();
+      if (jobId) {
+        unsubscribeFromJob(jobId);
+      }
     };
-  }, [jobId, analysisStatus]);
+  }, [jobId, unsubscribeFromJob]);
 
   return (
     <ErrorBoundary level="page">

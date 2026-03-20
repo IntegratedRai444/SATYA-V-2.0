@@ -1,0 +1,1 @@
+﻿src/pages/ImageAnalysis.tsx(35,10): error TS6133: 'analysisStatus' is declared but its value is never read.

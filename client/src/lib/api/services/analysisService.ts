@@ -219,7 +219,46 @@ export class AnalysisService extends BaseService {
   }
 
   async getAnalysisResult(jobId: string): Promise<AnalysisResult> {
+    console.log('🔍 DEBUG: Calling getAnalysisResult for jobId:', jobId);
+    console.log('🔍 DEBUG: Full URL will be:', `/analysis/results/${jobId}`);
     return this.get('/results/' + jobId);
+  }
+
+  // 🔧 NEW: Poll for analysis completion
+  async pollAnalysisResult(jobId: string, maxAttempts: number = 30, interval: number = 2000): Promise<AnalysisResult> {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const result = await this.getAnalysisResult(jobId);
+        
+        // If job is completed, return result
+        if (result.status === 'completed') {
+          console.log('✅ Analysis completed:', result);
+          return result;
+        }
+        
+        // If job failed, throw error
+        if (result.status === 'failed') {
+          throw new Error(result.error || 'Analysis failed');
+        }
+        
+        // Still processing - wait and retry
+        console.log(`⏳ Polling attempt ${attempt + 1}/${maxAttempts} - Status: ${result.status}`);
+        await new Promise(resolve => setTimeout(resolve, interval));
+        
+      } catch (error) {
+        console.error(`❌ Polling attempt ${attempt + 1} failed:`, error);
+        
+        // Don't throw error on last few attempts - might be temporary
+        if (attempt < maxAttempts - 3) {
+          throw error;
+        }
+        
+        // Wait and retry on last attempts
+        await new Promise(resolve => setTimeout(resolve, interval));
+      }
+    }
+    
+    throw new Error('Analysis timed out - please try again');
   }
 
   async analyzeVideo(
