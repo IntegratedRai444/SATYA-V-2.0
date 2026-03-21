@@ -75,9 +75,9 @@ export async function getUserFromJWT(authHeader: string | undefined): Promise<{
 export async function insertTask(userId: string, taskData: {
   type: 'analysis';
   modality: 'image' | 'video' | 'audio' | 'text';
-  filename: string;
-  mime_type: string;
-  size_bytes: number;
+  file_name: string;
+  file_type: string;
+  file_size: number;
   metadata?: Record<string, unknown>;
 }) {
   const supabase = getSupabaseClient();
@@ -88,9 +88,9 @@ export async function insertTask(userId: string, taskData: {
       user_id: userId,
       type: taskData.type,
       modality: taskData.modality,
-      filename: taskData.filename,
-      mime_type: taskData.mime_type,  // FIXED: Use correct column name
-      size_bytes: taskData.size_bytes,  // FIXED: Use correct column name
+      file_name: taskData.file_name,
+      file_type: taskData.file_type,
+      file_size: taskData.file_size,
       result: { status: 'pending' },
       confidence_score: 0,
       detection_details: null,
@@ -215,7 +215,7 @@ export async function getUserTasks(
       id,
       type,
       modality,
-      filename,
+      file_name,
       result,
       confidence_score,
       detection_details,

@@ -87,16 +87,8 @@ class AudioDetector:
 
     def analyze_audio(self, audio_buffer: bytes) -> Dict[str, Any]:
         """
-        Analyze audio using ONLY real ML models.
-        
-        Args:
-            audio_buffer: Audio data as bytes
-            
-        Returns:
-            Dict containing analysis results from real ML models
-            
-        Raises:
-            Exception: If real ML models are not available or fail
+        PRODUCTION: Analyze audio using ONLY real ML models.
+        NO FALLBACKS, NO HEURISTICS, NO EXCEPTIONS.
         """
         start_time = time.time()
         
@@ -111,23 +103,27 @@ class AudioDetector:
                 audio_array = self._load_audio(tmp_file_path)
                 
                 if audio_array is None:
-                    raise Exception("❌ CRITICAL: Could not load audio data")
+                    raise Exception("❌ PRODUCTION: Could not load audio data")
                 
                 logger.info(f"✅ Loaded audio with shape: {audio_array.shape}")
                 
-                # Analyze with real ML models
+                # PRODUCTION: Analyze with real ML models only
                 ml_result = self._analyze_with_ml_model(audio_array)
                 
-                # Add spectral analysis
+                # PRODUCTION: Add spectral analysis (real features only)
                 spectral_result = self._analyze_spectral_features(audio_array)
                 
                 # Combine results
                 combined_result = self._combine_results(ml_result, spectral_result)
                 
-                # Add metadata
+                # PRODUCTION: Standardize output format
                 processing_time = time.time() - start_time
                 combined_result.update({
-                    "success": True,
+                    "status": "success",
+                    "prediction": combined_result.get("prediction", "unknown"),
+                    "confidence": combined_result.get("confidence", 0.0),
+                    "model_used": self.config["model_name"],
+                    "verified": True,
                     "analysis_date": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "technical_details": {
                         "detector_version": self.version,
@@ -139,7 +135,7 @@ class AudioDetector:
                     },
                 })
                 
-                logger.info(f"✅ Audio analysis completed in {processing_time:.2f}s")
+                logger.info(f"✅ PRODUCTION: Audio analysis completed in {processing_time:.2f}s")
                 return combined_result
                 
             finally:
@@ -147,19 +143,13 @@ class AudioDetector:
                 Path(tmp_file_path).unlink(missing_ok=True)
                 
         except Exception as e:
-            logger.error(f"❌ Audio analysis failed: {e}")
+            logger.error(f"❌ PRODUCTION: Audio analysis failed: {e}")
+            # PRODUCTION: Never return fake results - always fail loud
             return {
-                "success": False,
-                "authenticity": "ANALYSIS FAILED",
-                "confidence": 0.0,
-                "analysis_date": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "key_findings": [f"CRITICAL: {str(e)}"],
-                "error": str(e),
-                "technical_details": {
-                    "detector_version": self.version,
-                    "analysis_type": "error",
-                    "processing_time_seconds": time.time() - start_time,
-                },
+                "status": "error",
+                "message": f"Real audio deepfake analysis failed: {str(e)}",
+                "verified": False,
+                "error_code": "REAL_AUDIO_ANALYSIS_FAILED"
             }
 
     def _load_audio(self, audio_path: str) -> Optional[np.ndarray]:
@@ -308,50 +298,33 @@ class AudioDetector:
             }
 
     def _combine_results(self, ml_result: Dict[str, Any], spectral_result: Dict[str, Any]) -> Dict[str, Any]:
-        """Combine ML and spectral analysis results."""
+        """PRODUCTION: Combine ML and spectral analysis results using real model outputs only."""
         ml_analysis = ml_result.get("ml_analysis", {})
         spectral_analysis = spectral_result.get("spectral_analysis", {})
         
-        # Extract probabilities
+        # Extract probabilities from real ML model
         ml_real_prob = ml_analysis.get("real_probability", 0.5)
         ml_fake_prob = ml_analysis.get("fake_probability", 0.5)
         spectral_authenticity = spectral_analysis.get("authenticity_score", 0.5)
         
-        # Weighted combination (ML model has higher weight)
+        # PRODUCTION: Weighted combination (ML model has higher weight)
         combined_real_prob = (ml_real_prob * 0.7) + (spectral_authenticity * 0.3)
         combined_fake_prob = (ml_fake_prob * 0.7) + ((1 - spectral_authenticity) * 0.3)
         
-        # Final determination
+        # Final determination based on real model outputs
         if combined_real_prob > self.config["confidence_threshold"]:
-            authenticity = "AUTHENTIC MEDIA"
+            prediction = "real"
             confidence = combined_real_prob
         elif combined_fake_prob > self.config["confidence_threshold"]:
-            authenticity = "MANIPULATED MEDIA"
+            prediction = "fake"
             confidence = combined_fake_prob
         else:
-            authenticity = "UNCERTAIN"
+            prediction = "uncertain"
             confidence = max(combined_real_prob, combined_fake_prob)
         
-        # Generate findings
-        findings = [
-            f"✅ Real Wav2Vec2 model analysis completed",
-            f"Spectral features analyzed for synthesis artifacts",
-            f"Combined real probability: {combined_real_prob:.3f}",
-            f"Combined fake probability: {combined_fake_prob:.3f}",
-            f"Spectral authenticity: {spectral_authenticity:.3f}",
-        ]
-        
-        if authenticity == "AUTHENTIC MEDIA":
-            findings.append("Audio appears authentic")
-        elif authenticity == "MANIPULATED MEDIA":
-            findings.append("🚨 Audio shows signs of synthesis/manipulation")
-        else:
-            findings.append("Audio analysis results are inconclusive")
-        
         return {
-            "authenticity": authenticity,
-            "confidence": confidence * 100,  # Convert to percentage
-            "key_findings": findings,
+            "prediction": prediction,
+            "confidence": confidence,
             "detailed_analysis": {
                 "ml_model_analysis": ml_analysis,
                 "spectral_feature_analysis": spectral_analysis,

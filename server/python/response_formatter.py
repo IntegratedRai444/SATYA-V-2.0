@@ -1,0 +1,175 @@
+"""
+PRODUCTION RESPONSE FORMATTER
+Standardizes ALL responses to trust mode format
+"""
+
+import logging
+from typing import Dict, Any
+
+logger = logging.getLogger(__name__)
+
+class ResponseFormatter:
+    """PRODUCTION: Standardizes all responses to trust mode format"""
+    
+    @staticmethod
+    def format_success_response(
+        prediction: str,
+        confidence: float,
+        model_used: str,
+        details: Dict[str, Any] = None
+    ) -> Dict[str, Any]:
+        """
+        PRODUCTION: Format success response in trust mode
+        
+        Args:
+            prediction: "real" or "fake"
+            confidence: 0.0 to 1.0
+            model_used: Name of the model used
+            details: Additional analysis details
+            
+        Returns:
+            Standardized trust mode response
+        """
+        # PRODUCTION: Validate inputs
+        if prediction not in ["real", "fake", "uncertain"]:
+            raise ValueError(f"Invalid prediction: {prediction}")
+        
+        if not (0.0 <= confidence <= 1.0):
+            raise ValueError(f"Confidence must be 0.0-1.0, got: {confidence}")
+        
+        response = {
+            "status": "success",
+            "prediction": prediction,
+            "confidence": round(confidence, 4),  # 4 decimal places
+            "model_used": str(model_used),
+            "verified": True,
+            "timestamp": ResponseFormatter._get_timestamp()
+        }
+        
+        # Add optional details
+        if details:
+            response["details"] = details
+        
+        logger.info(f"✅ PRODUCTION: Formatted success response - {prediction} ({confidence:.2f})")
+        return response
+    
+    @staticmethod
+    def format_error_response(
+        message: str,
+        error_code: str = "ANALYSIS_FAILED",
+        details: Dict[str, Any] = None
+    ) -> Dict[str, Any]:
+        """
+        PRODUCTION: Format error response in trust mode
+        
+        Args:
+            message: Human-readable error message
+            error_code: Machine-readable error code
+            details: Additional error details
+            
+        Returns:
+            Standardized error response
+        """
+        response = {
+            "status": "error",
+            "message": str(message),
+            "error_code": str(error_code),
+            "verified": False,
+            "timestamp": ResponseFormatter._get_timestamp()
+        }
+        
+        # Add optional details
+        if details:
+            response["details"] = details
+        
+        logger.warning(f"❌ PRODUCTION: Formatted error response - {error_code}: {message}")
+        return response
+    
+    @staticmethod
+    def format_model_unavailable_response(model_type: str) -> Dict[str, Any]:
+        """
+        PRODUCTION: Format model unavailable response
+        
+        Args:
+            model_type: Type of model that's unavailable
+            
+        Returns:
+            Standardized model unavailable response
+        """
+        return ResponseFormatter.format_error_response(
+            message=f"Real {model_type} deepfake model not available",
+            error_code="MODEL_UNAVAILABLE",
+            details={
+                "model_type": model_type,
+                "requires": "Real deepfake-trained model files"
+            }
+        )
+    
+    @staticmethod
+    def validate_response(response: Dict[str, Any]) -> bool:
+        """
+        PRODUCTION: Validate response meets trust mode standards
+        
+        Args:
+            response: Response to validate
+            
+        Returns:
+            True if valid, raises exception if invalid
+        """
+        required_fields = ["status", "verified", "timestamp"]
+        
+        # Check required fields
+        for field in required_fields:
+            if field not in response:
+                raise ValueError(f"Missing required field: {field}")
+        
+        # Validate status
+        if response["status"] not in ["success", "error"]:
+            raise ValueError(f"Invalid status: {response['status']}")
+        
+        # Validate success response
+        if response["status"] == "success":
+            success_fields = ["prediction", "confidence", "model_used"]
+            for field in success_fields:
+                if field not in response:
+                    raise ValueError(f"Missing success field: {field}")
+            
+            if response["prediction"] not in ["real", "fake", "uncertain"]:
+                raise ValueError(f"Invalid prediction: {response['prediction']}")
+            
+            if not (0.0 <= response["confidence"] <= 1.0):
+                raise ValueError(f"Invalid confidence: {response['confidence']}")
+        
+        # Validate error response
+        elif response["status"] == "error":
+            error_fields = ["message", "error_code"]
+            for field in error_fields:
+                if field not in response:
+                    raise ValueError(f"Missing error field: {field}")
+        
+        # Validate verified flag
+        if not isinstance(response["verified"], bool):
+            raise ValueError(f"verified must be boolean, got: {type(response['verified'])}")
+        
+        return True
+    
+    @staticmethod
+    def _get_timestamp() -> str:
+        """Get current timestamp in ISO format"""
+        from datetime import datetime
+        return datetime.utcnow().isoformat() + "Z"
+
+# PRODUCTION: Global formatter instance
+formatter = ResponseFormatter()
+
+def format_success(prediction: str, confidence: float, model_used: str, details: Dict[str, Any] = None) -> Dict[str, Any]:
+    """Convenience function for success responses"""
+    return formatter.format_success_response(prediction, confidence, model_used, details)
+
+def format_error(message: str, error_code: str = "ANALYSIS_FAILED", details: Dict[str, Any] = None) -> Dict[str, Any]:
+    """Convenience function for error responses"""
+    return formatter.format_error_response(message, error_code, details)
+
+def validate_response(response: Dict[str, Any]) -> bool:
+    """Convenience function for response validation"""
+    return formatter.validate_response(response)

@@ -35,6 +35,7 @@ export class WebSocketManager {
     if (server) {
       this.wss = new WSServer({ 
         server,
+        path: '/api/v2/dashboard/ws',
         clientTracking: true,
         verifyClient: this.verifyClient.bind(this),
         maxPayload: 1024 * 1024, // 1MB max payload

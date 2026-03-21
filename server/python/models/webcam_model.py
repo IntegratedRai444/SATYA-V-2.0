@@ -102,31 +102,16 @@ def predict_webcam_liveness(arr):
             explanation.append(f"Mediapipe error: {e}")
             spoof = True
     else:
-        # Fallback liveness detection without mediapipe
-        explanation.append(
-            "Using fallback liveness detection (mediapipe not available)"
+        # PRODUCTION: NO FALLBACK - Require mediapipe for real liveness detection
+        raise Exception(
+            "PRODUCTION SECURITY: Mediapipe not available for liveness detection. "
+            "Install mediapipe to enable real anti-spoofing detection."
         )
-        # Simple heuristic: assume real if image has reasonable dimensions
-        if img.shape[0] > 100 and img.shape[1] > 100:
-            label = "REAL"
-            confidence = 70.0
-            explanation.append("Fallback: Image dimensions suggest real capture")
-        else:
-            label = "FAKE"
-            confidence = 50.0
-            explanation.append("Fallback: Image too small for reliable detection")
-        return label, confidence, explanation
+    
     # Liveness decision
     if not spoof and blink_detected:
-        label = "REAL"
-        confidence = 98.0
-        explanation.append("Blink detected, face present, pose normal.")
+        return "REAL", 98.0, explanation
     elif not spoof:
-        label = "REAL"
-        confidence = 90.0
-        explanation.append("Face present, no blink detected.")
+        return "REAL", 90.0, explanation
     else:
-        label = "FAKE"
-        confidence = 60.0
-        explanation.append("Possible spoof: no face or abnormal EAR.")
-    return label, confidence, explanation
+        return "FAKE", 60.0, explanation

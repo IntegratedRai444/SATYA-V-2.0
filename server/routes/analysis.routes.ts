@@ -251,9 +251,9 @@ router.post(
       const job = await insertTask(userId!, {
         type: 'analysis',
         modality: type as AnalysisModality,
-        filename: file.originalname,
-        mime_type: file.mimetype,
-        size_bytes: file.size,
+        file_name: file.originalname,
+        file_type: file.mimetype,
+        file_size: file.size,
         metadata: {
           originalName: file.originalname,
           mimeType: file.mimetype,
@@ -375,7 +375,7 @@ router.post(
               // 🔍 LATENCY TRACKING: Start timing
               const pythonStartTime = Date.now();
 
-              pythonResponse = (await pythonBridge.post(`/ml/analyze/${type}`, formData, {
+              pythonResponse = (await pythonBridge.post(`/api/v2/analysis/unified/${type}`, formData, {
                 headers: {
                   'x-user-id': userId || 'anonymous',
                   'x-request-id': correlationId,

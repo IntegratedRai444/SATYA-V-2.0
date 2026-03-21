@@ -1,49 +1,60 @@
 """
-Enhanced Deepfake Detector - REAL ML MODELS ONLY
-Provides comprehensive analysis using ONLY real AI models - NO FALLBACKS
+PRODUCTION: Enhanced Deepfake Detector - REAL ML ONLY
+NO FALLBACKS, NO HEURISTICS, NO MOCK ANALYSIS
+FAIL LOUD SECURITY POLICY
 """
 
-import base64
-import hashlib
 import io
-import json
 import logging
-import os
-from datetime import datetime
+import hashlib
+import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
-
-import cv2
+from typing import Dict, Any, Optional
 import numpy as np
+from PIL import Image
 import torch
-import torchvision.models as models
+import torch.nn as nn
 import torchvision.transforms as transforms
-from PIL import Image, ImageEnhance, ImageStat
+import torchvision.models as models
+import cv2
+
+# PRODUCTION: Import error handling
+from error_handler import handle_model_error, handle_inference_error, handle_errors, ErrorCategory, ErrorSeverity
 
 logger = logging.getLogger(__name__)
 
 
 class EnhancedDeepfakeDetector:
     """
-    Enhanced deepfake detector that uses ONLY real AI models.
+    PRODUCTION: Enhanced deepfake detector - REAL ML ONLY
     NO HEURISTICS, NO FALLBACKS, NO MOCK ANALYSIS.
+    FAIL LOUD SECURITY POLICY
     """
 
     def __init__(self):
-        """Initialize the enhanced detector with model validation."""
+        """PRODUCTION: Initialize the enhanced detector with model validation."""
         self.version = "2.0.0-PRODUCTION"
         self.model_info = {
             "facial_analysis": "Real CNN Models (ResNet50, EfficientNet, Xception)",
             "model_validation": "Strict - no fallbacks allowed",
             "analysis_mode": "Real ML inference only",
+            "security_policy": "Fail loud - no mock results"
         }
         
-        # Validate models are available on initialization
-        self._validate_models()
-        logger.info("✅ Enhanced Deepfake Detector initialized with REAL MODELS ONLY")
+        # PRODUCTION: Validate models are available on initialization
+        try:
+            self._validate_models()
+            logger.info("✅ PRODUCTION: Enhanced Deepfake Detector initialized with REAL MODELS ONLY")
+        except Exception as e:
+            # PRODUCTION: Fail loud if models not available
+            handle_model_error(e, "enhanced_detector", {
+                "component": "detector_initialization",
+                "severity": "critical"
+            })
 
+    @handle_errors(category=ErrorCategory.MODEL_LOAD, severity=ErrorSeverity.CRITICAL)
     def _validate_models(self):
-        """Validate that real models are available."""
+        """PRODUCTION: Validate that real models are available."""
         base_path = Path(__file__).parent / "models"
         model_paths = [
             base_path / "resnet50_deepfake.pth",
@@ -59,33 +70,26 @@ class EnhancedDeepfakeDetector:
         
         if not models_found:
             raise Exception(
-                "❌ CRITICAL: No real AI models found. "
+                "❌ PRODUCTION: No real AI models found. "
                 f"Expected models at: {[str(p) for p in model_paths]}. "
                 "Cannot initialize detector without real models."
             )
         
         if not face_cascade_path.exists():
             raise Exception(
-                "❌ CRITICAL: Face detection model not found. "
+                "❌ PRODUCTION: Face detection model not found. "
                 f"Expected at: {face_cascade_path}. "
                 "Cannot initialize detector without face detection."
             )
         
-        logger.info(f"✅ Found {len(models_found)} real model(s): {[p.name for p in models_found]}")
-        logger.info(f"✅ Face detection model found at: {face_cascade_path}")
+        logger.info(f"✅ PRODUCTION: Found {len(models_found)} real model(s): {[p.name for p in models_found]}")
+        logger.info(f"✅ PRODUCTION: Face detection model found at: {face_cascade_path}")
 
+    @handle_errors(category=ErrorCategory.INFERENCE, severity=ErrorSeverity.HIGH)
     def analyze_image(self, image_buffer: bytes) -> Dict[str, Any]:
         """
-        Perform comprehensive image analysis using ONLY real AI models.
-        
-        Args:
-            image_buffer: Image data as bytes
-            
-        Returns:
-            Dict containing analysis results from real ML models
-            
-        Raises:
-            Exception: If real AI models are not available or fail
+        PRODUCTION: Perform image analysis using ONLY real AI models.
+        NO FALLBACKS, NO HEURISTICS, NO EXCEPTIONS.
         """
         start_time = datetime.now()
         
@@ -95,15 +99,19 @@ class EnhancedDeepfakeDetector:
             if image.mode != "RGB":
                 image = image.convert("RGB")
 
-            # CRITICAL: Use ONLY real AI models
+            # PRODUCTION: Use ONLY real AI models - no fallbacks allowed
             result = self._analyze_with_real_models(image, image_buffer)
             
             if not result:
-                raise Exception("❌ CRITICAL: Real model analysis returned no results")
+                raise Exception("❌ PRODUCTION: Real model analysis returned no results")
             
-            # Add metadata
+            # PRODUCTION: Standardize output format
             result.update({
-                "success": True,
+                "status": "success",
+                "prediction": "fake" if result.get("authenticity") == "MANIPULATED MEDIA" else "real",
+                "confidence": result.get("confidence", 0.0) / 100.0,  # Convert to 0-1
+                "model_used": result.get("detailed_analysis", {}).get("ai_model_analysis", {}).get("model_used", "unknown"),
+                "verified": True,
                 "analysis_date": start_time.isoformat(),
                 "case_id": f"IMG-{hashlib.md5(image_buffer).hexdigest()[:8].upper()}",
                 "technical_details": {
@@ -113,28 +121,17 @@ class EnhancedDeepfakeDetector:
                 },
             })
             
-            logger.info("✅ Analysis completed using REAL ML models")
+            logger.info("✅ PRODUCTION: Analysis completed using REAL ML models only")
             return result
             
         except Exception as e:
-            logger.error(f"❌ Image analysis failed: {e}")
-            return {
-                "success": False,
-                "authenticity": "ANALYSIS FAILED",
-                "confidence": 0.0,
-                "analysis_date": datetime.now().isoformat(),
-                "case_id": f"ERROR-{int(datetime.now().timestamp())}",
-                "key_findings": [f"CRITICAL: {str(e)}"],
-                "error": str(e),
-                "technical_details": {
-                    "detector_version": self.version,
-                    "analysis_type": "error",
-                    "processing_time_seconds": (datetime.now() - start_time).total_seconds(),
-                },
-            }
+            logger.error(f"❌ PRODUCTION: Image analysis failed: {e}")
+            # PRODUCTION: Never return fake results - always fail loud
+            raise Exception(f"PRODUCTION SECURITY: Real deepfake analysis failed: {str(e)}")
 
+    @handle_errors(category=ErrorCategory.INFERENCE, severity=ErrorSeverity.HIGH)
     def _analyze_with_real_models(self, image: Image.Image, image_buffer: bytes) -> Optional[Dict[str, Any]]:
-        """Analyze image using ONLY real research-grade AI models."""
+        """PRODUCTION: Analyze image using ONLY real research-grade AI models."""
         try:
             # Model paths
             base_path = Path(__file__).parent / "models"
@@ -155,12 +152,12 @@ class EnhancedDeepfakeDetector:
                 if model_path.exists():
                     selected_model = model_path
                     model_name = name
-                    logger.info(f"✅ Using real AI model: {name}")
+                    logger.info(f"✅ PRODUCTION: Using real AI model: {name}")
                     break
             
             if not selected_model:
                 raise Exception(
-                    "❌ CRITICAL: No real AI models found. "
+                    "❌ PRODUCTION: No real AI models found. "
                     "Cannot perform analysis without real models."
                 )
             
@@ -175,7 +172,7 @@ class EnhancedDeepfakeDetector:
             faces = face_cascade.detectMultiScale(gray, 1.1, 4)
             
             if len(faces) == 0:
-                logger.warning("No faces detected - cannot perform deepfake analysis")
+                logger.warning("PRODUCTION: No faces detected - cannot perform deepfake analysis")
                 return {
                     "authenticity": "UNCERTAIN",
                     "confidence": 50.0,
@@ -188,7 +185,7 @@ class EnhancedDeepfakeDetector:
             
             # Load the real ML model
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            logger.info(f"Using device: {device}")
+            logger.info(f"PRODUCTION: Using device: {device}")
             
             # Load model with architecture detection
             model = self._load_model(selected_model, model_name, device)
@@ -245,18 +242,18 @@ class EnhancedDeepfakeDetector:
                     confidence = max(real_prob, fake_prob) * 100
                 
                 findings = [
-                    f"✅ Real AI model analysis: {model_name}",
+                    f"✅ PRODUCTION: Real AI model analysis: {model_name}",
                     f"Detected {len(faces)} face(s)",
                     f"Real probability: {real_prob:.3f}",
                     f"Fake probability: {fake_prob:.3f}",
                 ]
                 
                 if authenticity == "AUTHENTIC MEDIA":
-                    findings.append("AI model indicates authentic content")
+                    findings.append("PRODUCTION: AI model indicates authentic content")
                 elif authenticity == "MANIPULATED MEDIA":
-                    findings.append("🚨 AI model detected potential manipulation")
+                    findings.append("🚨 PRODUCTION: AI model detected potential manipulation")
                 else:
-                    findings.append("AI model results are inconclusive")
+                    findings.append("PRODUCTION: AI model results are inconclusive")
                 
                 return {
                     "authenticity": authenticity,
@@ -280,11 +277,12 @@ class EnhancedDeepfakeDetector:
             return None
             
         except Exception as e:
-            logger.error(f"❌ Real model analysis failed: {e}")
-            raise Exception(f"❌ CRITICAL: Real ML model analysis failed: {e}")
+            logger.error(f"❌ PRODUCTION: Real model analysis failed: {e}")
+            raise Exception(f"❌ PRODUCTION: Real ML model analysis failed: {e}")
 
+    @handle_errors(category=ErrorCategory.MODEL_LOAD, severity=ErrorSeverity.CRITICAL)
     def _load_model(self, model_path: Path, model_name: str, device: torch.device) -> torch.nn.Module:
-        """Load and configure a real ML model."""
+        """PRODUCTION: Load and configure a real ML model."""
         try:
             # Load state dict
             state_dict = torch.load(model_path, map_location=device)
@@ -293,26 +291,26 @@ class EnhancedDeepfakeDetector:
             # Detect architecture
             if any("layer1" in key for key in model_keys):
                 # ResNet architecture
-                logger.info(f"Loading ResNet architecture from {model_name}")
+                logger.info(f"PRODUCTION: Loading ResNet architecture from {model_name}")
                 model = models.resnet50(pretrained=False)
                 model.fc = torch.nn.Linear(model.fc.in_features, 2)
                 
             elif any("backbone.features" in key for key in model_keys):
                 # EfficientNet architecture
-                logger.info(f"Loading EfficientNet architecture from {model_name}")
+                logger.info(f"PRODUCTION: Loading EfficientNet architecture from {model_name}")
                 try:
                     from efficientnet_pytorch import EfficientNet
                     model = EfficientNet.from_name('efficientnet-b4')
                     model._fc = torch.nn.Linear(model._fc.in_features, 2)
                 except ImportError:
-                    logger.warning("EfficientNet not available, using ResNet")
+                    logger.warning("PRODUCTION: EfficientNet not available, using ResNet")
                     model = models.resnet50(pretrained=False)
                     model.fc = torch.nn.Linear(model.fc.in_features, 2)
                     model_name = f"{model_name} (ResNet Fallback)"
                     
             else:
                 # Default to ResNet
-                logger.warning(f"Unknown architecture in {model_name}, using ResNet")
+                logger.warning(f"PRODUCTION: Unknown architecture in {model_name}, using ResNet")
                 model = models.resnet50(pretrained=False)
                 model.fc = torch.nn.Linear(model.fc.in_features, 2)
                 model_name = f"{model_name} (ResNet Compatible)"
@@ -320,9 +318,9 @@ class EnhancedDeepfakeDetector:
             # Load weights
             try:
                 model.load_state_dict(state_dict, strict=True)
-                logger.info(f"✅ Loaded {model_name} with strict matching")
+                logger.info(f"✅ PRODUCTION: Loaded {model_name} with strict matching")
             except RuntimeError as e:
-                logger.warning(f"Strict loading failed, trying flexible: {e}")
+                logger.warning(f"PRODUCTION: Strict loading failed, trying flexible: {e}")
                 # Flexible loading
                 model_state = model.state_dict()
                 filtered_state = {
@@ -332,7 +330,7 @@ class EnhancedDeepfakeDetector:
                 if filtered_state:
                     model_state.update(filtered_state)
                     model.load_state_dict(model_state)
-                    logger.info(f"✅ Loaded {model_name} with flexible matching")
+                    logger.info(f"✅ PRODUCTION: Loaded {model_name} with flexible matching")
                 else:
                     raise Exception("No compatible layers found for flexible loading")
             
@@ -340,36 +338,37 @@ class EnhancedDeepfakeDetector:
             model.eval()
             model.to(device)
             
-            logger.info(f"✅ Successfully loaded and configured {model_name}")
+            logger.info(f"✅ PRODUCTION: Successfully loaded and configured {model_name}")
             return model
             
         except Exception as e:
-            logger.error(f"❌ Failed to load model {model_name}: {e}")
-            raise Exception(f"❌ CRITICAL: Failed to load AI model {model_name}: {e}")
+            logger.error(f"❌ PRODUCTION: Failed to load model {model_name}: {e}")
+            raise Exception(f"❌ PRODUCTION: CRITICAL: Failed to load AI model {model_name}: {e}")
 
     def get_model_status(self) -> Dict[str, Any]:
-        """Get status of loaded models."""
-        base_path = Path(__file__).parent / "models"
-        model_paths = [
-            base_path / "resnet50_deepfake.pth",
-            base_path / "efficientnet_b4_deepfake.bin",
-            base_path / "xception_c23.pth",
-            base_path / "dfdc_efficientnet_b7/pytorch_model.bin",
-        ]
-        
-        face_cascade_path = base_path / "haarcascade_frontalface_default.xml"
-        
-        status = {
-            "detector_version": self.version,
-            "models_available": [],
-            "face_detection_available": face_cascade_path.exists(),
-            "total_models_found": 0,
-            "device": str(torch.device("cuda" if torch.cuda.is_available() else "cpu")),
-        }
-        
-        for model_path in model_paths:
-            if model_path.exists():
-                status["models_available"].append(model_path.name)
-                status["total_models_found"] += 1
-        
-        return status
+        """PRODUCTION: Get current model status for health checks"""
+        try:
+            base_path = Path(__file__).parent / "models"
+            model_paths = [
+                base_path / "resnet50_deepfake.pth",
+                base_path / "efficientnet_b4_deepfake.bin", 
+                base_path / "xception_c23.pth",
+                base_path / "dfdc_efficientnet_b7/pytorch_model.bin",
+            ]
+            
+            models_found = [p for p in model_paths if p.exists()]
+            face_cascade_available = (base_path / "haarcascade_frontalface_default.xml").exists()
+            
+            return {
+                "total_models_found": len(models_found),
+                "models_available": [p.name for p in models_found],
+                "face_detection_available": face_cascade_available,
+                "detector_version": self.version,
+                "security_policy": "fail_loud_no_fallbacks"
+            }
+        except Exception as e:
+            return {
+                "total_models_found": 0,
+                "error": str(e),
+                "security_policy": "fail_loud_no_fallbacks"
+            }

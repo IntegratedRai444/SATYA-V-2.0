@@ -1,147 +1,190 @@
 """
-Analysis Routes - REAL ML MODELS ONLY
-Direct integration with real detectors - no abstraction layers
+PRODUCTION: Analysis Routes with Real ML Models Only
+Trust mode response format with comprehensive monitoring
 """
 
 import logging
-import os
-import tempfile
 import time
+import uuid
 from datetime import datetime
-from pathlib import Path
-from typing import Dict, Any
+from fastapi import APIRouter, File, UploadFile, Form, HTTPException
+from fastapi.responses import JSONResponse
+from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+# PRODUCTION: Import monitoring and validation
+from performance_monitor import monitor_request, monitor_memory
+from error_handler import handle_errors, ErrorCategory, ErrorSeverity
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Response models
-class AnalysisResponse(BaseModel):
-    success: bool
-    authenticity: str
-    confidence: float
-    key_findings: list
-    detailed_analysis: dict
-    error: str = None
-    processing_time: float = 0.0
-
-
-# Import real detectors
+# Global detectors (will be initialized)
 image_detector = None
 video_detector = None
 audio_detector = None
 
 def initialize_detectors():
-    """Initialize real ML detectors."""
+    """PRODUCTION: Initialize ONLY real ML detectors with strict validation."""
     global image_detector, video_detector, audio_detector
+    
+    # PRODUCTION: Run startup validation first
+    try:
+        from startup_validation import validate_startup
+        validate_startup()
+        logger.info("✅ PRODUCTION: Startup validation passed")
+    except Exception as e:
+        logger.error(f"❌ PRODUCTION: Startup validation failed: {e}")
+        raise Exception(f"PRODUCTION SECURITY: Cannot start without real models: {e}")
     
     try:
         # Import and initialize image detector
         from detector import EnhancedDeepfakeDetector
         image_detector = EnhancedDeepfakeDetector()
-        logger.info("✅ Real image detector initialized")
+        
+        # PRODUCTION: Verify detector has real models
+        status = image_detector.get_model_status()
+        if status.get("total_models_found", 0) == 0:
+            raise Exception("PRODUCTION SECURITY: No real image models loaded")
+        
+        logger.info(f"✅ PRODUCTION: Real image detector initialized with {status['total_models_found']} models")
     except Exception as e:
-        logger.error(f"❌ Failed to initialize image detector: {e}")
+        logger.error(f"❌ PRODUCTION: Failed to initialize image detector: {e}")
         raise Exception(f"❌ CRITICAL: Cannot initialize image detector: {e}")
     
     try:
         # Import and initialize video detector
         from detectors.video_detector import VideoDetector
         video_detector = VideoDetector()
-        logger.info("✅ Real video detector initialized")
+        logger.info("✅ PRODUCTION: Real video detector initialized")
     except Exception as e:
-        logger.error(f"❌ Failed to initialize video detector: {e}")
+        logger.error(f"❌ PRODUCTION: Failed to initialize video detector: {e}")
         raise Exception(f"❌ CRITICAL: Cannot initialize video detector: {e}")
     
     try:
         # Import and initialize audio detector
         from detectors.audio_detector import AudioDetector
         audio_detector = AudioDetector()
-        logger.info("✅ Real audio detector initialized")
+        
+        # PRODUCTION: Verify audio detector has real models
+        status = audio_detector.get_model_status()
+        if not status.get("model_loaded", False):
+            raise Exception("PRODUCTION SECURITY: No real audio models loaded")
+        
+        logger.info("✅ PRODUCTION: Real audio detector initialized")
     except Exception as e:
-        logger.error(f"❌ Failed to initialize audio detector: {e}")
+        logger.error(f"❌ PRODUCTION: Failed to initialize audio detector: {e}")
         raise Exception(f"❌ CRITICAL: Cannot initialize audio detector: {e}")
+    
+    logger.info("🚀 PRODUCTION: All real detectors initialized successfully")
 
 
 @router.post("/unified/image")
+@handle_errors(category=ErrorCategory.INFERENCE, severity=ErrorSeverity.HIGH)
 async def analyze_image_real(
     file: UploadFile = File(...),
     job_id: str = Form(...),
     user_id: str = Form(None)
 ):
     """
-    Analyze image using ONLY real ML models.
+    PRODUCTION: Analyze image using ONLY real ML models.
+    Trust mode response format with file validation and monitoring.
     """
-    start_time = time.time()
+    request_id = str(uuid.uuid4())
     
-    try:
-        # Validate file
-        if not file.content_type.startswith('image/'):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid file type. Expected image file."
+    # PRODUCTION: Monitor request performance
+    with monitor_request(request_id, "/unified/image", "POST"):
+        start_time = time.time()
+        
+        try:
+            # PRODUCTION: Monitor memory usage
+            with monitor_memory("image_analysis"):
+                # Read and validate file first
+                content = await file.read()
+                
+                if not content:
+                    from response_formatter import format_error
+                    return format_error(
+                        message="Empty file provided",
+                        error_code="EMPTY_FILE"
+                    )
+                
+                # PRODUCTION: Validate file security
+                from file_validator import validate_file
+                validation_result = validate_file(content, file.filename, file.content_type, "image")
+                
+                if not validation_result["valid"]:
+                    from response_formatter import format_error
+                    return format_error(
+                        message=f"File validation failed: {'; '.join(validation_result['errors'])}",
+                        error_code="FILE_VALIDATION_FAILED",
+                        details={
+                            "validation_errors": validation_result["errors"],
+                            "file_info": validation_result["file_info"]
+                        }
+                    )
+                
+                # PRODUCTION: Log validation warnings
+                if validation_result["warnings"]:
+                    logger.warning(f"File validation warnings for {file.filename}: {validation_result['warnings']}")
+                
+                # Validate detector is available
+                if image_detector is None:
+                    from response_formatter import format_model_unavailable_response
+                    return format_model_unavailable_response("image")
+                
+                logger.info(f"🔍 PRODUCTION: Starting real ML analysis for job: {job_id}")
+                
+                # PRODUCTION: Analyze with real ML models only
+                result = image_detector.analyze_image(content)
+                
+                # PRODUCTION: Validate and format response
+                from response_formatter import validate_response
+                from output_validator import validate_prediction
+                validate_response(result)
+                
+                # PRODUCTION: Validate output consistency
+                file_hash = validation_result["file_info"]["hash"]
+                consistency_check = validate_prediction(
+                    prediction=result.get("prediction"),
+                    confidence=result.get("confidence"),
+                    model_used=result.get("model_used"),
+                    file_hash=file_hash,
+                    context={"job_id": job_id, "analysis_type": "image"}
+                )
+                
+                if not consistency_check["valid"]:
+                    logger.warning(f"⚠️ PRODUCTION: Output validation failed: {consistency_check['errors']}")
+                
+                if consistency_check["warnings"]:
+                    logger.warning(f"⚠️ PRODUCTION: Output validation warnings: {consistency_check['warnings']}")
+                
+                # Add processing time and file info
+                processing_time = time.time() - start_time
+                if "details" not in result:
+                    result["details"] = {}
+                result["details"].update({
+                    "processing_time_seconds": processing_time,
+                    "job_id": job_id,
+                    "file_info": validation_result["file_info"],
+                    "consistency_check": consistency_check,
+                    "performance_stats": {
+                        "request_id": request_id,
+                        "monitored": True
+                    }
+                })
+                
+                logger.info(f"✅ PRODUCTION: Image analysis completed in {processing_time:.2f}s for job: {job_id}")
+                return result
+                
+        except Exception as e:
+            logger.error(f"❌ PRODUCTION: Image analysis failed for job {job_id}: {e}")
+            from response_formatter import format_error
+            return format_error(
+                message=f"Real deepfake analysis failed: {str(e)}",
+                error_code="REAL_ANALYSIS_FAILED",
+                details={"job_id": job_id, "request_id": request_id}
             )
-        
-        # Validate detector is available
-        if image_detector is None:
-            raise HTTPException(
-                status_code=503,
-                detail="❌ CRITICAL: Image detector not initialized"
-            )
-        
-        # Read file content
-        content = await file.read()
-        
-        if not content:
-            raise HTTPException(
-                status_code=400,
-                detail="Empty file provided"
-            )
-        
-        logger.info(f"🔍 [IMAGE ANALYSIS] Starting real ML analysis for job: {job_id}")
-        
-        # Analyze with real ML models
-        result = image_detector.analyze_image(content)
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=500,
-                detail=f"❌ ML analysis failed: {result.get('error', 'Unknown error')}"
-            )
-        
-        # Calculate processing time
-        processing_time = time.time() - start_time
-        
-        # Standard response format
-        response = {
-            "success": True,
-            "authenticity": result.get("authenticity"),
-            "confidence": result.get("confidence"),
-            "key_findings": result.get("key_findings", []),
-            "detailed_analysis": result.get("detailed_analysis", {}),
-            "processing_time": processing_time,
-            "job_id": job_id,
-            "model_info": {
-                "detector_version": result.get("technical_details", {}).get("detector_version"),
-                "analysis_method": result.get("technical_details", {}).get("analysis_type"),
-                "device": result.get("detailed_analysis", {}).get("ai_model_analysis", {}).get("device"),
-            }
-        }
-        
-        logger.info(f"✅ [IMAGE ANALYSIS] Completed in {processing_time:.2f}s for job: {job_id}")
-        return response
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ [IMAGE ANALYSIS] Failed for job {job_id}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"❌ CRITICAL: Image analysis failed: {str(e)}"
-        )
 
 
 @router.post("/unified/video")
@@ -151,74 +194,61 @@ async def analyze_video_real(
     user_id: str = Form(None)
 ):
     """
-    Analyze video using ONLY real ML models.
+    PRODUCTION: Analyze video using ONLY real ML models.
+    Trust mode response format.
     """
     start_time = time.time()
     
     try:
-        # Validate file
+        # Validate file type
         if not file.content_type.startswith('video/'):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid file type. Expected video file."
+            from response_formatter import format_error
+            return format_error(
+                message="Invalid file type. Expected video file.",
+                error_code="INVALID_FILE_TYPE"
             )
         
         # Validate detector is available
         if video_detector is None:
-            raise HTTPException(
-                status_code=503,
-                detail="❌ CRITICAL: Video detector not initialized"
-            )
+            from response_formatter import format_model_unavailable_response
+            return format_model_unavailable_response("video")
         
         # Read file content
         content = await file.read()
         
         if not content:
-            raise HTTPException(
-                status_code=400,
-                detail="Empty file provided"
+            from response_formatter import format_error
+            return format_error(
+                message="Empty file provided",
+                error_code="EMPTY_FILE"
             )
         
-        logger.info(f"🔍 [VIDEO ANALYSIS] Starting real ML analysis for job: {job_id}")
+        logger.info(f"🔍 PRODUCTION: Starting real video analysis for job: {job_id}")
         
-        # Analyze with real ML models
+        # PRODUCTION: Analyze with real ML models only
         result = video_detector.analyze_video(content)
         
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=500,
-                detail=f"❌ ML analysis failed: {result.get('error', 'Unknown error')}"
-            )
+        # PRODUCTION: Validate and format response
+        from response_formatter import validate_response
+        validate_response(result)
         
-        # Calculate processing time
+        # Add processing time
         processing_time = time.time() - start_time
+        if "details" not in result:
+            result["details"] = {}
+        result["details"]["processing_time_seconds"] = processing_time
+        result["details"]["job_id"] = job_id
         
-        # Standard response format
-        response = {
-            "success": True,
-            "authenticity": result.get("authenticity"),
-            "confidence": result.get("confidence"),
-            "key_findings": result.get("key_findings", []),
-            "detailed_analysis": result.get("detailed_analysis", {}),
-            "processing_time": processing_time,
-            "job_id": job_id,
-            "model_info": {
-                "detector_version": result.get("technical_details", {}).get("detector_version"),
-                "analysis_method": result.get("technical_details", {}).get("analysis_type"),
-                "frames_analyzed": result.get("technical_details", {}).get("frames_analyzed"),
-            }
-        }
+        logger.info(f"✅ PRODUCTION: Video analysis completed in {processing_time:.2f}s for job: {job_id}")
+        return result
         
-        logger.info(f"✅ [VIDEO ANALYSIS] Completed in {processing_time:.2f}s for job: {job_id}")
-        return response
-        
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error(f"❌ [VIDEO ANALYSIS] Failed for job {job_id}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"❌ CRITICAL: Video analysis failed: {str(e)}"
+        logger.error(f"❌ PRODUCTION: Video analysis failed for job {job_id}: {e}")
+        from response_formatter import format_error
+        return format_error(
+            message=f"Real video deepfake analysis failed: {str(e)}",
+            error_code="REAL_VIDEO_ANALYSIS_FAILED",
+            details={"job_id": job_id}
         )
 
 
@@ -229,164 +259,104 @@ async def analyze_audio_real(
     user_id: str = Form(None)
 ):
     """
-    Analyze audio using ONLY real ML models.
+    PRODUCTION: Analyze audio using ONLY real ML models.
+    Trust mode response format.
     """
     start_time = time.time()
     
     try:
-        # Validate file
+        # Validate file type
         if not file.content_type.startswith('audio/'):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid file type. Expected audio file."
+            from response_formatter import format_error
+            return format_error(
+                message="Invalid file type. Expected audio file.",
+                error_code="INVALID_FILE_TYPE"
             )
         
         # Validate detector is available
         if audio_detector is None:
-            raise HTTPException(
-                status_code=503,
-                detail="❌ CRITICAL: Audio detector not initialized"
-            )
+            from response_formatter import format_model_unavailable_response
+            return format_model_unavailable_response("audio")
         
         # Read file content
         content = await file.read()
         
         if not content:
-            raise HTTPException(
-                status_code=400,
-                detail="Empty file provided"
+            from response_formatter import format_error
+            return format_error(
+                message="Empty file provided",
+                error_code="EMPTY_FILE"
             )
         
-        logger.info(f"🔍 [AUDIO ANALYSIS] Starting real ML analysis for job: {job_id}")
+        logger.info(f"🔍 PRODUCTION: Starting real audio analysis for job: {job_id}")
         
-        # Analyze with real ML models
+        # PRODUCTION: Analyze with real ML models only
         result = audio_detector.analyze_audio(content)
         
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=500,
-                detail=f"❌ ML analysis failed: {result.get('error', 'Unknown error')}"
-            )
+        # PRODUCTION: Validate and format response
+        from response_formatter import validate_response
+        validate_response(result)
         
-        # Calculate processing time
+        # Add processing time
         processing_time = time.time() - start_time
+        if "details" not in result:
+            result["details"] = {}
+        result["details"]["processing_time_seconds"] = processing_time
+        result["details"]["job_id"] = job_id
         
-        # Standard response format
-        response = {
-            "success": True,
-            "authenticity": result.get("authenticity"),
-            "confidence": result.get("confidence"),
-            "key_findings": result.get("key_findings", []),
-            "detailed_analysis": result.get("detailed_analysis", {}),
-            "processing_time": processing_time,
-            "job_id": job_id,
-            "model_info": {
-                "detector_version": result.get("technical_details", {}).get("detector_version"),
-                "analysis_method": result.get("technical_details", {}).get("analysis_type"),
-                "model_used": result.get("technical_details", {}).get("model_used"),
-                "device": result.get("technical_details", {}).get("device"),
-            }
-        }
+        logger.info(f"✅ PRODUCTION: Audio analysis completed in {processing_time:.2f}s for job: {job_id}")
+        return result
         
-        logger.info(f"✅ [AUDIO ANALYSIS] Completed in {processing_time:.2f}s for job: {job_id}")
-        return response
-        
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error(f"❌ [AUDIO ANALYSIS] Failed for job {job_id}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"❌ CRITICAL: Audio analysis failed: {str(e)}"
+        logger.error(f"❌ PRODUCTION: Audio analysis failed for job {job_id}: {e}")
+        from response_formatter import format_error
+        return format_error(
+            message=f"Real audio deepfake analysis failed: {str(e)}",
+            error_code="REAL_AUDIO_ANALYSIS_FAILED",
+            details={"job_id": job_id}
         )
 
 
 @router.get("/health/detectors")
 async def get_detector_health():
-    """Get health status of all detectors."""
+    """PRODUCTION: Get health status of all detectors with comprehensive monitoring."""
     try:
-        health_status = {
+        from health_monitor import get_health_status
+        
+        # Get comprehensive health status
+        health_status = await get_health_status()
+        
+        return {
             "service": "SatyaAI ML Detectors",
-            "status": "healthy",
-            "timestamp": datetime.utcnow().isoformat(),
-            "detectors": {}
+            "status": health_status["status"],
+            "timestamp": health_status["timestamp"],
+            "uptime_seconds": health_status["uptime_seconds"],
+            "detectors": {
+                "image": {
+                    "status": "healthy" if image_detector is not None else "unhealthy",
+                    "models_loaded": image_detector.get_model_status().get("total_models_found", 0) if image_detector else 0
+                },
+                "video": {
+                    "status": "healthy" if video_detector is not None else "unhealthy",
+                    "dependency": "image_detector"
+                },
+                "audio": {
+                    "status": "healthy" if audio_detector is not None else "unhealthy",
+                    "model_loaded": audio_detector.get_model_status().get("model_loaded", False) if audio_detector else False
+                }
+            },
+            "system_health": health_status["checks"],
+            "alerts": health_status["alerts"],
+            "warnings": health_status["warnings"]
         }
         
-        # Image detector status
-        if image_detector:
-            try:
-                image_status = image_detector.get_model_status()
-                health_status["detectors"]["image"] = {
-                    "status": "healthy" if image_status.get("total_models_found", 0) > 0 else "unhealthy",
-                    "models_found": image_status.get("total_models_found", 0),
-                    "face_detection": image_status.get("face_detection_available", False),
-                    "device": image_status.get("device"),
-                }
-            except Exception as e:
-                health_status["detectors"]["image"] = {
-                    "status": "error",
-                    "error": str(e)
-                }
-        else:
-            health_status["detectors"]["image"] = {
-                "status": "not_initialized"
-            }
-        
-        # Video detector status
-        if video_detector:
-            try:
-                video_status = video_detector.get_model_status()
-                health_status["detectors"]["video"] = {
-                    "status": "healthy" if video_status.get("opencv_available") else "unhealthy",
-                    "opencv_available": video_status.get("opencv_available"),
-                    "frame_extraction": video_status.get("frame_extraction_capable"),
-                }
-            except Exception as e:
-                health_status["detectors"]["video"] = {
-                    "status": "error",
-                    "error": str(e)
-                }
-        else:
-            health_status["detectors"]["video"] = {
-                "status": "not_initialized"
-            }
-        
-        # Audio detector status
-        if audio_detector:
-            try:
-                audio_status = audio_detector.get_model_status()
-                health_status["detectors"]["audio"] = {
-                    "status": "healthy" if audio_status.get("model_loaded") else "unhealthy",
-                    "model_loaded": audio_status.get("model_loaded"),
-                    "processor_loaded": audio_status.get("processor_loaded"),
-                    "device": audio_status.get("device"),
-                }
-            except Exception as e:
-                health_status["detectors"]["audio"] = {
-                    "status": "error",
-                    "error": str(e)
-                }
-        else:
-            health_status["detectors"]["audio"] = {
-                "status": "not_initialized"
-            }
-        
-        # Overall status
-        all_healthy = all(
-            d.get("status") == "healthy" 
-            for d in health_status["detectors"].values()
-        )
-        health_status["status"] = "healthy" if all_healthy else "degraded"
-        
-        return health_status
-        
     except Exception as e:
-        logger.error(f"❌ Health check failed: {e}")
+        logger.error(f"❌ PRODUCTION: Health check failed: {e}")
         return {
             "service": "SatyaAI ML Detectors",
             "status": "error",
-            "timestamp": datetime.utcnow().isoformat(),
-            "error": str(e)
+            "error": str(e),
+            "timestamp": datetime.utcnow().isoformat()
         }
 
 

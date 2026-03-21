@@ -650,15 +650,10 @@ class AdvancedImageDetector:
             )
         except Exception as e:
             logger.error(f"Failed to load SwinTransformer: {e}")
-            # Fallback to a simple model
-            logger.warning("Using fallback CNN model instead of SwinTransformer")
-            import torch.nn as nn
-            model = nn.Sequential(
-                nn.Conv2d(3, 64, 3, stride=2, padding=1),
-                nn.ReLU(),
-                nn.AdaptiveAvgPool2d((1, 1)),
-                nn.Flatten(),
-                nn.Linear(64, 2)
+            # PRODUCTION: NO FALLBACK MODELS - Fail loud
+            raise Exception(
+                f"PRODUCTION SECURITY: Cannot load advanced model and fallbacks disabled. "
+                f"Ensure SwinTransformer is available or use basic model. Error: {e}"
             )
         
         # Load checkpoint if available
@@ -813,57 +808,18 @@ class AdvancedImageDetector:
             return attention_map
             
         except ImportError:
-            # Fallback to simpler method if scipy/skimage not available
-            try:
-                # Simple edge-based attention
-                input_np = input_tensor[0, 0].cpu().numpy() if input_tensor.dim() == 4 else input_tensor[0].cpu().numpy()
-                
-                # Compute gradients (Sobel-like)
-                grad_x = np.gradient(input_np, axis=1)
-                grad_y = np.gradient(input_np, axis=0)
-                attention_map = np.sqrt(grad_x**2 + grad_y**2)
-                
-                # Normalize
-                if attention_map.max() > 0:
-                    attention_map = (attention_map - attention_map.min()) / (attention_map.max() - attention_map.min())
-                
-                # Simple resize using numpy
-                if attention_map.shape != (224, 224):
-                    from scipy import ndimage
-                    attention_map = ndimage.zoom(attention_map, 224/attention_map.shape[0], order=1)
-                
-                return attention_map
-                
-            except Exception:
-                # Final fallback - use variance-based attention
-                input_np = input_tensor[0, 0].cpu().numpy() if input_tensor.dim() == 4 else input_tensor[0].cpu().numpy()
-                
-                # Create attention based on local variance
-                from scipy.ndimage import uniform_filter
-                local_mean = uniform_filter(input_np.astype(float), size=11)
-                local_var = uniform_filter((input_np.astype(float) - local_mean)**2, size=11)
-                attention_map = np.sqrt(local_var)
-                
-                # Normalize
-                if attention_map.max() > 0:
-                    attention_map = (attention_map - attention_map.min()) / (attention_map.max() - attention_map.min())
-                
-                # Resize
-                if attention_map.shape != (224, 224):
-                    from scipy import ndimage
-                    attention_map = ndimage.zoom(attention_map, 224/attention_map.shape[0], order=1)
-                
-                return attention_map
-                
+            # PRODUCTION: NO FALLBACK - Require real attention visualization
+            raise Exception(
+                "PRODUCTION SECURITY: scipy/skimage not available for attention visualization. "
+                "Install required packages for real model explainability."
+            )
         except Exception as e:
-            logger.warning(f"Failed to generate attention map: {e}")
-            # Return a basic attention map based on image center bias
-            center_map = np.zeros((224, 224))
-            center_x, center_y = 112, 112
-            y, x = np.ogrid[:224, :224]
-            mask = (x - center_x)**2 + (y - center_y)**2
-            center_map = np.exp(-mask / (2 * 50**2))  # Gaussian centered at image center
-            return center_map
+            logger.error(f"Failed to generate attention map: {e}")
+            # PRODUCTION: NO FALLBACK - Fail loud for attention visualization
+            raise Exception(
+                f"PRODUCTION SECURITY: Attention visualization failed and fallbacks disabled. "
+                f"Install required dependencies: {e}"
+            )
 
 
 # Legacy class for backward compatibility

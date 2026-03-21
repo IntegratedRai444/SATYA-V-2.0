@@ -36,7 +36,7 @@ router.get('/',
         .select(`
           id,
           type,
-          filename,
+          file_name,
           result,
           detection_details,
           metadata,
@@ -73,7 +73,7 @@ router.get('/',
           jobs: jobs?.map((job: {
             id: string;
             type: string;
-            filename: string;
+            file_name: string;
             result: string;
             detection_details: string;
             metadata: Record<string, unknown>;
@@ -82,11 +82,11 @@ router.get('/',
           }) => ({
             ...job,
             modality: job.type,
-            filename: job.filename,
+            filename: job.file_name,
             confidence: parseAnalysisResult(job.result).confidence,
             detectionDetails: job.detection_details,
             metadata: job.metadata,
-            reportCode: job.filename, // ADD THIS LINE
+            reportCode: job.file_name, // ADD THIS LINE
           })) || [],
           pagination: {
             page,
@@ -302,7 +302,7 @@ export const getPaginatedAnalysisHistory = async (
     .select(`
       id,
       type,
-      filename,
+      file_name,
       result,
       detection_details,
       metadata,

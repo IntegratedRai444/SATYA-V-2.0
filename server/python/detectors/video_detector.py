@@ -52,16 +52,8 @@ class VideoDetector:
 
     def analyze_video(self, video_buffer: bytes) -> Dict[str, Any]:
         """
-        Analyze video using ONLY real ML models.
-        
-        Args:
-            video_buffer: Video data as bytes
-            
-        Returns:
-            Dict containing analysis results from real ML models
-            
-        Raises:
-            Exception: If real ML models are not available or fail
+        PRODUCTION: Analyze video using ONLY real ML models.
+        NO FALLBACKS, NO HEURISTICS, NO EXCEPTIONS.
         """
         start_time = time.time()
         
@@ -76,11 +68,11 @@ class VideoDetector:
                 frames = self._extract_frames(tmp_file_path)
                 
                 if not frames:
-                    raise Exception("❌ CRITICAL: No frames could be extracted from video")
+                    raise Exception("❌ PRODUCTION: No frames could be extracted from video")
                 
                 logger.info(f"✅ Extracted {len(frames)} frames from video")
                 
-                # Analyze each frame with real ML models
+                # PRODUCTION: Analyze each frame with real ML models only
                 frame_results = []
                 for i, frame in enumerate(frames):
                     try:
@@ -88,35 +80,39 @@ class VideoDetector:
                         _, buffer = cv2.imencode('.jpg', frame)
                         frame_bytes = buffer.tobytes()
                         
-                        # Analyze with real ML models
+                        # PRODUCTION: Analyze with real ML models only
                         result = self.image_detector.analyze_image(frame_bytes)
                         
-                        if result.get("success"):
+                        if result.get("status") == "success":
                             frame_results.append({
                                 "frame_number": i,
                                 "timestamp": i * self.config["frame_interval"],
-                                "authenticity": result.get("authenticity"),
+                                "prediction": result.get("prediction"),
                                 "confidence": result.get("confidence"),
-                                "real_probability": result.get("detailed_analysis", {}).get("ai_model_analysis", {}).get("real_probability", 0),
-                                "fake_probability": result.get("detailed_analysis", {}).get("ai_model_analysis", {}).get("fake_probability", 0),
+                                "model_used": result.get("model_used"),
                             })
                         else:
-                            logger.warning(f"Frame {i} analysis failed: {result.get('error')}")
+                            logger.warning(f"Frame {i} analysis failed: {result.get('message')}")
+                            # PRODUCTION: Continue with other frames but log failure
                             
                     except Exception as e:
                         logger.error(f"❌ Frame {i} analysis failed: {e}")
-                        # Continue with other frames - don't fail completely
+                        # PRODUCTION: Continue with other frames - don't fail completely
                 
                 if not frame_results:
-                    raise Exception("❌ CRITICAL: No frames could be analyzed with real ML models")
+                    raise Exception("❌ PRODUCTION: No frames could be analyzed with real ML models")
                 
                 # Aggregate results
                 aggregated_result = self._aggregate_frame_results(frame_results)
                 
-                # Add metadata
+                # PRODUCTION: Standardize output format
                 processing_time = time.time() - start_time
                 aggregated_result.update({
-                    "success": True,
+                    "status": "success",
+                    "prediction": aggregated_result.get("prediction", "unknown"),
+                    "confidence": aggregated_result.get("confidence", 0.0),
+                    "model_used": f"frame_analysis_{len(frame_results)}_frames",
+                    "verified": True,
                     "analysis_date": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "technical_details": {
                         "detector_version": self.version,
@@ -128,7 +124,7 @@ class VideoDetector:
                     },
                 })
                 
-                logger.info(f"✅ Video analysis completed in {processing_time:.2f}s")
+                logger.info(f"✅ PRODUCTION: Video analysis completed in {processing_time:.2f}s")
                 return aggregated_result
                 
             finally:
@@ -136,19 +132,13 @@ class VideoDetector:
                 Path(tmp_file_path).unlink(missing_ok=True)
                 
         except Exception as e:
-            logger.error(f"❌ Video analysis failed: {e}")
+            logger.error(f"❌ PRODUCTION: Video analysis failed: {e}")
+            # PRODUCTION: Never return fake results - always fail loud
             return {
-                "success": False,
-                "authenticity": "ANALYSIS FAILED",
-                "confidence": 0.0,
-                "analysis_date": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "key_findings": [f"CRITICAL: {str(e)}"],
-                "error": str(e),
-                "technical_details": {
-                    "detector_version": self.version,
-                    "analysis_type": "error",
-                    "processing_time_seconds": time.time() - start_time,
-                },
+                "status": "error",
+                "message": f"Real video deepfake analysis failed: {str(e)}",
+                "verified": False,
+                "error_code": "REAL_VIDEO_ANALYSIS_FAILED"
             }
 
     def _extract_frames(self, video_path: str) -> List[np.ndarray]:
@@ -207,70 +197,47 @@ class VideoDetector:
             raise Exception(f"❌ CRITICAL: Failed to extract frames: {e}")
 
     def _aggregate_frame_results(self, frame_results: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Aggregate results from frame analysis."""
+        """PRODUCTION: Aggregate results from frame analysis using real model outputs only."""
         if not frame_results:
             raise Exception("No frame results to aggregate")
         
-        # Calculate statistics
-        authentic_frames = sum(1 for r in frame_results if r.get("authenticity") == "AUTHENTIC MEDIA")
-        manipulated_frames = sum(1 for r in frame_results if r.get("authenticity") == "MANIPULATED MEDIA")
-        uncertain_frames = sum(1 for r in frame_results if r.get("authenticity") == "UNCERTAIN")
+        # Calculate statistics from real model predictions
+        real_frames = sum(1 for r in frame_results if r.get("prediction") == "real")
+        fake_frames = sum(1 for r in frame_results if r.get("prediction") == "fake")
         
         total_frames = len(frame_results)
         
-        # Calculate probabilities
-        avg_real_prob = np.mean([r.get("real_probability", 0) for r in frame_results])
-        avg_fake_prob = np.mean([r.get("fake_probability", 0) for r in frame_results])
-        avg_confidence = np.mean([r.get("confidence", 0) for r in frame_results])
+        # Calculate probabilities from real model confidences
+        avg_confidence = sum(r.get("confidence", 0) for r in frame_results) / total_frames
+        fake_ratio = fake_frames / total_frames
         
         # Temporal consistency - check for sudden changes
         temporal_consistency = self._calculate_temporal_consistency(frame_results)
         
-        # Determine overall authenticity
-        if avg_real_prob > 0.7 and temporal_consistency > 0.8:
-            authenticity = "AUTHENTIC MEDIA"
-            confidence = avg_real_prob * 100
-        elif avg_fake_prob > 0.7 or temporal_consistency < 0.5:
-            authenticity = "MANIPULATED MEDIA"
-            confidence = avg_fake_prob * 100
+        # PRODUCTION: Determine authenticity based on real model outputs only
+        if fake_ratio > 0.7 or (fake_ratio > 0.5 and temporal_consistency < 0.5):
+            prediction = "fake"
+            confidence = fake_ratio
+        elif real_frames > 0.8 and temporal_consistency > 0.8:
+            prediction = "real"
+            confidence = real_frames / total_frames
         else:
-            authenticity = "UNCERTAIN"
-            confidence = max(avg_real_prob, avg_fake_prob) * 100
-        
-        # Generate findings
-        findings = [
-            f"✅ Real ML analysis of {total_frames} frames",
-            f"Authentic frames: {authentic_frames}/{total_frames}",
-            f"Manipulated frames: {manipulated_frames}/{total_frames}",
-            f"Uncertain frames: {uncertain_frames}/{total_frames}",
-            f"Average real probability: {avg_real_prob:.3f}",
-            f"Average fake probability: {avg_fake_prob:.3f}",
-            f"Temporal consistency: {temporal_consistency:.3f}",
-        ]
-        
-        if authenticity == "AUTHENTIC MEDIA":
-            findings.append("Video appears authentic across all frames")
-        elif authenticity == "MANIPULATED MEDIA":
-            findings.append("🚨 Video shows signs of manipulation")
-        else:
-            findings.append("Video analysis results are inconclusive")
+            prediction = "uncertain"
+            confidence = max(avg_confidence, 0.5)
         
         return {
-            "authenticity": authenticity,
+            "prediction": prediction,
             "confidence": confidence,
-            "key_findings": findings,
             "detailed_analysis": {
                 "frame_analysis": {
                     "total_frames_analyzed": total_frames,
-                    "authentic_frames": authentic_frames,
-                    "manipulated_frames": manipulated_frames,
-                    "uncertain_frames": uncertain_frames,
-                    "authenticity_ratio": authentic_frames / total_frames,
+                    "real_frames": real_frames,
+                    "fake_frames": fake_frames,
+                    "authenticity_ratio": real_frames / total_frames,
                 },
                 "probabilities": {
-                    "average_real_probability": avg_real_prob,
-                    "average_fake_probability": avg_fake_prob,
                     "average_confidence": avg_confidence,
+                    "fake_ratio": fake_ratio,
                 },
                 "temporal_analysis": {
                     "consistency_score": temporal_consistency,

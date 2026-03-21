@@ -55,12 +55,12 @@ router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Re
       result: unknown;
       type: string;
       created_at: string;
-      filename?: string;
+      file_name?: string;
     }> = [];
     try {
       const { data: tasksData, error: tasksError } = await supabase
         .from(ANALYSIS_TABLE)
-        .select('id, result, type, created_at, filename')
+        .select('id, result, type, created_at, file_name')
         .eq('user_id', userId)
         .eq('type', 'analysis')
         .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
@@ -171,7 +171,7 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
     // Get user's analysis data
     const { data: tasks, error: tasksError } = await supabase
       .from(ANALYSIS_TABLE)
-      .select('id, type, created_at, filename, result')
+      .select('id, type, created_at, file_name, result')
       .eq('user_id', userId)
       .eq('type', 'analysis')
       .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
@@ -207,7 +207,7 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
           is_deepfake: parsedResult.prediction === 'fake',
           prediction: parsedResult.prediction,
           reasoning: parsedResult.reasoning,
-          file_name: task.filename || 'Unknown'
+          file_name: task.file_name || 'Unknown'
         };
       } catch (error) {
         logger.warn('Failed to format activity item', { 
@@ -222,7 +222,7 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
           is_deepfake: false,
           prediction: 'inconclusive',
           reasoning: 'Parse error',
-          file_name: task.filename || 'Unknown'
+          file_name: task.file_name || 'Unknown'
         };
       }
     }) || [];
@@ -255,7 +255,7 @@ router.get('/recent-activity', requireAuth, dashboardRateLimit, async (req: any,
     // Get recent analysis activities (last 10)
     const { data: activities, error: activitiesError } = await supabase
       .from(ANALYSIS_TABLE)
-      .select('id, type, result, created_at, filename')
+      .select('id, type, result, created_at, file_name')
       .eq('user_id', userId)
       .eq('type', 'analysis')
       .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter

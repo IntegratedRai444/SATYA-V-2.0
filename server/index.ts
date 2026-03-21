@@ -128,8 +128,10 @@ app.use((req, res, next) => {
     : [
         'http://localhost:3000',
         'http://localhost:5173',
+        'http://localhost:5174',
         'http://127.0.0.1:3000',
-        'http://127.0.0.1:5173'
+        'http://127.0.0.1:5173',
+        'http://127.0.0.1:5174'
       ];
   
   if (origin && allowedOrigins.includes(origin)) {
@@ -152,10 +154,8 @@ app.use((req, res, next) => {
 // Basic health endpoint
 app.get('/health', (req: Request, res: Response) => {
   res.json({
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    environment: process.env.NODE_ENV || 'development'
+    status: 'ok',
+    timestamp: new Date().toISOString()
   });
 });
 

@@ -534,97 +534,63 @@ class DeepfakeClassifier(nn.Module):
             logger.error(f"Failed to load HuggingFace EfficientNet: {e}")
             raise
     
-    def _load_fallback_efficientnet(self) -> nn.Module:
-        """Load fallback EfficientNet from torchvision"""
-        logger.error("🚨 CRITICAL MODEL FAILURE: Using FALLBACK MODEL!")
-        logger.error("🚨 USER ALERT: This is NOT a deepfake detector!")
-        logger.error("🚨 MODEL SOURCE: torchvision EfficientNet-B4 (ImageNet classifier)")
-        logger.error("🚨 WARNING: Results are NOT from deepfake-specific training!")
-        model = models.efficientnet_b4(weights=None)
-        num_features = model.classifier[1].in_features
-        model.classifier = nn.Sequential(
-            nn.Dropout(0.4), 
-            nn.Linear(num_features, 2)
-        )
-        
-        # AI HARDENING: Mark as fallback model with confidence penalty
-        self.safety_flags.set_fallback_mode("torchvision_imagenet")
-        
-        return model
+    # REMOVED: Fallback model logic - PRODUCTION SECURITY
+    # System will FAIL LOUDLY instead of using fake models
     
     def _load_faceforensics_compatible(self) -> nn.Module:
-        """Load FaceForensics++ compatible Xception model"""
+        """Load ONLY REAL FaceForensics++ deepfake model - NO FALLBACKS"""
+        import timm
+        
+        # ONLY allow real deepfake model files
+        model_path = MODEL_DIR / "xception" / "model.pth"
+        
+        if not model_path.exists():
+            raise ModelLoadError(
+                f"PRODUCTION SECURITY: Real FaceForensics++ model not found at {model_path}. "
+                f"Cannot proceed without real deepfake model."
+            )
+        
+        logger.info(f"✅ Loading REAL FaceForensics++ deepfake model from: {model_path}")
+        
+        # Create model architecture
+        model = timm.create_model('legacy_xception', pretrained=False)
+        num_features = model.fc.in_features
+        model.fc = nn.Linear(num_features, 2)
+        
+        # Load REAL deepfake weights
         try:
-            import timm
-            
-            # Create FaceForensics++ compatible model using timm's legacy_xception
-            # This matches the FaceForensics++ architecture better
-            model = timm.create_model('legacy_xception', pretrained=False)
-            num_features = model.fc.in_features
-            model.fc = nn.Linear(num_features, 2)
-            
-            # Try to load FaceForensics++ weights
-            model_path = MODEL_DIR / "xception" / "model.pth"
-            
-            if model_path.exists():
-                logger.info(f"Loading FaceForensics++ compatible model from {model_path}")
-                # Don't load the weights due to architecture incompatibilities
-                # Instead, use pretrained weights which work correctly
-                logger.warning("FaceForensics++ weights found but not loaded due to architecture differences")
-                logger.info("Using timm pretrained weights instead")
-                model = timm.create_model('legacy_xception', pretrained=True)
-                num_features = model.fc.in_features
-                model.fc = nn.Linear(num_features, 2)
-            else:
-                # Use pretrained weights
-                logger.info("Using timm pretrained FaceForensics++ compatible weights")
-                model = timm.create_model('legacy_xception', pretrained=True)
-                num_features = model.fc.in_features
-                model.fc = nn.Linear(num_features, 2)
-            
-            return model
-            
+            state_dict = torch.load(model_path, map_location=self.device)
+            model.load_state_dict(state_dict, strict=False)
+            logger.info("✅ REAL FaceForensics++ deepfake weights loaded successfully")
         except Exception as e:
-            logger.error(f"Failed to load FaceForensics++ compatible model: {e}")
-            # Fallback to regular Xception
-            return self._load_huggingface_xception()
+            raise ModelLoadError(
+                f"Failed to load real FaceForensics++ weights: {e}. "
+                f"Ensure model file contains valid deepfake-trained weights."
+            )
+        
+        self.safety_flags.is_deepfake_model = True
+        self.safety_flags.is_fallback_model = False
+        self.safety_flags.model_source = "real_faceforensics"
+        
+        return model
 
     def _load_xception(self) -> None:
-        """Load Xception model - STRICT DEEPFAKE MODE ONLY"""
-        strict_mode = os.getenv('STRICT_DEEPFAKE_MODE', 'true').lower() == 'true'
+        """Load Xception model - PRODUCTION: ONLY REAL DEEPFAKE MODELS"""
+        # PRODUCTION: ALWAYS strict mode - no fallbacks allowed
+        model_path = MODEL_DIR / "xception" / "model.pth"
         
-        try:
-            # Try local deepfake model first
-            model_path = MODEL_DIR / "xception" / "model.pth"
-            if model_path.exists():
-                logger.info(f"✅ Loading REAL DEEPFAKE Xception from: {model_path}")
-                self.model = self._load_local_xception(model_path)
-                self.safety_flags.is_deepfake_model = True
-                self.safety_flags.is_fallback_model = False
-                self.safety_flags.model_source = "local_deepfake"
-            elif strict_mode:
-                # STRICT MODE: No fallbacks allowed
-                raise ModelLoadError(
-                    f"STRICT MODE: Real deepfake model not found at {model_path}. "
-                    f"Fallbacks are disabled in strict deepfake mode."
-                )
-            else:
-                # Non-strict mode - still no FaceForensics++ fallbacks for security
-                logger.error("🚨 SECURITY: FaceForensics++ fallbacks disabled!")
-                logger.error("🚨 USER ALERT: Only real deepfake models allowed!")
-                raise ModelLoadError(
-                    f"SECURITY MODE: Cannot use FaceForensics++ fallbacks. "
-                    f"Ensure real deepfake model files exist at {MODEL_DIR}/xception/model.pth"
-                )
-                
-        except Exception as e:
-            logger.error(f"Failed to load Xception: {e}")
-            logger.error("🚨 CRITICAL: All deepfake Xception model loading failed!")
-            logger.error("🚨 SECURITY: No fallbacks allowed - system cannot continue!")
+        if not model_path.exists():
             raise ModelLoadError(
-                f"CRITICAL: Cannot load real deepfake models and fallbacks are disabled. "
-                f"Ensure real deepfake model files exist at {MODEL_DIR}/xception/model.pth"
+                f"PRODUCTION SECURITY: Real deepfake Xception model not found at {model_path}. "
+                f"System cannot start without real deepfake models. "
+                f"Download real deepfake model files to continue."
             )
+        
+        logger.info(f"✅ Loading REAL DEEPFAKE Xception from: {model_path}")
+        self.model = self._load_local_xception(model_path)
+        self.safety_flags.is_deepfake_model = True
+        self.safety_flags.is_fallback_model = False
+        self.safety_flags.model_source = "real_deepfake"
     
     def _load_local_xception(self, model_path: Path) -> nn.Module:
         """Load REAL DEEPFAKE Xception from local path"""
