@@ -207,13 +207,18 @@ class SentinelAgent:
         # PERFORMANCE FIX: Optimize PyTorch for inference
         try:
             import torch
+            # CRITICAL FIX: Force CPU-only mode to avoid CUDA issues
+            torch.cuda.is_available = lambda: False
+            torch.cuda.device_count = lambda: 0
+            torch.cuda.current_device = lambda: -1
+            
             torch.set_num_threads(1)  # Reduce CPU threads to 1
             torch.set_grad_enabled(False)  # Disable gradients globally
             torch.backends.cudnn.benchmark = False  # Disable cuDNN benchmark
             torch.backends.cudnn.deterministic = True  # Deterministic behavior
             
-            gpu_available = torch.cuda.is_available()
-            if gpu_available:
+            gpu_available = False  # CRITICAL FIX: Force CPU-only mode
+            if gpu_available:  # This will never be true now
                 # Test CUDA device to catch DLL issues
                 try:
                     device = torch.device('cuda:0')

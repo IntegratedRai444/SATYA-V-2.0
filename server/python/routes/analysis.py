@@ -17,6 +17,51 @@ from error_handler import handle_errors, ErrorCategory, ErrorSeverity
 
 logger = logging.getLogger(__name__)
 
+# CRITICAL FIX: Standalone safe torch import
+torch = None
+def safe_import_torch():
+    """Import torch safely without causing _C errors"""
+    global torch
+    if torch is not None:
+        return torch
+    
+    try:
+        # Force CPU mode before import
+        import os
+        os.environ['CUDA_VISIBLE_DEVICES'] = ''
+        os.environ['TORCH_DISABLE_CUDA'] = '1'
+        
+        import torch
+        # Force disable CUDA immediately
+        if hasattr(torch, 'cuda'):
+            torch.cuda.is_available = lambda: False
+            torch.cuda.device_count = lambda: 0
+            torch.cuda.current_device = lambda: -1
+        
+        logger.info("✅ PyTorch imported safely")
+        return torch
+    except Exception as e:
+        error_msg = str(e)
+        if "already has a docstring" in error_msg:
+            # This is a known issue with multiple torch imports
+            # Try to use the already imported torch
+            try:
+                import torch
+                if hasattr(torch, 'cuda'):
+                    torch.cuda.is_available = lambda: False
+                    torch.cuda.device_count = lambda: 0
+                    torch.cuda.current_device = lambda: -1
+                logger.info("✅ PyTorch available (using cached import)")
+                return torch
+            except Exception as e2:
+                logger.error(f"❌ Failed to use cached torch: {e2}")
+                torch = None
+                return None
+        else:
+            logger.error(f"❌ Failed to import torch safely: {e}")
+            torch = None
+            return None
+
 router = APIRouter()
 
 # Global detectors (will be initialized)
@@ -83,8 +128,8 @@ def initialize_detectors():
 @handle_errors(category=ErrorCategory.INFERENCE, severity=ErrorSeverity.HIGH)
 async def analyze_image_real(
     file: UploadFile = File(...),
-    job_id: str = Form(...),
-    user_id: str = Form(None)
+    job_id: Optional[str] = Form(None),
+    user_id: Optional[str] = Form(None)
 ):
     """
     PRODUCTION: Analyze image using ONLY real ML models.
@@ -360,10 +405,95 @@ async def get_detector_health():
         }
 
 
-# Initialize detectors on module import
+@router.get("/test/minimal")
+async def test_minimal_torch():
+    """Minimal torch test without importing detector files"""
+    try:
+        logger.info("🔧 Starting minimal torch test...")
+        
+        # Import torch safely using standalone function
+        torch = safe_import_torch()
+        
+        if torch is None:
+            return {
+                "status": "error",
+                "message": "Failed to import torch safely"
+            }
+        
+        logger.info(f"✅ PyTorch imported: {torch.__version__}")
+        
+        # Test basic functionality
+        device = torch.device('cpu')
+        logger.info(f"✅ Device created: {device}")
+        
+        # Create a simple model
+        model = torch.nn.Linear(10, 2)
+        logger.info(f"✅ Model created: {type(model)}")
+        
+        # Move to device
+        model = model.to(device)
+        logger.info(f"✅ Model moved to device")
+        
+        return {
+            "status": "success",
+            "message": "Minimal torch test passed",
+            "torch_version": torch.__version__,
+            "device": str(device),
+            "model_type": str(type(model))
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Minimal test failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return {
+            "status": "error",
+            "message": f"Minimal test failed: {str(e)}"
+        }
+
+
+@router.get("/test/detector")
+async def test_detector_creation():
+    """Test endpoint to manually test detector creation"""
+    try:
+        logger.info("🔧 Testing detector creation...")
+        
+        # CRITICAL FIX: Import torch first to ensure it's available
+        import torch
+        logger.info(f"✅ PyTorch imported: {torch.__version__}")
+        
+        # Test importing the classifier
+        from models.deepfake_classifier import DeepfakeClassifier, _import_torch
+        _import_torch()  # Ensure torch modules are imported
+        logger.info("✅ DeepfakeClassifier imported")
+        
+        # Test creating classifier
+        classifier = DeepfakeClassifier(model_type="efficientnet", device="cpu")
+        logger.info(f"✅ Classifier created successfully with device: {classifier.device}")
+        
+        return {
+            "status": "success",
+            "message": "Detector creation test passed",
+            "device": str(classifier.device),
+            "model_type": classifier.model_type,
+            "model_loaded": classifier.model is not None
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Detector creation test failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return {
+            "status": "error",
+            "message": f"Detector creation test failed: {str(e)}"
+        }
+
+
+# Initialize detectors on module import - DISABLED FOR DEBUGGING
 try:
-    initialize_detectors()
-    logger.info("✅ All real ML detectors initialized successfully")
+    logger.info("🔧 DEBUGGING: Skipping automatic detector initialization")
+    # initialize_detectors()  # DISABLED
+    logger.info("✅ All real ML detectors initialization skipped (debugging mode)")
 except Exception as e:
     logger.error(f"❌ Failed to initialize detectors: {e}")
     # Don't raise here - let the service start but mark as unhealthy

@@ -162,7 +162,7 @@ async function checkPythonService(): Promise<ComponentStatus> {
         };
       }
     } catch (error: unknown) {
-      if (error && typeof error === 'object' && 'code' in error && (error as any).code === 'ECONNREFUSED') {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ECONNREFUSED') {
         return {
           status: 'unhealthy',
           url: serviceUrl,

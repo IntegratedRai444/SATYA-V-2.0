@@ -12,11 +12,23 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 import numpy as np
 from PIL import Image
-import torch
-import torch.nn as nn
-import torchvision.transforms as transforms
-import torchvision.models as models
 import cv2
+
+# CRITICAL FIX: Make torch imports conditional to avoid CUDA issues
+try:
+    import torch
+    import torch.nn as nn
+    import torchvision.transforms as transforms
+    import torchvision.models as models
+    TORCH_AVAILABLE = True
+except (ImportError, NameError) as e:
+    logger = logging.getLogger(__name__)
+    logger.warning(f"PyTorch not available in detector.py: {e}")
+    torch = None
+    nn = None
+    transforms = None
+    models = None
+    TORCH_AVAILABLE = False
 
 # PRODUCTION: Import error handling
 from error_handler import handle_model_error, handle_inference_error, handle_errors, ErrorCategory, ErrorSeverity
@@ -33,6 +45,10 @@ class EnhancedDeepfakeDetector:
 
     def __init__(self):
         """PRODUCTION: Initialize the enhanced detector with model validation."""
+        # CRITICAL FIX: Check torch availability first
+        if not TORCH_AVAILABLE:
+            raise Exception("❌ PRODUCTION: PyTorch not available - cannot initialize detector")
+        
         self.version = "2.0.0-PRODUCTION"
         self.model_info = {
             "facial_analysis": "Real CNN Models (ResNet50, EfficientNet, Xception)",
@@ -55,12 +71,13 @@ class EnhancedDeepfakeDetector:
     @handle_errors(category=ErrorCategory.MODEL_LOAD, severity=ErrorSeverity.CRITICAL)
     def _validate_models(self):
         """PRODUCTION: Validate that real models are available."""
-        base_path = Path(__file__).parent / "models"
+        # CRITICAL FIX: Use correct model path
+        base_path = Path(__file__).parent.parent.parent / "models"  # Points to E:\SATYA-V-2.0\models
         model_paths = [
-            base_path / "resnet50_deepfake.pth",
-            base_path / "efficientnet_b4_deepfake.bin", 
-            base_path / "xception_c23.pth",
-            base_path / "dfdc_efficientnet_b7/pytorch_model.bin",
+            base_path / "dfdc_efficientnet_b7" / "model.safetensors",
+            base_path / "xception" / "model.pth",
+            base_path / "efficientnet_b4_deepfake.pth", 
+            base_path / "xception_deepfake.pth",
         ]
         
         face_cascade_path = base_path / "haarcascade_frontalface_default.xml"

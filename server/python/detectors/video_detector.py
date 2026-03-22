@@ -11,7 +11,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
-import torch
+
+# CRITICAL FIX: Make torch import conditional to avoid CUDA issues
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except (ImportError, NameError) as e:
+    logger = logging.getLogger(__name__)
+    logger.warning(f"PyTorch not available in video_detector: {e}")
+    torch = None
+    TORCH_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 

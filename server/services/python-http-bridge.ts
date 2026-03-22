@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { pythonServiceCircuitBreaker } from '../utils/circuit-breaker';
+import { pythonServiceCircuitBreaker } from '../services/circuit-breaker';
 import { logger } from '../config/logger';
 import { pythonConfig } from '../config/python-config';
 import { PythonApiError, RetryConfig, ApiResponse } from '../types/python-api';

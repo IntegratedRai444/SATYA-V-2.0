@@ -10,12 +10,12 @@ Set-Location $PSScriptRoot\..\server\python
 Write-Host "Working Directory: $(Get-Location)" -ForegroundColor Cyan
 
 # Check if virtual environment exists
-if (Test-Path ".venv_311_new") {
+if (Test-Path "venv_311") {
     Write-Host "Virtual environment found" -ForegroundColor Green
     
     # Activate virtual environment
     Write-Host "Activating virtual environment..." -ForegroundColor Yellow
-    & ".venv_311_new\Scripts\Activate.ps1"
+    & "venv_311\Scripts\Activate.ps1"
     
     # Start Python service
     Write-Host "Starting Python ML service..." -ForegroundColor Yellow
@@ -28,6 +28,6 @@ if (Test-Path ".venv_311_new") {
 }
 else {
     Write-Host "❌ Virtual environment not found!" -ForegroundColor Red
-    Write-Host "Please run: python -m venv .venv_311_new" -ForegroundColor Yellow
+    Write-Host "Please run: python -m venv venv_311" -ForegroundColor Yellow
     exit 1
 }

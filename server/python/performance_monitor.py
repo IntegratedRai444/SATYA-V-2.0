@@ -13,9 +13,18 @@ from datetime import datetime, timedelta
 from collections import deque, defaultdict
 from dataclasses import dataclass, field
 from contextlib import contextmanager
-import torch
 import gc
 import numpy as np
+
+# CRITICAL FIX: Make torch import conditional to avoid CUDA issues
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except (ImportError, NameError) as e:
+    logger = logging.getLogger(__name__)
+    logger.warning(f"PyTorch not available in performance_monitor: {e}")
+    torch = None
+    TORCH_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +87,8 @@ class MemoryManager:
     
     def _get_gpu_memory(self) -> float:
         """Get GPU memory usage if available"""
+        if not TORCH_AVAILABLE or torch is None:
+            return 0.0
         try:
             if torch.cuda.is_available():
                 return torch.cuda.memory_allocated() / (1024**2)  # MB
@@ -98,8 +109,8 @@ class MemoryManager:
         # Python garbage collection
         collected = gc.collect()
         
-        # PyTorch GPU cleanup
-        if torch.cuda.is_available():
+        # PyTorch GPU cleanup (only if torch is available)
+        if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.synchronize()
         
@@ -123,7 +134,7 @@ class MemoryManager:
             },
             "gpu_memory": {
                 "allocated_mb": self._get_gpu_memory(),
-                "available": torch.cuda.is_available()
+                "available": TORCH_AVAILABLE and torch is not None and torch.cuda.is_available()
             },
             "allocation_stats": dict(self.allocation_stats),
             "last_cleanup": self.last_cleanup
@@ -202,6 +213,8 @@ class RequestTracker:
     
     def _get_gpu_memory(self) -> float:
         """Get GPU memory usage"""
+        if not TORCH_AVAILABLE or torch is None:
+            return 0.0
         try:
             if torch.cuda.is_available():
                 return torch.cuda.memory_allocated() / (1024**2)

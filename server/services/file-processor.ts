@@ -6,7 +6,7 @@ import { setInterval, clearInterval } from 'timers';
 
 type Timer = ReturnType<typeof setInterval>;
 import { logger } from '../config/logger';
-import { circuitBreaker } from '../utils/circuitBreaker';
+import { CircuitBreaker } from '../services/circuit-breaker';
 
 export interface FileMetadata {
   id: string;
@@ -53,6 +53,7 @@ export class FileProcessor extends EventEmitter {
   private processingQueue: Array<() => Promise<void>> = [];
   private processedFilesCount = 0;
   private options: FileProcessorOptions;
+  private circuitBreaker: CircuitBreaker;
 
   get activeProcesses(): number {
     return this._activeProcesses;
@@ -70,6 +71,7 @@ export class FileProcessor extends EventEmitter {
   constructor(options: Partial<FileProcessorOptions> = {}) {
     super();
     this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.circuitBreaker = new CircuitBreaker('file-processor');
     this.initialize();
   }
 
@@ -140,9 +142,8 @@ export class FileProcessor extends EventEmitter {
     
     try {
       // Use circuit breaker for file operations
-      await circuitBreaker.execute(
-        () => fs.writeFile(filePath, file),
-        { operationTimeout: 30000 } // 30s timeout for file operations
+      await this.circuitBreaker.execute(
+        () => fs.writeFile(filePath, file)
       );
       
       logger.info('File saved successfully', {

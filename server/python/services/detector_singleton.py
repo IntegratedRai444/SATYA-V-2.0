@@ -194,34 +194,9 @@ class DetectorSingleton:
             return None
     
     def _is_cuda_available(self):
-        """Check if CUDA is available with robust error handling"""
-        try:
-            import torch
-            # First check if CUDA is available
-            if not torch.cuda.is_available():
-                logger.warning("⚠️ CUDA not available - will use CPU")
-                return False
-            
-            # Test CUDA device access to catch DLL issues
-            try:
-                # Try to access CUDA device 0
-                device = torch.device('cuda:0')
-                # Test with a simple tensor operation
-                test_tensor = torch.randn(1, 3, 224, 224).to(device)
-                _ = test_tensor.sum()  # Simple operation
-                logger.info("✅ CUDA device test passed")
-                return True
-            except Exception as cuda_error:
-                logger.error(f"❌ CUDA device test failed: {cuda_error}")
-                logger.warning("⚠️ Falling back to CPU due to CUDA DLL/device issues")
-                return False
-                
-        except ImportError:
-            logger.warning("⚠️ PyTorch not available")
-            return False
-        except Exception as e:
-            logger.error(f"❌ CUDA availability check failed: {e}")
-            return False
+        """Check if CUDA is available - CRITICAL FIX: Always return False to avoid CUDA issues"""
+        # CRITICAL FIX: Force CPU-only mode to avoid CUDA library loading errors
+        return False
     
     def get_all_detectors(self) -> Dict[str, Any]:
         """Get all initialized detectors"""

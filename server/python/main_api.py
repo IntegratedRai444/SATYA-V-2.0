@@ -15,14 +15,17 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 load_dotenv()
 load_dotenv('../../.env')
 
-# FAST STARTUP CONFIGURATION - Prevent 15+ second hang
-os.environ['LAZY_LOAD_MODELS'] = 'true'
-os.environ['STARTUP_MODE'] = 'fast'
-os.environ['DISABLE_AUDIO_PRELOAD'] = 'true'
-os.environ['DISABLE_ADVANCED_PRELOAD'] = 'true'
-os.environ['FAST_STARTUP'] = 'true'
-os.environ['SKIP_HEAVY_IMPORTS'] = 'true'
-os.environ['LAZY_ML_LOADING'] = 'true'
+# FAST STARTUP CONFIGURATION - DISABLED FOR PRODUCTION
+# CRITICAL FIX: Disable lazy loading to ensure models load properly
+os.environ['LAZY_LOAD_MODELS'] = 'false'  # Changed: Force model loading
+os.environ['STARTUP_MODE'] = 'production'  # Changed: Production mode
+os.environ['DISABLE_AUDIO_PRELOAD'] = 'false'  # Changed: Enable audio preload
+os.environ['DISABLE_ADVANCED_PRELOAD'] = 'false'  # Changed: Enable advanced preload
+os.environ['FAST_STARTUP'] = 'false'  # Changed: Full startup
+os.environ['SKIP_HEAVY_IMPORTS'] = 'false'  # Changed: Load all imports
+os.environ['LAZY_ML_LOADING'] = 'false'  # Changed: Load ML models immediately
+os.environ['FORCE_ML_LOADING'] = 'true'  # Ensure ML models load
+os.environ['EAGER_LOAD_IMAGE'] = 'true'  # Eagerly load image models
 # Disable HuggingFace downloads during startup
 os.environ['TRANSFORMERS_OFFLINE'] = 'true'
 os.environ['HF_DATASETS_OFFLINE'] = 'true'
@@ -44,26 +47,77 @@ logger = logging.getLogger(__name__)
 logger.info("⚠️ Skipping startup validation (startup_validator module not found)")
 logger.info("⚠️ Continuing in development mode")
 
-# Force CPU mode to avoid CUDA issues
+# CRITICAL FIX: Disable CUDA completely before any imports
+import os
+import sys
+
+# Disable CUDA at the lowest level
 os.environ['CUDA_VISIBLE_DEVICES'] = ''
+os.environ['TORCH_DISABLE_CUDA'] = '1'
+os.environ['CUDA_MODULE_LOADING'] = 'DISABLED'
+os.environ['FORCE_CPU'] = 'true'
+
+# Monkey patch CUDA detection before importing torch
+class _CudaDisabler:
+    def __bool__(self):
+        return False
+    def __call__(self):
+        return False
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: False
+
+# Add to sys.modules to prevent CUDA loading
+sys.modules['torch.cuda'] = type('MockModule', (), {
+    'is_available': lambda: False,
+    'device_count': lambda: 0,
+    'current_device': lambda: -1,
+    'empty_cache': lambda: None,
+    'synchronize': lambda: None,
+})()
+
+# CRITICAL FIX: Skip torch import at startup to avoid _C error
+torch = None
+TORCH_AVAILABLE = False
+
+def import_torch_safely():
+    """Import torch safely when needed"""
+    global torch, TORCH_AVAILABLE
+    if torch is not None:
+        return torch
+    
+    try:
+        import torch
+        # Force disable CUDA immediately
+        if hasattr(torch, 'cuda'):
+            torch.cuda.is_available = lambda: False
+            torch.cuda.device_count = lambda: 0
+            torch.cuda.current_device = lambda: -1
+        TORCH_AVAILABLE = True
+        logger.info("✅ PyTorch imported successfully (CUDA completely disabled)")
+        return torch
+    except ImportError as e:
+        logger.error(f"❌ Failed to import PyTorch: {e}")
+        torch = None
+        TORCH_AVAILABLE = False
+        return None
+    except Exception as e:
+        logger.error(f"❌ PyTorch initialization error: {e}")
+        torch = None
+        TORCH_AVAILABLE = False
+        return None
+
+# Don't import torch at startup - only when needed
+# import torch  # DISABLED
 
 # Detect GPU availability safely
 os.environ['ENABLE_ML_MODELS'] = 'true'
 os.environ['FORCE_ML_LOADING'] = 'true'
 
-# Try to import torch with error handling
-try:
-    import torch
-    logger.info("✅ PyTorch imported successfully")
-except ImportError as e:
-    logger.error(f"❌ Failed to import PyTorch: {e}")
-    torch = None
-
-# Only disable CUDA if not available
-if torch and not torch.cuda.is_available():
+# Only disable CUDA if not available - CRITICAL FIX: Check torch is not None
+if torch is not None and not torch.cuda.is_available():
     logger.warning("CUDA not available, falling back to CPU")
 else:
-    if torch:
+    if torch is not None:
         logger.info(f"CUDA available: {torch.cuda.device_count()} devices")
 
 from fastapi import FastAPI, HTTPException, Request, status, UploadFile, File, Depends
@@ -216,10 +270,11 @@ if ENABLE_ML_MODELS:
     try:
 
         # Test basic torch import first
-
-        import torch
-
-        logger.info(f"✅ PyTorch available: {torch.__version__}")
+        torch = import_torch_safely()
+        if torch is not None:
+            logger.info(f"✅ PyTorch available: {torch.__version__}")
+        else:
+            logger.warning("⚠️ PyTorch not available")
 
         # LAZY LOADING - Skip heavy imports during startup
         if os.getenv('LAZY_LOAD_MODELS', 'false').lower() == 'true':
@@ -575,10 +630,11 @@ async def lifespan(app: FastAPI):
             # Initialize unified detector for consistent interface (non-critical)
             if UNIFIED_DETECTOR_AVAILABLE and not hasattr(app.state, 'unified_detector'):
                 try:
-                    import torch  # Import torch here for availability check
-                    config = {
-                        "MODEL_PATH": "models",
-                        "ENABLE_GPU": torch.cuda.is_available(),
+                    torch = import_torch_safely()
+                    if torch is not None:
+                        config = {
+                            "MODEL_PATH": "models",
+                            "ENABLE_GPU": torch.cuda.is_available(),
                         "ENABLE_FORENSICS": True,
                         "ENABLE_MULTIMODAL": True
                     }
@@ -592,10 +648,11 @@ async def lifespan(app: FastAPI):
             # Initialize SatyaAI Core with multi-modal fusion (only if unified detector not available)
             if SATYAAI_CORE_AVAILABLE and not hasattr(app.state, 'satyaai_core'):
                 try:
-                    import torch
-                    config = {
-                        "MODEL_PATH": "models",
-                        "ENABLE_GPU": torch.cuda.is_available(),
+                    torch = import_torch_safely()
+                    if torch is not None:
+                        config = {
+                            "MODEL_PATH": "models",
+                            "ENABLE_GPU": torch.cuda.is_available(),
                         "ENABLE_SENTINEL": True,
                         "MAX_WORKERS": 4,
                         "CACHE_RESULTS": True
@@ -660,11 +717,47 @@ app = FastAPI(
     description="Deepfake Detection API with Multi-Modal Analysis",
     version="2.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan  # CRITICAL: Use lifespan for startup/shutdown
 )
 
 # Track startup time
 app.state.start_time = time.time()
+
+# CRITICAL FIX: Add explicit startup event for model loading
+@app.on_event("startup")
+async def startup_event():
+    """Force model loading during startup"""
+    logger.info("🚀 STARTUP EVENT: Forcing ML model initialization...")
+    
+    try:
+        # Force initialize all detectors
+        from services.detector_singleton import get_detector_singleton
+        detector_singleton = get_detector_singleton()
+        
+        # Test each detector
+        detector_types = ['image', 'video', 'audio']
+        for detector_type in detector_types:
+            try:
+                logger.info(f"🔧 Testing {detector_type} detector...")
+                detector = detector_singleton.get_detector(detector_type, {'enable_gpu': False})
+                if detector:
+                    logger.info(f"✅ {detector_type} detector loaded successfully")
+                else:
+                    logger.warning(f"⚠️ {detector_type} detector returned None")
+            except Exception as e:
+                logger.error(f"❌ Failed to load {detector_type} detector: {e}")
+        
+        logger.info("✅ STARTUP EVENT: Model initialization complete")
+        
+    except Exception as e:
+        logger.error(f"❌ STARTUP EVENT: Model initialization failed: {e}")
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup during shutdown"""
+    logger.info("🛑 SHUTDOWN EVENT: Cleaning up...")
+    # Add any cleanup logic here
 
 # ============================================================================
 # MIDDLEWARE CONFIGURATION
@@ -1028,10 +1121,11 @@ async def test_analyze_endpoint(file: UploadFile = File(...)):
         
         # PERFORMANCE FIX: Optimize PyTorch for inference
         try:
-            import torch
-            torch.set_num_threads(1)  # Reduce CPU threads to 1
-            torch.set_grad_enabled(False)  # Disable gradients globally
-            torch.backends.cudnn.benchmark = False  # Disable cuDNN benchmark
+            torch = import_torch_safely()
+            if torch is not None:
+                torch.set_num_threads(1)  # Reduce CPU threads to 1
+                torch.set_grad_enabled(False)  # Disable gradients globally
+                torch.backends.cudnn.benchmark = False  # Disable cuDNN benchmark
             torch.backends.cudnn.deterministic = True  # Deterministic behavior for testing
         except Exception as e:
             logger.error(f"Error optimizing PyTorch: {e}")
@@ -2383,7 +2477,7 @@ async def readiness_check():
     Returns detailed readiness status for Node.js backend
     """
     try:
-        import torch
+        torch = import_torch_safely()
         from services.detector_singleton import DetectorSingleton
         
         # Get service uptime

@@ -1,2 +1,0 @@
-﻿index.ts(9,10): error TS2614: Module '"./routes/direct-analysis.routes"' has no exported member 'directAnalysisRoutes'. Did you mean to use 'import directAnalysisRoutes from "./routes/direct-analysis.routes"' instead?
-routes/direct-analysis.routes.ts(108,15): error TS18046: 'pythonResponse' is of type 'unknown'.

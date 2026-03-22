@@ -4,11 +4,20 @@ Provides unified interface for multi-modal fusion and advanced detection
 """
 
 import logging
-import torch
 import numpy as np
 from typing import Dict, Any, Optional, List, Tuple
 from dataclasses import dataclass
 from enum import Enum
+
+# CRITICAL FIX: Make torch import conditional to avoid CUDA issues
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except (ImportError, NameError) as e:
+    logger = logging.getLogger(__name__)
+    logger.warning(f"PyTorch not available in satyaai_core: {e}")
+    torch = None
+    TORCH_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +55,18 @@ class SatyaAICore:
                 - MODEL_PATH: Base path for models
                 - ENABLE_GPU: Whether to use GPU acceleration
                 - MAX_WORKERS: Maximum number of worker threads
-                - CACHE_RESULTS: Whether to cache results
         """
         self.config = config
         self.model_path = config.get("MODEL_PATH", "./models")
-        self.enable_gpu = config.get("ENABLE_GPU", False) and torch.cuda.is_available()
+        self.enable_gpu = False  # CRITICAL FIX: Force CPU-only mode
         self.max_workers = config.get("MAX_WORKERS", 4)
         self.cache_results = config.get("CACHE_RESULTS", True)
         
         # Device configuration
-        self.device = torch.device("cuda" if self.enable_gpu else "cpu")
+        if TORCH_AVAILABLE and torch is not None:
+            self.device = torch.device("cpu")  # CRITICAL FIX: Force CPU
+        else:
+            self.device = "cpu"  # Fallback to string
         
         # Result cache
         self._result_cache = {} if self.cache_results else None

@@ -11,130 +11,412 @@ export interface Database {
     Tables: {
       users: {
         Row: {
-          id: number
+          id: string
           username: string
-          password: string
-          email: string | null
+          email: string
           full_name: string | null
-          api_key: string | null
+          avatar_url: string | null
           role: string
-          failed_login_attempts: number
-          last_failed_login: string | null
-          is_locked: boolean
-          lockout_until: string | null
+          is_active: boolean
+          last_login: string | null
           created_at: string
           updated_at: string
+          deleted_at: string | null
         }
         Insert: {
-          id?: number
+          id?: string
           username: string
-          password: string
-          email?: string | null
+          email: string
           full_name?: string | null
-          api_key?: string | null
+          avatar_url?: string | null
           role?: string
-          failed_login_attempts?: number
-          last_failed_login?: string | null
-          is_locked?: boolean
-          lockout_until?: string | null
+          is_active?: boolean
+          last_login?: string | null
           created_at?: string
           updated_at?: string
+          deleted_at?: string | null
         }
         Update: {
-          id?: number
+          id?: string
           username?: string
-          password?: string
-          email?: string | null
+          email?: string
           full_name?: string | null
-          api_key?: string | null
+          avatar_url?: string | null
           role?: string
-          failed_login_attempts?: number
-          last_failed_login?: string | null
-          is_locked?: boolean
-          lockout_until?: string | null
+          is_active?: boolean
+          last_login?: string | null
           created_at?: string
           updated_at?: string
+          deleted_at?: string | null
         }
       }
-      scans: {
+      tasks: {
         Row: {
-          id: number
-          user_id: number
-          filename: string
+          id: string
+          user_id: string
           type: string
-          result: string
+          modality: string
+          file_name: string
+          file_type: string
+          file_size: number
+          result: Json | null
           confidence_score: number
           detection_details: Json | null
           metadata: Json | null
+          error: string | null
           created_at: string
           updated_at: string
+          deleted_at: string | null
         }
         Insert: {
-          id?: number
-          user_id: number
-          filename: string
-          type: string
-          result: string
-          confidence_score: number
-          detection_details?: Json | null
-          metadata?: Json | null
-          created_at?: string
-          updated_at?: string
-        }
-        Update: {
-          id?: number
-          user_id?: number
-          filename?: string
+          id?: string
+          user_id: string
           type?: string
-          result?: string
+          modality?: string
+          file_name: string
+          file_type: string
+          file_size: number
+          result?: Json | null
           confidence_score?: number
           detection_details?: Json | null
           metadata?: Json | null
+          error?: string | null
           created_at?: string
           updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          type?: string
+          modality?: string
+          file_name?: string
+          file_type?: string
+          file_size?: number
+          result?: Json | null
+          confidence_score?: number
+          detection_details?: Json | null
+          metadata?: Json | null
+          error?: string | null
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+      }
+      chat_conversations: {
+        Row: {
+          id: string
+          user_id: string
+          title: string
+          created_at: string
+          updated_at: string
+          deleted_at: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          title: string
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          title?: string
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+      }
+      chat_messages: {
+        Row: {
+          id: string
+          conversation_id: string
+          role: string
+          content: string
+          created_at: string
+          updated_at: string
+          deleted_at: string | null
+        }
+        Insert: {
+          id?: string
+          conversation_id: string
+          role: string
+          content: string
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          conversation_id?: string
+          role?: string
+          content?: string
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+      }
+      notifications: {
+        Row: {
+          id: string
+          user_id: string
+          type: string
+          title: string
+          message: string
+          is_read: boolean
+          created_at: string
+          updated_at: string
+          deleted_at: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          type: string
+          title: string
+          message: string
+          is_read?: boolean
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          type?: string
+          title?: string
+          message?: string
+          is_read?: boolean
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
         }
       }
       user_preferences: {
         Row: {
-          id: number
-          user_id: number
+          id: string
+          user_id: string
           theme: string
           language: string
           confidence_threshold: number
           enable_notifications: boolean
           auto_analyze: boolean
           sensitivity_level: string
+          chat_model: string | null
+          created_at: string
+          updated_at: string
+          deleted_at: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          theme?: string
+          language?: string
+          confidence_threshold?: number
+          enable_notifications?: boolean
+          auto_analyze?: boolean
+          sensitivity_level?: string
+          chat_model?: string | null
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          theme?: string
+          language?: string
+          confidence_threshold?: number
+          enable_notifications?: boolean
+          auto_analyze?: boolean
+          sensitivity_level?: string
+          chat_model?: string | null
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+      }
+      api_keys: {
+        Row: {
+          id: string
+          user_id: string
+          key_hash: string
+          name: string
+          expires_at: string | null
+          rate_limit_per_minute: number
+          last_used_at: string | null
+          last_used_ip: string | null
+          created_at: string
+          updated_at: string
+          deleted_at: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          key_hash: string
+          name?: string
+          expires_at?: string | null
+          rate_limit_per_minute?: number
+          last_used_at?: string | null
+          last_used_ip?: string | null
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          key_hash?: string
+          name?: string
+          expires_at?: string | null
+          rate_limit_per_minute?: number
+          last_used_at?: string | null
+          last_used_ip?: string | null
+          created_at?: string
+          updated_at?: string
+          deleted_at?: string | null
+        }
+      }
+      login_attempts: {
+        Row: {
+          id: string
+          email: string
+          ip_address: string
+          user_agent: string | null
+          success: boolean
+          error_message: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          email: string
+          ip_address: string
+          user_agent?: string | null
+          success: boolean
+          error_message?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          email?: string
+          ip_address?: string
+          user_agent?: string | null
+          success?: boolean
+          error_message?: string | null
+          created_at?: string
+        }
+      }
+      auth_sessions: {
+        Row: {
+          id: string
+          user_id: string
+          refresh_token_hash: string
+          ip_address: string
+          user_agent: string | null
+          expires_at: string
+          created_at: string
+          is_active: boolean
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          refresh_token_hash: string
+          ip_address: string
+          user_agent?: string | null
+          expires_at: string
+          created_at?: string
+          is_active?: boolean
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          refresh_token_hash?: string
+          ip_address?: string
+          user_agent?: string | null
+          expires_at?: string
+          created_at?: string
+          is_active?: boolean
+        }
+      }
+      password_reset_tokens: {
+        Row: {
+          id: string
+          token_hash: string
+          email: string
+          expires_at: string
+          used_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          token_hash: string
+          email: string
+          expires_at: string
+          used_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          token_hash?: string
+          email?: string
+          expires_at?: string
+          used_at?: string | null
+          created_at?: string
+        }
+      }
+      settings: {
+        Row: {
+          key: string
+          value: string
           created_at: string
           updated_at: string
         }
         Insert: {
-          id?: number
-          user_id: number
-          theme?: string
-          language?: string
-          confidence_threshold?: number
-          enable_notifications?: boolean
-          auto_analyze?: boolean
-          sensitivity_level?: string
+          key: string
+          value: string
           created_at?: string
           updated_at?: string
         }
         Update: {
-          id?: number
-          user_id?: number
-          theme?: string
-          language?: string
-          confidence_threshold?: number
-          enable_notifications?: boolean
-          auto_analyze?: boolean
-          sensitivity_level?: string
+          key?: string
+          value?: string
           created_at?: string
           updated_at?: string
         }
       }
     }
     Views: {
-      [_ in never]: never
+      active_users: {
+        Row: {
+          id: string
+          username: string
+          email: string
+          full_name: string | null
+          avatar_url: string | null
+          role: string
+          last_login: string | null
+          created_at: string
+        }
+        Insert: never
+        Update: never
+        Delete: never
+      }
+      user_tasks_summary: {
+        Row: {
+          user_id: string
+          username: string
+          email: string
+          total_tasks: number
+          active_tasks: number
+          completed_tasks: number
+          failed_tasks: number
+          last_task_date: string | null
+        }
+        Insert: never
+        Update: never
+        Delete: never
+      }
     }
     Functions: {
       [_ in never]: never

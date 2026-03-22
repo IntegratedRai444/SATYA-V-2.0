@@ -1,6 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { healthRouter } from './health.routes';
+import healthRouter from './health';
 import analysisRouter from './analysis.routes';
+import analysisAsyncRoutes from './analysis-async.routes';
+import jobStatusRouter from './job-status.routes';
 import { dashboardRouter } from './dashboard.routes';
 import { historyRouter } from './history';
 import { chatRouter } from './chat';
@@ -14,6 +16,8 @@ import { requireAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 import { websocketRouter } from './websocket';
 import multer from 'multer';
+import FormData from 'form-data';
+import axios from 'axios';
 
 interface ExtendedRequest extends Request {
   id?: string;
@@ -50,6 +54,93 @@ v2Router.use('/dashboard', requireAuth, dashboardRouter);
 // Test route without authentication
 v2Router.get('/test', (req: Request, res: Response) => {
   res.json({ message: 'Test route working', timestamp: new Date().toISOString() });
+});
+
+// Test analysis route without authentication for ML testing
+v2Router.post('/test-ml-analysis', upload.single('file'), async (req: Request, res: Response) => {
+  try {
+    console.log('🔍 ML Test upload request received:', {
+      headers: req.headers,
+      'content-type': req.headers['content-type'],
+      'content-length': req.headers['content-length'],
+      file: req.file ? {
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size
+      } : 'missing'
+    });
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        error: 'No file provided'
+      });
+    }
+
+    // Validate file type
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(req.file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid file type',
+        details: {
+          providedType: req.file.mimetype,
+          allowedTypes
+        }
+      });
+    }
+
+    console.log('✅ ML Test file validation passed, forwarding to Python service');
+
+    // Forward to Python ML service
+    const formData = new FormData();
+    formData.append('file', req.file.buffer, {
+      filename: req.file.originalname,
+      contentType: req.file.mimetype,
+    });
+    formData.append('job_id', 'test-ml-' + Date.now());
+    formData.append('user_id', 'test-user');
+
+    try {
+      const pythonResponse = await axios.post(
+        'http://localhost:8000/api/v2/analysis/unified/image',
+        formData,
+        {
+          headers: {
+            ...formData.getHeaders(),
+            'x-user-id': 'test-user',
+            'x-request-id': 'test-ml-' + Date.now(),
+          },
+          timeout: 60000,
+        }
+      );
+
+      console.log('✅ Python ML service response:', {
+        status: pythonResponse.status,
+        hasData: !!pythonResponse.data
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'ML analysis completed',
+        data: pythonResponse.data
+      });
+    } catch (pythonError) {
+      console.error('❌ Python ML service error:', pythonError);
+      res.status(503).json({
+        success: false,
+        error: 'ML service unavailable',
+        details: pythonError instanceof Error ? pythonError.message : 'Unknown error'
+      });
+    }
+  } catch (error) {
+    console.error('ML Test upload error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'ML test failed',
+      details: error instanceof Error ? error.message : 'Unknown error'
+    });
+  }
 });
 
 // Simple test endpoint without multer
@@ -174,6 +265,8 @@ v2Router.use('/history', requireAuth, historyRouter);
 
 // Analysis routes (PROTECTED)
 v2Router.use('/analysis', requireAuth, analysisRouter);
+v2Router.use('/analyze', requireAuth, analysisAsyncRoutes);
+v2Router.use('/job', requireAuth, jobStatusRouter);
 
 // Chat routes (PROTECTED)
 v2Router.use('/chat', requireAuth, chatRouter);

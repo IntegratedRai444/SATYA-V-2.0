@@ -7,8 +7,13 @@ import { setInterval } from 'timers';
 import webSocketManager from './services/websocket-manager';
 import { routes } from './routes';
 
+// Redis + BullMQ imports
+import { redisConnection } from './lib/redis';
+import { deepfakeQueue } from './queue/deepfake-queue';
+import { deepfakeWorker } from './worker/deepfake-worker';
+
 import { createRequestLogger } from './config/logger';
-import { systemRouter } from './routes/system-health';
+import healthRouter from './routes/health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import { migrateJsonbResults } from './scripts/fixJsonbResults';
 import globalErrorHandlers from './config/global-error-handlers';
@@ -96,6 +101,23 @@ if (process.env.NODE_ENV !== 'production') {
   console.log('🛠️ Development mode enabled - Optimizing Supabase authentication');
 }
 
+// Initialize Redis + BullMQ
+const initializeRedisAndQueue = async () => {
+  try {
+    await redisConnection.getInstance();
+    console.log('✅ Redis connection initialized');
+    
+    deepfakeQueue.getInstance();
+    console.log('✅ Deepfake queue initialized');
+    
+    deepfakeWorker.getInstance();
+    console.log('✅ Deepfake worker initialized');
+  } catch (error) {
+    console.error('❌ Failed to initialize Redis/Queue:', error);
+    throw error;
+  }
+};
+
 // Body parsing middleware
 app.use(cookieParser());
 app.use(express.json({ limit: '50mb' }));
@@ -103,6 +125,30 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Input sanitization middleware
 app.use(sanitizeInput);
+
+// Performance monitoring middleware
+app.use((req: Request, res: Response, next) => {
+  const start = Date.now();
+  
+  // Add response time header
+  res.on('finish', () => {
+    const duration = Date.now() - start;
+    res.setHeader('x-response-time', `${duration}ms`);
+    
+    // Log slow requests
+    if (duration > 1000) {
+      logger.warn('[SLOW_REQUEST]', {
+        method: req.method,
+        path: req.path,
+        duration: `${duration}ms`,
+        statusCode: res.statusCode,
+        userAgent: req.headers['user-agent']
+      });
+    }
+  });
+  
+  next();
+});
 
 // Request logging middleware (SECURITY: Disabled in production)
 if (process.env.NODE_ENV === 'development') {
@@ -120,6 +166,38 @@ if (process.env.NODE_ENV === 'development') {
 
 app.use(createRequestLogger());
 
+// Security headers middleware
+app.use((req: Request, res: Response, next) => {
+  // Prevent clickjacking
+  res.setHeader('X-Frame-Options', 'DENY');
+  
+  // Prevent MIME type sniffing
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  
+  // Enable XSS protection
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  
+  // Force HTTPS in production
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  
+  // Content Security Policy
+  res.setHeader('Content-Security-Policy', 
+    "default-src 'self'; " +
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
+    "style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob:; " +
+    "font-src 'self'; " +
+    "connect-src 'self' ws: wss:;"
+  );
+  
+  // Referrer policy
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  
+  next();
+});
+
 // CORS middleware with credentials support (SECURITY: Production-safe)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -129,9 +207,11 @@ app.use((req, res, next) => {
         'http://localhost:3000',
         'http://localhost:5173',
         'http://localhost:5174',
+        'http://localhost:5175',
         'http://127.0.0.1:3000',
         'http://127.0.0.1:5173',
-        'http://127.0.0.1:5174'
+        'http://127.0.0.1:5174',
+        'http://127.0.0.1:5175'
       ];
   
   if (origin && allowedOrigins.includes(origin)) {
@@ -161,7 +241,7 @@ app.get('/health', (req: Request, res: Response) => {
 
 // API routes are handled by the router
 app.use('/api/v2', routes);
-app.use('/system', systemRouter);
+app.use('/system', healthRouter);
 
 // Error handling middleware (SECURITY: Limited information exposure)
 app.use((err: Error, req: Request, res: Response) => {
@@ -215,6 +295,10 @@ httpServer.listen(Number(port), '0.0.0.0', async () => {
   await reconcileStaleJobs();
   console.log('✅ Job reconciliation completed');
   
+  // Initialize Redis + BullMQ
+  await initializeRedisAndQueue();
+  console.log('✅ Redis + BullMQ initialization completed');
+  
   // Initialize WebSocket manager
   webSocketManager.initialize(httpServer);
   console.log('WebSocket server initialized');
@@ -233,6 +317,19 @@ function gracefulShutdown(signal: string) {
       // Shutdown WebSocket manager
       console.log('🔌 Shutting down WebSocket manager...');
       webSocketManager.shutdown();
+      
+      // Shutdown Redis + BullMQ
+      console.log('🔌 Shutting down Redis + BullMQ...');
+      try {
+        await Promise.all([
+          deepfakeWorker.close(),
+          deepfakeQueue.close(),
+          redisConnection.close(),
+        ]);
+        console.log('✅ Redis + BullMQ shutdown completed');
+      } catch (error) {
+        console.error('❌ Error shutting down Redis + BullMQ:', error);
+      }
       
       console.log('✅ Graceful shutdown completed');
       process.exit(0);
