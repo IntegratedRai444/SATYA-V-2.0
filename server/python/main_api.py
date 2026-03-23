@@ -47,36 +47,21 @@ logger = logging.getLogger(__name__)
 logger.info("⚠️ Skipping startup validation (startup_validator module not found)")
 logger.info("⚠️ Continuing in development mode")
 
-# CRITICAL FIX: Disable CUDA completely before any imports
+# GPU Configuration: Enable CUDA when available
 import os
 import sys
 
-# Disable CUDA at the lowest level
-os.environ['CUDA_VISIBLE_DEVICES'] = ''
-os.environ['TORCH_DISABLE_CUDA'] = '1'
-os.environ['CUDA_MODULE_LOADING'] = 'DISABLED'
-os.environ['FORCE_CPU'] = 'true'
-
-# Monkey patch CUDA detection before importing torch
-class _CudaDisabler:
-    def __bool__(self):
-        return False
-    def __call__(self):
-        return False
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: False
-
-# Add to sys.modules to prevent CUDA loading
-sys.modules['torch.cuda'] = type('MockModule', (), {
-    'is_available': lambda: False,
-    'device_count': lambda: 0,
-    'current_device': lambda: -1,
-    'empty_cache': lambda: None,
-    'synchronize': lambda: None,
-})()
-
-# CRITICAL FIX: Skip torch import at startup to avoid _C error
-torch = None
+# Only disable CUDA if explicitly forced
+if os.environ.get('FORCE_CPU', 'false').lower() == 'true':
+    os.environ['CUDA_VISIBLE_DEVICES'] = ''
+    os.environ['TORCH_DISABLE_CUDA'] = '1'
+    os.environ['CUDA_MODULE_LOADING'] = 'DISABLED'
+else:
+    # Enable CUDA by default
+    os.environ.pop('CUDA_VISIBLE_DEVICES', None)
+    os.environ.pop('TORCH_DISABLE_CUDA', None)
+    os.environ.pop('CUDA_MODULE_LOADING', None)
+    os.environ.pop('FORCE_CPU', None)
 TORCH_AVAILABLE = False
 
 def import_torch_safely():
@@ -1608,7 +1593,11 @@ async def analyze_video_unified(
     Returns:
         Standardized analysis result
     """
-
+    # Video processing safety limits
+    MAX_VIDEO_SIZE_MB = 500  # 500MB max
+    MAX_VIDEO_DURATION_SECONDS = 300  # 5 minutes max
+    DEFAULT_FRAME_ANALYSIS = 10  # Default to 10 frames for safety
+    
     # Apply timeout wrapper (10 minutes for video analysis)
     return await timeout_wrapper(_analyze_video_internal, file, analyze_frames, timeout=600)
 
@@ -1620,6 +1609,30 @@ async def _analyze_video_internal(
     """
     Internal video analysis with timeout wrapper.
     """
+    # Video processing safety limits
+    MAX_VIDEO_SIZE_MB = 500  # 500MB max
+    MAX_VIDEO_DURATION_SECONDS = 300  # 5 minutes max
+    DEFAULT_FRAME_ANALYSIS = 10  # Default to 10 frames for safety
+    
+    try:
+        # Read and validate file
+        contents = await file.read()
+        if not contents or len(contents) < 100:
+            raise ValueError("Invalid file")
+        
+        # Check file size limit
+        file_size_mb = len(contents) / (1024 * 1024)
+        if file_size_mb > MAX_VIDEO_SIZE_MB:
+            raise ValueError(f"Video file too large. Maximum size is {MAX_VIDEO_SIZE_MB}MB")
+        
+        # Set default frame analysis limit for safety
+        if analyze_frames is None:
+            analyze_frames = DEFAULT_FRAME_ANALYSIS
+        elif analyze_frames > 50:  # Cap at 50 frames for performance
+            analyze_frames = 50
+            logger.warning(f"Limiting frame analysis to {analyze_frames} for performance")
+        
+        logger.info(f"Processing video with safety limits: {file_size_mb:.1f}MB, {analyze_frames} frames")
 
     # Check unified detector availability, fallback to SentinelAgent if not available
     if not UNIFIED_DETECTOR_AVAILABLE or not hasattr(app.state, 'unified_detector') or app.state.unified_detector is None:

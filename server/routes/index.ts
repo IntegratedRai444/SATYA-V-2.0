@@ -2,7 +2,6 @@ import { Router, Request, Response, NextFunction } from 'express';
 import healthRouter from './health';
 import analysisRouter from './analysis.routes';
 import analysisAsyncRoutes from './analysis-async.routes';
-import jobStatusRouter from './job-status.routes';
 import { dashboardRouter } from './dashboard.routes';
 import { historyRouter } from './history';
 import { chatRouter } from './chat';
@@ -44,6 +43,9 @@ router.use('/health', healthRouter);
 
 // API v2 Routes
 const v2Router = Router();
+
+// Health routes (PUBLIC)
+v2Router.use('/health', healthRouter);
 
 // Auth routes (PUBLIC - for login, register, etc.)
 v2Router.use('/auth', authRouter);

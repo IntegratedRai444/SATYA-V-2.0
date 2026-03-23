@@ -47,10 +47,14 @@ def _import_torch():
         from torchvision import models as torchvision_models, transforms as torchvision_transforms
         from PIL import Image
         
-        # Force CPU mode
-        torch.cuda.is_available = lambda: False
-        torch.cuda.device_count = lambda: 0
-        torch.cuda.current_device = lambda: -1
+        # Enable CUDA when available
+        if torch.cuda.is_available():
+            # Enable cuDNN benchmark for better performance
+            torch.backends.cudnn.benchmark = True
+            torch.backends.cudnn.deterministic = False
+            logger.info(f"✅ CUDA enabled with {torch.cuda.device_count()} device(s)")
+        else:
+            logger.info("⚠️ CUDA not available, using CPU")
         
     except ImportError as e:
         logger.error(f"Failed to import torch: {e}")
@@ -162,14 +166,16 @@ class ModelSafetyFlags:
             return max(0.0, raw_confidence - self.confidence_penalty)
         return raw_confidence
 
-# Constants - CRITICAL FIX: Correct path to models directory + CPU-only mode
-MODEL_DIR = Path(__file__).resolve().parent.parent.parent / "models"  # Fixed: points to E:\SATYA-V-2.0\models
-DEFAULT_DEVICE = "cpu"  # CRITICAL FIX: Force CPU-only mode to avoid CUDA library issues
+# Constants - Enable GPU when available
+MODEL_DIR = Path(__file__).resolve().parent.parent.parent / "models"
+DEFAULT_DEVICE = None  # Will auto-detect CUDA or use CPU
 
-# CRITICAL FIX: Force CPU mode before any PyTorch operations
-import os
-os.environ['CUDA_VISIBLE_DEVICES'] = ''
-os.environ['FORCE_CPU'] = 'true'
+# GPU Configuration: Only disable if explicitly forced
+if os.environ.get('FORCE_CPU', 'false').lower() == 'true':
+    os.environ['CUDA_VISIBLE_DEVICES'] = ''
+else:
+    os.environ.pop('CUDA_VISIBLE_DEVICES', None)
+os.environ.pop('FORCE_CPU', None)
 
 # HuggingFace fallback models
 HUGGINGFACE_FALLBACKS = {
@@ -276,12 +282,12 @@ class DeepfakeClassifier:
         )
 
     def _get_safe_device(self) -> str:
-        """Get device with robust CUDA DLL error handling"""
-        # CRITICAL FIX: Use existing torch import and force CPU mode
-        if not TORCH_AVAILABLE or torch is None:
+        """Get device with CUDA support when available"""
+        if torch is None:
             return "cpu"
-        
-        # CRITICAL FIX: Force CPU-only mode to avoid CUDA issues
+            
+        if torch.cuda.is_available():
+            return "cuda"
         return "cpu"
         
         # Original CUDA checking code (disabled):

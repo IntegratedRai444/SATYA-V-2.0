@@ -7,6 +7,16 @@ __pycache__/
 *.pyd
 .pytest_cache/
 
+# Python virtual environments (all paths)
+server/python/venv*/
+server/python/env/
+server/python/.env/
+server/python/venv_*/
+**/venv_311/
+**/venv/
+**/env/
+**/site-packages/
+
 # Node
 node_modules/
 dist/

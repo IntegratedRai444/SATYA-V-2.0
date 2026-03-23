@@ -7,6 +7,7 @@ import { analysisQueue } from '../queues/analysisQueue';
 import { randomUUID } from 'crypto';
 import { AuthenticatedRequest } from '../types/auth';
 import { requireAuth } from '../middleware/auth.middleware';
+import { getRedisHealthStatus } from '../lib/redis-health';
 import { requestIdMiddleware } from '../middleware/request-id';
 import { analysisRateLimit } from '../middleware/rate-limiter';
 import { logger } from '../config/logger';
@@ -136,6 +137,17 @@ router.post('/analyze', requireAuth, upload.single('file'), async (req: Request,
   const userId = (req as AuthenticatedRequest).user?.id;
 
   try {
+    // Check Redis availability before proceeding
+    const redisHealth = getRedisHealthStatus();
+    if (!redisHealth.available) {
+      return res.status(503).json({
+        success: false,
+        error: 'Analysis service temporarily unavailable',
+        code: 'REDIS_UNAVAILABLE',
+        requestId: correlationId,
+      });
+    }
+
     // Validate authentication
     if (!userId) {
       return res.status(401).json({
@@ -231,7 +243,17 @@ router.post('/analyze', requireAuth, upload.single('file'), async (req: Request,
       });
     }
 
-    // Step 4: Add job to queue
+    // Step 4: Add job to queue (only if Redis is available)
+    const queueHealth = getRedisHealthStatus();
+    if (!queueHealth.available) {
+      return res.status(503).json({
+        success: false,
+        error: 'Analysis service temporarily unavailable - queue system down',
+        code: 'REDIS_UNAVAILABLE',
+        requestId: correlationId,
+      });
+    }
+
     const queueJob = await analysisQueue.add('analyze', {
       taskId,
       fileUrl,

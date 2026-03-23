@@ -1,303 +1,300 @@
 """
 Video Deepfake Detector - REAL ML MODELS ONLY
-Comprehensive video analysis using real frame-by-frame ML detection
+Frame-by-frame analysis using upgraded image detector
 """
 
 import logging
-import tempfile
+import os
 import time
-from pathlib import Path
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
-# CRITICAL FIX: Make torch import conditional to avoid CUDA issues
+# Import our upgraded image detector
 try:
-    import torch
-    TORCH_AVAILABLE = True
-except (ImportError, NameError) as e:
+    from image_detector import ImageDetector
+    IMAGE_DETECTOR_AVAILABLE = True
     logger = logging.getLogger(__name__)
-    logger.warning(f"PyTorch not available in video_detector: {e}")
-    torch = None
-    TORCH_AVAILABLE = False
-
-logger = logging.getLogger(__name__)
-
+    logger.info("✅ Upgraded image detector imported for video analysis")
+except ImportError as e:
+    logger = logging.getLogger(__name__)
+    logger.error(f"❌ Failed to import upgraded image detector: {e}")
+    IMAGE_DETECTOR_AVAILABLE = False
+    ImageDetector = None
 
 class VideoDetector:
     """
-    Video deepfake detector using ONLY real ML models:
-    1. Frame extraction using OpenCV
-    2. Frame-by-frame analysis using real image models
-    3. Temporal consistency analysis
+    Video deepfake detector using frame-by-frame ML analysis:
+    1. Extract frames using OpenCV
+    2. Sample frames (1 per second, max 20)
+    3. Run image detector on each frame
+    4. Aggregate results
     """
 
     def __init__(self, config: Optional[Dict] = None):
         """Initialize video detector with real ML models only."""
         self.config = config or self._default_config()
-        self.version = "2.0.0-PRODUCTION"
+        self.version = "2.0.0-REAL-ML"
         
-        # Import our real image detector
-        try:
-            from detector import EnhancedDeepfakeDetector
-            self.image_detector = EnhancedDeepfakeDetector()
-            logger.info("✅ Real image detector loaded for frame analysis")
-        except Exception as e:
-            logger.error(f"❌ Failed to load image detector: {e}")
-            raise Exception("❌ CRITICAL: Cannot initialize video detector without real image detector")
+        # Initialize image detector
+        if IMAGE_DETECTOR_AVAILABLE:
+            try:
+                self.image_detector = ImageDetector()
+                logger.info("✅ Real image detector loaded for frame analysis")
+            except Exception as e:
+                logger.error(f"❌ Failed to initialize image detector: {e}")
+                self.image_detector = None
+        else:
+            logger.error("❌ Image detector not available - video analysis will be limited")
+            self.image_detector = None
         
         logger.info("✅ Video Detector initialized with REAL ML MODELS ONLY")
 
     def _default_config(self) -> Dict[str, Any]:
         """Default configuration for video analysis."""
         return {
-            "max_frames": 30,  # Analyze up to 30 frames
+            "max_frames": 20,  # Analyze up to 20 frames
             "frame_interval": 1.0,  # Extract every 1 second
             "min_face_size": 50,  # Minimum face size in pixels
             "confidence_threshold": 0.7,
-            "temporal_window": 5,  # Analyze temporal consistency across 5 frames
+            "aggregation_method": "majority_vote",  # or "average_confidence"
         }
 
-    def analyze_video(self, video_buffer: bytes) -> Dict[str, Any]:
-        """
-        PRODUCTION: Analyze video using ONLY real ML models.
-        NO FALLBACKS, NO HEURISTICS, NO EXCEPTIONS.
-        """
-        start_time = time.time()
-        
-        try:
-            # Save video to temporary file
-            with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as tmp_file:
-                tmp_file.write(video_buffer)
-                tmp_file_path = tmp_file.name
-            
-            try:
-                # Extract frames
-                frames = self._extract_frames(tmp_file_path)
-                
-                if not frames:
-                    raise Exception("❌ PRODUCTION: No frames could be extracted from video")
-                
-                logger.info(f"✅ Extracted {len(frames)} frames from video")
-                
-                # PRODUCTION: Analyze each frame with real ML models only
-                frame_results = []
-                for i, frame in enumerate(frames):
-                    try:
-                        # Convert frame to bytes for image detector
-                        _, buffer = cv2.imencode('.jpg', frame)
-                        frame_bytes = buffer.tobytes()
-                        
-                        # PRODUCTION: Analyze with real ML models only
-                        result = self.image_detector.analyze_image(frame_bytes)
-                        
-                        if result.get("status") == "success":
-                            frame_results.append({
-                                "frame_number": i,
-                                "timestamp": i * self.config["frame_interval"],
-                                "prediction": result.get("prediction"),
-                                "confidence": result.get("confidence"),
-                                "model_used": result.get("model_used"),
-                            })
-                        else:
-                            logger.warning(f"Frame {i} analysis failed: {result.get('message')}")
-                            # PRODUCTION: Continue with other frames but log failure
-                            
-                    except Exception as e:
-                        logger.error(f"❌ Frame {i} analysis failed: {e}")
-                        # PRODUCTION: Continue with other frames - don't fail completely
-                
-                if not frame_results:
-                    raise Exception("❌ PRODUCTION: No frames could be analyzed with real ML models")
-                
-                # Aggregate results
-                aggregated_result = self._aggregate_frame_results(frame_results)
-                
-                # PRODUCTION: Standardize output format
-                processing_time = time.time() - start_time
-                aggregated_result.update({
-                    "status": "success",
-                    "prediction": aggregated_result.get("prediction", "unknown"),
-                    "confidence": aggregated_result.get("confidence", 0.0),
-                    "model_used": f"frame_analysis_{len(frame_results)}_frames",
-                    "verified": True,
-                    "analysis_date": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "technical_details": {
-                        "detector_version": self.version,
-                        "total_frames_extracted": len(frames),
-                        "frames_analyzed": len(frame_results),
-                        "frame_interval": self.config["frame_interval"],
-                        "processing_time_seconds": processing_time,
-                        "analysis_method": "real_ml_frame_analysis",
-                    },
-                })
-                
-                logger.info(f"✅ PRODUCTION: Video analysis completed in {processing_time:.2f}s")
-                return aggregated_result
-                
-            finally:
-                # Clean up temporary file
-                Path(tmp_file_path).unlink(missing_ok=True)
-                
-        except Exception as e:
-            logger.error(f"❌ PRODUCTION: Video analysis failed: {e}")
-            # PRODUCTION: Never return fake results - always fail loud
-            return {
-                "status": "error",
-                "message": f"Real video deepfake analysis failed: {str(e)}",
-                "verified": False,
-                "error_code": "REAL_VIDEO_ANALYSIS_FAILED"
-            }
-
-    def _extract_frames(self, video_path: str) -> List[np.ndarray]:
-        """Extract frames from video using OpenCV."""
+    def _extract_frames(self, video_path: str) -> List[Tuple[np.ndarray, float]]:
+        """Extract frames from video using OpenCV"""
         frames = []
         
         try:
-            # Open video
             cap = cv2.VideoCapture(video_path)
-            
             if not cap.isOpened():
-                raise Exception(f"Cannot open video file: {video_path}")
+                raise RuntimeError(f"Failed to open video: {video_path}")
             
-            # Get video properties
             fps = cap.get(cv2.CAP_PROP_FPS)
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            duration = total_frames / fps if fps > 0 else 0
             
-            logger.info(f"Video properties: {fps} FPS, {total_frames} total frames")
+            logger.info(f"Video info: {total_frames} frames, {fps:.2f} FPS, {duration:.2f}s duration")
             
-            # Calculate frame interval
-            frame_interval = int(fps * self.config["frame_interval"])
-            if frame_interval < 1:
-                frame_interval = 1
-            
-            # Extract frames
             frame_count = 0
             extracted_count = 0
             
-            while True:
+            while cap.isOpened() and extracted_count < self.config["max_frames"]:
                 ret, frame = cap.read()
                 if not ret:
                     break
                 
-                # Extract frames at specified interval
-                if frame_count % frame_interval == 0:
-                    # Convert BGR to RGB for consistency
+                # Sample frames based on interval
+                timestamp = frame_count / fps
+                if frame_count == 0 or timestamp - (frames[-1][1] if frames else 0) >= self.config["frame_interval"]:
+                    # Convert BGR to RGB
                     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    frames.append(frame_rgb)
+                    frames.append((frame_rgb, timestamp))
                     extracted_count += 1
-                    
-                    # Stop if we've reached max frames
-                    if extracted_count >= self.config["max_frames"]:
-                        break
                 
                 frame_count += 1
             
             cap.release()
-            
-            if not frames:
-                raise Exception("No frames extracted from video")
-            
+            logger.info(f"Extracted {len(frames)} frames for analysis")
             return frames
             
         except Exception as e:
-            logger.error(f"❌ Frame extraction failed: {e}")
-            raise Exception(f"❌ CRITICAL: Failed to extract frames: {e}")
+            logger.error(f"Frame extraction failed: {e}")
+            return []
 
-    def _aggregate_frame_results(self, frame_results: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """PRODUCTION: Aggregate results from frame analysis using real model outputs only."""
+    def _analyze_frames_batch(self, frames: List[np.ndarray]) -> List[Dict[str, Any]]:
+        """Analyze multiple frames in batches for better performance"""
+        if not frames:
+            return []
+        
+        results = []
+        
+        # Process frames in batches to optimize GPU usage
+        batch_size = 4  # Process 4 frames at a time
+        for i in range(0, len(frames), batch_size):
+            batch_frames = frames[i:i + batch_size]
+            
+            for j, frame in enumerate(batch_frames):
+                frame_num = i + j
+                try:
+                    # Convert frame to bytes for image detector
+                    _, buffer = cv2.imencode('.jpg', frame)
+                    frame_bytes = buffer.tobytes()
+                    
+                    # Analyze with real ML models only
+                    result = self.image_detector.analyze(frame_bytes)
+                    
+                    if result.get("success", True):
+                        ml_analysis = result.get("ml_analysis", {})
+                        frame_result = {
+                            'frame_number': frame_num,
+                            'prediction': ml_analysis.get('prediction', 'inconclusive'),
+                            'confidence': ml_analysis.get('confidence', 0.0),
+                            'source': ml_analysis.get('source', 'fallback'),
+                            'processing_time': ml_analysis.get('processing_time', 0.0)
+                        }
+                        results.append(frame_result)
+                        logger.debug(f"Frame {frame_num}: {frame_result['prediction']} ({frame_result['confidence']:.3f})")
+                    else:
+                        logger.warning(f"Frame {frame_num} analysis failed")
+                        
+                except Exception as e:
+                    logger.error(f"Frame {frame_num} processing error: {e}")
+                    results.append({
+                        'frame_number': frame_num,
+                        'prediction': 'inconclusive',
+                        'confidence': 0.0,
+                        'source': 'fallback',
+                        'error': str(e)
+                    })
+        
+        return results
+
+    def _aggregate_results(self, frame_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Aggregate frame results using weighted confidence and majority vote"""
         if not frame_results:
-            raise Exception("No frame results to aggregate")
+            return {
+                'prediction': 'inconclusive',
+                'confidence': 0.0,
+                'source': 'fallback',
+                'error': 'No frames analyzed'
+            }
         
-        # Calculate statistics from real model predictions
-        real_frames = sum(1 for r in frame_results if r.get("prediction") == "real")
-        fake_frames = sum(1 for r in frame_results if r.get("prediction") == "fake")
+        # Extract valid results (non-fallback)
+        valid_results = [r for r in frame_results if r.get('source') == 'ml']
         
-        total_frames = len(frame_results)
+        if not valid_results:
+            # All frames failed - use fallback
+            all_predictions = [r['prediction'] for r in frame_results]
+            all_confidences = [r['confidence'] for r in frame_results]
+            
+            from collections import Counter
+            prediction_counts = Counter(all_predictions)
+            majority_prediction = prediction_counts.most_common(1)[0][0]
+            avg_confidence = np.mean(all_confidences)
+            
+            return {
+                'prediction': majority_prediction,
+                'confidence': min(0.6, avg_confidence),  # Cap fallback confidence
+                'source': 'fallback',
+                'details': {
+                    'frames_analyzed': len(frame_results),
+                    'valid_frames': 0,
+                    'prediction_distribution': dict(prediction_counts),
+                    'average_confidence': avg_confidence,
+                    'confidence_variance': np.var(all_confidences) if len(all_confidences) > 1 else 0.0
+                }
+            }
         
-        # Calculate probabilities from real model confidences
-        avg_confidence = sum(r.get("confidence", 0) for r in frame_results) / total_frames
-        fake_ratio = fake_frames / total_frames
+        # Extract predictions and confidences from valid results
+        predictions = [r['prediction'] for r in valid_results]
+        confidences = [r['confidence'] for r in valid_results]
         
-        # Temporal consistency - check for sudden changes
-        temporal_consistency = self._calculate_temporal_consistency(frame_results)
-        
-        # PRODUCTION: Determine authenticity based on real model outputs only
-        if fake_ratio > 0.7 or (fake_ratio > 0.5 and temporal_consistency < 0.5):
-            prediction = "fake"
-            confidence = fake_ratio
-        elif real_frames > 0.8 and temporal_consistency > 0.8:
-            prediction = "real"
-            confidence = real_frames / total_frames
+        # Weighted confidence (higher confidence gets more weight)
+        if confidences:
+            weights = np.array(confidences) / np.sum(confidences)
+            weighted_confidence = np.sum(np.array(confidences) * weights)
         else:
-            prediction = "uncertain"
-            confidence = max(avg_confidence, 0.5)
+            weighted_confidence = 0.0
+        
+        # Majority vote with confidence weighting
+        from collections import Counter
+        prediction_counts = Counter(predictions)
+        majority_prediction = prediction_counts.most_common(1)[0][0]
+        
+        # Calculate confidence metrics
+        avg_confidence = np.mean(confidences)
+        confidence_variance = np.var(confidences) if len(confidences) > 1 else 0.0
+        
+        # Determine reliability based on confidence variance
+        reliability = "high" if confidence_variance < 0.05 else "medium" if confidence_variance < 0.15 else "low"
+        
+        # Final confidence (weighted average)
+        final_confidence = weighted_confidence if weighted_confidence > 0 else avg_confidence
         
         return {
-            "prediction": prediction,
-            "confidence": confidence,
-            "detailed_analysis": {
-                "frame_analysis": {
-                    "total_frames_analyzed": total_frames,
-                    "real_frames": real_frames,
-                    "fake_frames": fake_frames,
-                    "authenticity_ratio": real_frames / total_frames,
-                },
-                "probabilities": {
-                    "average_confidence": avg_confidence,
-                    "fake_ratio": fake_ratio,
-                },
-                "temporal_analysis": {
-                    "consistency_score": temporal_consistency,
-                    "stable_frames": sum(1 for r in frame_results if r.get("confidence", 0) > 0.6),
-                },
-                "analysis_method": "real_ml_frame_analysis"
+            'prediction': majority_prediction,
+            'confidence': final_confidence,
+            'source': 'ml',
+            'reliability': reliability,
+            'details': {
+                'frames_analyzed': len(frame_results),
+                'valid_frames': len(valid_results),
+                'prediction_distribution': dict(prediction_counts),
+                'average_confidence': avg_confidence,
+                'weighted_confidence': weighted_confidence,
+                'confidence_variance': confidence_variance,
+                'source_distribution': Counter(r['source'] for r in frame_results)
             }
         }
 
-    def _calculate_temporal_consistency(self, frame_results: List[Dict[str, Any]]) -> float:
-        """Calculate temporal consistency across frames."""
-        if len(frame_results) < 2:
-            return 1.0
+    def detect(self, video_path: str) -> Dict[str, Any]:
+        """
+        Main video detection method
         
-        # Calculate consistency of authenticity predictions
-        authenticities = [r.get("authenticity", "UNCERTAIN") for r in frame_results]
+        Args:
+            video_path: Path to video file
+            
+        Returns:
+            Standardized detection result
+        """
+        start_time = time.time()
         
-        # Count changes in authenticity
-        changes = 0
-        for i in range(1, len(authenticities)):
-            if authenticities[i] != authenticities[i-1]:
-                changes += 1
-        
-        # Consistency is higher when there are fewer changes
-        max_changes = len(authenticities) - 1
-        consistency = 1.0 - (changes / max_changes) if max_changes > 0 else 1.0
-        
-        # Also consider confidence stability
-        confidences = [r.get("confidence", 0) for r in frame_results]
-        if confidences:
-            confidence_std = np.std(confidences)
-            confidence_consistency = 1.0 - min(confidence_std / 100.0, 1.0)
-        else:
-            confidence_consistency = 0.0
-        
-        # Combine both consistencies
-        overall_consistency = (consistency + confidence_consistency) / 2.0
-        
-        return overall_consistency
-
-    def get_model_status(self) -> Dict[str, Any]:
-        """Get status of video detector models."""
         try:
-            image_detector_status = self.image_detector.get_model_status()
-        except:
-            image_detector_status = {"error": "Image detector not available"}
-        
-        return {
-            "detector_version": self.version,
-            "image_detector_status": image_detector_status,
-            "opencv_available": True,
-            "frame_extraction_capable": True,
-            "config": self.config,
-        }
+            if not os.path.exists(video_path):
+                raise FileNotFoundError(f"Video not found: {video_path}")
+            
+            logger.info(f"Analyzing video: {video_path}")
+            
+            # Extract frames
+            frames = self._extract_frames(video_path)
+            
+            if not frames:
+                raise RuntimeError("No frames extracted from video")
+            
+            # Analyze each frame
+            frame_results = []
+            for i, (frame, timestamp) in enumerate(frames):
+                logger.debug(f"Analyzing frame {i+1}/{len(frames)} at {timestamp:.2f}s")
+                result = self._analyze_frame(frame)
+                result['frame_number'] = i
+                result['timestamp'] = timestamp
+                frame_results.append(result)
+            
+            # Aggregate results
+            aggregated_result = self._aggregate_results(frame_results)
+            
+            # Add processing time and metadata
+            processing_time = time.time() - start_time
+            
+            final_result = {
+                'prediction': aggregated_result['prediction'],
+                'confidence': aggregated_result['confidence'],
+                'source': aggregated_result['source'],
+                'details': aggregated_result['details'],
+                'processing_time': processing_time,
+                'timestamp': datetime.utcnow().isoformat(),
+                'video_info': {
+                    'path': video_path,
+                    'frames_extracted': len(frames),
+                    'frames_analyzed': len(frame_results),
+                    'aggregation_method': self.config['aggregation_method']
+                },
+                'frame_results': frame_results[:5]  # Include first 5 frame results for debugging
+            }
+            
+            logger.info(f"Video analysis completed: {final_result['prediction']} ({final_result['confidence']:.3f}) in {processing_time:.2f}s")
+            
+            return final_result
+            
+        except Exception as e:
+            logger.error(f"Video detection failed: {e}")
+            return {
+                'prediction': 'inconclusive',
+                'confidence': 0.0,
+                'source': 'fallback',
+                'error': str(e),
+                'processing_time': time.time() - start_time,
+                'timestamp': datetime.utcnow().isoformat()
+            }

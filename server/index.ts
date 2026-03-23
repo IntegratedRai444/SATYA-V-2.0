@@ -11,11 +11,11 @@ import { routes } from './routes';
 import { redisConnection } from './lib/redis';
 import { deepfakeQueue } from './queue/deepfake-queue';
 import { deepfakeWorker } from './worker/deepfake-worker';
+import { checkRedisHealth, startRedisHealthMonitoring, getRedisHealthStatus } from './lib/redis-health';
 
 import { createRequestLogger } from './config/logger';
 import healthRouter from './routes/health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
-import { migrateJsonbResults } from './scripts/fixJsonbResults';
 import globalErrorHandlers from './config/global-error-handlers';
 import { sanitizeInput } from './middleware/validation';
 import { logger } from './config/logger';
@@ -101,9 +101,19 @@ if (process.env.NODE_ENV !== 'production') {
   console.log('🛠️ Development mode enabled - Optimizing Supabase authentication');
 }
 
-// Initialize Redis + BullMQ
+// Initialize Redis + BullMQ with health check
 const initializeRedisAndQueue = async () => {
   try {
+    // Check Redis health first
+    const redisHealth = await checkRedisHealth();
+    if (!redisHealth.available) {
+      logger.error('❌ Redis is not available - queue system disabled', {
+        error: redisHealth.error
+      });
+      // Continue without queue - analysis will be disabled
+      return { redisAvailable: false, error: redisHealth.error };
+    }
+
     await redisConnection.getInstance();
     console.log('✅ Redis connection initialized');
     
@@ -112,9 +122,11 @@ const initializeRedisAndQueue = async () => {
     
     deepfakeWorker.getInstance();
     console.log('✅ Deepfake worker initialized');
+    
+    return { redisAvailable: true };
   } catch (error) {
     console.error('❌ Failed to initialize Redis/Queue:', error);
-    throw error;
+    return { redisAvailable: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
 };
 
@@ -274,20 +286,107 @@ app.use((err: Error, req: Request, res: Response) => {
 // WebSocket endpoint implementation - handled by webSocketManager
 const httpServer = createServer(app);
 
+// System startup validation
+const validateSystemStartup = async () => {
+  console.log('🔍 Starting system startup validation...');
+  
+  const validationResults: Record<string, { status: string, error?: string }> = {};
+  
+  // 1. Check Redis availability
+  try {
+    const redisHealth = await checkRedisHealth();
+    validationResults.redis = {
+      status: redisHealth.available ? 'ok' : 'critical',
+      error: redisHealth.error
+    };
+    console.log(`Redis: ${validationResults.redis.status.toUpperCase()}`);
+  } catch (error) {
+    validationResults.redis = {
+      status: 'critical',
+      error: error instanceof Error ? error.message : 'Unknown error'
+    };
+    console.log('Redis: CRITICAL - Health check failed');
+  }
+  
+  // 2. Check Python service availability
+  try {
+    const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://localhost:8000';
+    const response = await axios.get(`${pythonServiceUrl}/health`, {
+      timeout: 3000,
+      headers: { 'User-Agent': 'SatyaAI-Startup-Check/1.0' }
+    });
+    
+    validationResults.python = {
+      status: response.status === 200 ? 'ok' : 'critical',
+      error: response.status !== 200 ? `HTTP ${response.status}` : undefined
+    };
+    console.log(`Python ML: ${validationResults.python.status.toUpperCase()}`);
+  } catch (error) {
+    validationResults.python = {
+      status: 'critical',
+      error: error instanceof Error ? error.message : 'Unknown error'
+    };
+    console.log('Python ML: CRITICAL - Health check failed');
+  }
+  
+  // 3. Check Database connection
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.from('tasks').select('id').limit(1);
+    
+    validationResults.database = {
+      status: error ? 'critical' : 'ok',
+      error: error?.message
+    };
+    console.log(`Database: ${validationResults.database.status.toUpperCase()}`);
+  } catch (error) {
+    validationResults.database = {
+      status: 'critical',
+      error: error instanceof Error ? error.message : 'Unknown error'
+    };
+    console.log('Database: CRITICAL - Connection test failed');
+  }
+  
+  // 4. Check environment variables
+  const requiredEnvVars = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'JWT_SECRET'];
+  const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
+  
+  validationResults.environment = {
+    status: missingEnvVars.length === 0 ? 'ok' : 'warning',
+    error: missingEnvVars.length > 0 ? `Missing: ${missingEnvVars.join(', ')}` : undefined
+  };
+  console.log(`Environment: ${validationResults.environment.status.toUpperCase()}`);
+  
+  // Overall system readiness
+  const allCritical = Object.values(validationResults).some(result => result.status === 'critical');
+  const hasWarnings = Object.values(validationResults).some(result => result.status === 'warning');
+  
+  if (allCritical) {
+    console.error('🚨 SYSTEM STARTUP VALIDATION FAILED - Critical services unavailable');
+    console.error('Validation Results:', validationResults);
+    return false;
+  } else if (hasWarnings) {
+    console.warn('⚠️ SYSTEM STARTUP VALIDATION COMPLETED WITH WARNINGS');
+    console.warn('Validation Results:', validationResults);
+    return true; // Allow startup with warnings
+  } else {
+    console.log('✅ SYSTEM STARTUP VALIDATION PASSED - All services healthy');
+    console.log('Validation Results:', validationResults);
+    return true;
+  }
+};
+
+// Start server with validation
 httpServer.listen(Number(port), '0.0.0.0', async () => {
-  console.log(`Server running on port ${port}`);
+  console.log(`Server starting on port ${port}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
   
-  // 🔥 JSONB CONSISTENCY FIX - One-time migration
-  if (process.env.RUN_JSONB_MIGRATION === 'true') {
-    console.log('🔧 Running JSONB consistency migration...');
-    try {
-      await migrateJsonbResults();
-      console.log('✅ JSONB migration completed');
-    } catch (error) {
-      console.error('❌ JSONB migration failed:', error);
-      console.log('⚠️  Continuing startup despite migration failure...');
-    }
+  // System startup validation
+  const systemReady = await validateSystemStartup();
+  
+  if (!systemReady) {
+    console.error('🚨 SERVER STARTUP FAILED - Critical services unavailable');
+    console.error('Continuing startup with degraded functionality...');
   }
   
   // 🔥 FIX 3 — Job Reconciliation on Server Boot
@@ -296,12 +395,19 @@ httpServer.listen(Number(port), '0.0.0.0', async () => {
   console.log('✅ Job reconciliation completed');
   
   // Initialize Redis + BullMQ
-  await initializeRedisAndQueue();
+  const redisStatus = await initializeRedisAndQueue();
   console.log('✅ Redis + BullMQ initialization completed');
+  
+  if (!redisStatus.redisAvailable) {
+    console.warn('⚠️ Analysis features will be disabled due to Redis unavailability');
+  }
   
   // Initialize WebSocket manager
   webSocketManager.initialize(httpServer);
   console.log('WebSocket server initialized');
+  
+  console.log(`Server running on port ${port}`);
+  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 });
 
 // 🔥 FIX 3 — Graceful shutdown handlers

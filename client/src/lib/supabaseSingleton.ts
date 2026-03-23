@@ -46,8 +46,8 @@ if (!supabaseUrl || !supabaseAnonKey) {
     url: !!supabaseUrl,
     key: !!supabaseAnonKey
   });
-  console.warn('⚠️ Running without Supabase connection - authentication will not work');
-  // Don't throw - allow degraded state
+  // FAIL FAST - No mock client allowed
+  throw new Error('Supabase not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY environment variables.');
 }
 
 // Validate Supabase URL format
@@ -182,16 +182,8 @@ if (supabaseUrl && supabaseAnonKey) {
     }
   }
 } else {
-  console.warn('⚠️ Creating mock Supabase client - authentication features disabled');
-  // Create a mock client that won't crash but won't work
-  supabaseClient = createClient<Database>('https://placeholder.supabase.co', 'placeholder-key', {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-      debug: false,
-    },
-  });
+  // FAIL FAST - No mock client allowed
+  throw new Error('Supabase not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY environment variables.');
 }
 
 // Store in global scope

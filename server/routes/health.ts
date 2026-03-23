@@ -6,6 +6,7 @@ import os from 'os';
 import { performance } from 'perf_hooks';
 import * as fs from 'fs';
 import * as path from 'path';
+import { getRedisHealthStatus } from '../lib/redis-health';
 
 const router = Router();
 
@@ -255,6 +256,129 @@ router.get('/health/live', (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     uptime_seconds: Math.floor((Date.now() - startupTime) / 1000)
   });
+});
+
+// Global health endpoint with all services
+router.get('/health/global', async (req: Request, res: Response) => {
+  const startTime = Date.now();
+  
+  try {
+    // Check all components
+    const components: Record<string, ComponentStatus> = {
+      ml_models: await checkMLModels(),
+      database: await checkDatabase(),
+      python_service: await checkPythonService(),
+      redis: await checkRedis(),
+      system: await checkSystemResources()
+    };
+    
+    // Determine overall status
+    const allHealthy = Object.values(components).every(
+      comp => comp.status === 'healthy'
+    );
+    const hasDegraded = Object.values(components).some(
+      comp => comp.status === 'degraded'
+    );
+    const hasCritical = Object.values(components).some(
+      comp => comp.status === 'critical' || comp.status === 'error'
+    );
+    
+    let overallStatus: string;
+    if (hasCritical) {
+      overallStatus = 'critical';
+    } else if (hasDegraded) {
+      overallStatus = 'degraded';
+    } else if (allHealthy) {
+      overallStatus = 'healthy';
+    } else {
+      overallStatus = 'partial';
+    }
+    
+    const response = {
+      status: overallStatus,
+      timestamp: new Date().toISOString(),
+      uptime_seconds: Math.floor((Date.now() - startupTime) / 1000),
+      components,
+      summary: {
+        healthy: Object.values(components).filter(c => c.status === 'healthy').length,
+        degraded: Object.values(components).filter(c => c.status === 'degraded').length,
+        critical: Object.values(components).filter(c => c.status === 'critical' || c.status === 'error').length,
+        total: Object.keys(components).length
+      }
+    };
+    
+    // Set HTTP status based on overall health
+    const statusCode = overallStatus === 'critical' ? 503 : 
+                      overallStatus === 'degraded' ? 200 : 200;
+    
+    res.status(statusCode).json(response);
+    
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      timestamp: new Date().toISOString(),
+      error: (error as Error).message
+    });
+  }
+});
+
+// Redis health check
+async function checkRedis(): Promise<ComponentStatus> {
+  try {
+    const redisHealth = getRedisHealthStatus();
+    
+    if (redisHealth.available) {
+      return {
+        status: 'healthy',
+        latency: redisHealth.latency ? `${redisHealth.latency}ms` : undefined
+      };
+    } else {
+      return {
+        status: 'unhealthy',
+        error: redisHealth.error || 'Unknown Redis error'
+      };
+    }
+  } catch (error) {
+    return {
+      status: 'error',
+      error: (error as Error).message
+    };
+  }
+}
+
+// Queue metrics endpoint
+router.get('/health/queue', async (req: Request, res: Response) => {
+  try {
+    const redisHealth = getRedisHealthStatus();
+    
+    if (!redisHealth.available) {
+      return res.status(503).json({
+        status: 'unavailable',
+        error: 'Redis not available for queue metrics',
+        timestamp: new Date().toISOString()
+      });
+    }
+    
+    // Try to get queue metrics (simplified version)
+    const metrics = {
+      status: 'available',
+      timestamp: new Date().toISOString(),
+      redis_health: {
+        available: redisHealth.available,
+        latency: redisHealth.latency ? `${redisHealth.latency}ms` : undefined
+      },
+      note: 'Queue metrics available - detailed metrics require BullMQ inspection'
+    };
+    
+    res.json(metrics);
+    
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      error: (error as Error).message,
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 export default router;

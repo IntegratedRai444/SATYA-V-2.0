@@ -230,23 +230,96 @@ async function callPythonMLService({ fileUrl, modality, jobId, onProgress }) {
     return result;
 
   } catch (error) {
-    if (error.code === 'ECONNREFUSED') {
-      throw new Error('Python ML service is not running or not accessible');
-    }
+    // Enhanced error handling with proper error codes
+    const errorCode = classifyError(error);
+    const errorMessage = formatErrorMessage(error, errorCode);
     
-    if (error.code === 'ECONNRESET') {
-      throw new Error('Connection to Python ML service was reset');
-    }
+    logger.error(`ML service communication failed`, {
+      jobId,
+      errorCode,
+      originalError: error.message,
+      errorDetails: getErrorDetails(error)
+    });
 
-    if (error.response) {
-      // Python service returned an error
-      const errorMessage = error.response.data?.message || error.response.statusText || 'Unknown error';
-      throw new Error(`Python ML service error: ${errorMessage}`);
-    }
-
-    // Network or other error
-    throw new Error(`Failed to communicate with Python ML service: ${error.message}`);
+    // Throw enhanced error with code
+    const enhancedError = new Error(errorMessage);
+    enhancedError.code = errorCode;
+    enhancedError.originalError = error;
+    throw enhancedError;
   }
+};
+
+// Error classification utility
+function classifyError(error) {
+  if (error.code === 'ECONNREFUSED') {
+    return 'ML_SERVICE_CONNECTION_REFUSED';
+  }
+  
+  if (error.code === 'ECONNRESET') {
+    return 'ML_SERVICE_CONNECTION_RESET';
+  }
+  
+  if (error.code === 'ETIMEDOUT' || error.message?.includes('timeout')) {
+    return 'ML_SERVICE_TIMEOUT';
+  }
+  
+  if (error.code === 'ENOTFOUND' || error.message?.includes('ENOTFOUND')) {
+    return 'ML_SERVICE_NOT_FOUND';
+  }
+  
+  if (error.response) {
+    if (error.response.status === 401) {
+      return 'ML_SERVICE_UNAUTHORIZED';
+    }
+    if (error.response.status === 403) {
+      return 'ML_SERVICE_FORBIDDEN';
+    }
+    if (error.response.status === 429) {
+      return 'ML_SERVICE_RATE_LIMITED';
+    }
+    if (error.response.status >= 500) {
+      return 'ML_SERVICE_INTERNAL_ERROR';
+    }
+    if (error.response.status >= 400) {
+      return 'ML_SERVICE_BAD_REQUEST';
+    }
+  }
+  
+  return 'ML_SERVICE_UNKNOWN_ERROR';
+}
+
+// Error message formatting
+function formatErrorMessage(error, errorCode) {
+  const errorMessages = {
+    'ML_SERVICE_CONNECTION_REFUSED': 'Python ML service is not running or not accessible',
+    'ML_SERVICE_CONNECTION_RESET': 'Connection to Python ML service was reset',
+    'ML_SERVICE_TIMEOUT': 'Python ML service request timed out',
+    'ML_SERVICE_NOT_FOUND': 'Python ML service not found at specified URL',
+    'ML_SERVICE_UNAUTHORIZED': 'Python ML service authentication failed',
+    'ML_SERVICE_FORBIDDEN': 'Python ML service access forbidden',
+    'ML_SERVICE_RATE_LIMITED': 'Python ML service rate limit exceeded',
+    'ML_SERVICE_INTERNAL_ERROR': 'Python ML service internal error',
+    'ML_SERVICE_BAD_REQUEST': 'Python ML service bad request',
+    'ML_SERVICE_UNKNOWN_ERROR': `Failed to communicate with Python ML service: ${error.message}`
+  };
+  
+  return errorMessages[errorCode] || errorMessages['ML_SERVICE_UNKNOWN_ERROR'];
+}
+
+// Extract error details for logging
+function getErrorDetails(error) {
+  const details = {
+    code: error.code,
+    message: error.message,
+    responseStatus: error.response?.status,
+    responseText: error.response?.statusText,
+    responseData: error.response?.data
+  };
+  
+  // Remove undefined values
+  return Object.fromEntries(
+    Object.entries(details).filter(([_, value]) => value !== undefined)
+  );
 }
 
 // Worker event handlers

@@ -1,8 +1,9 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Upload, AlertCircle } from 'lucide-react';
 import { AIAnalysisLoader } from './AIAnalysisLoader';
 import { AIResultDisplay } from './AIResultDisplay';
+import apiClient from '@/lib/api';
 
 type AnalysisState = 'idle' | 'uploading' | 'processing' | 'completed' | 'error';
 
@@ -10,6 +11,17 @@ interface AIAnalysisContainerProps {
   onAnalysisComplete?: (result: any) => void;
   acceptTypes?: string;
   maxFileSize?: number;
+}
+
+interface JobResult {
+  status: 'processing' | 'completed' | 'failed';
+  result?: {
+    prediction: 'real' | 'fake';
+    confidence: number;
+    processingTime?: number;
+    analysis?: any;
+  };
+  error?: string;
 }
 
 export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
@@ -22,6 +34,8 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const handleFileSelect = useCallback((file: File) => {
     // Validate file size
@@ -48,61 +62,127 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
 
     setSelectedFile(file);
     setError(null);
-    setState('processing');
+    setState('uploading');
 
-    // Simulate API call - replace with actual API call
-    simulateAnalysis(file);
+    // Call real backend API
+    uploadAndAnalyze(file);
   }, [maxFileSize, acceptTypes]);
 
-  const simulateAnalysis = async (file: File) => {
+  const uploadAndAnalyze = async (file: File) => {
     try {
-      // Simulate processing time
-      const processingTime = Math.random() * 3000 + 2000; // 2-5 seconds
-      await new Promise(resolve => setTimeout(resolve, processingTime));
+      // Create FormData for file upload
+      const formData = new FormData();
+      formData.append('file', file);
 
-      // Simulate result
-      const mockResult = {
-        status: 'success',
-        prediction: Math.random() > 0.5 ? 'real' : 'fake',
-        confidence: Math.random() * 0.3 + 0.7, // 0.7-1.0
-        model_used: 'Enhanced DeepFake Detector v2.0',
-        verified: true,
-        analysis_date: new Date().toISOString(),
-        case_id: `AI-${Date.now()}`,
-        key_findings: [
-          'AI model analysis completed successfully',
-          'No obvious manipulation artifacts detected',
-          'Confidence score within expected range',
-          'Model validation passed all checks'
-        ],
-        detailed_analysis: {
-          ai_model_analysis: {
-            model_used: 'Enhanced DeepFake Detector v2.0',
-            faces_detected: Math.floor(Math.random() * 3) + 1,
-            confidence_threshold: 0.7,
-            analysis_method: 'real_ml_inference'
-          },
-          file_info: {
-            size: `${(file.size / (1024 * 1024)).toFixed(2)}MB`,
-            type: file.type,
-            hash: 'abc123def456' // Mock hash
-          }
+      // Submit to backend for analysis
+      const response = await apiClient.post<{ 
+        success: boolean; 
+        data: { 
+          taskId: string; 
+          jobId: string; 
+          status: string;
+        };
+        message: string;
+      }>('/api/v2/analyze', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
         },
-        technical_details: {
-          processing_time_seconds: processingTime / 1000,
-          model_used: 'Enhanced DeepFake Detector v2.0',
-          model_version: '2.0.0-PRODUCTION'
-        }
-      };
+        timeout: 300000, // 5 minutes for upload
+      });
 
-      setResult(mockResult);
-      setState('completed');
-      onAnalysisComplete?.(mockResult);
+      if (!response.data.success || !response.data.data.jobId) {
+        throw new Error('No job ID received from server');
+      }
+
+      setJobId(response.data.data.jobId);
+      setState('processing');
+      
+      // Start polling for results
+      startPolling(response.data.data.jobId);
+      
     } catch (err) {
-      setError('Analysis failed. Please try again.');
+      const errorMessage = err instanceof Error ? err.message : 'Upload failed';
+      setError(errorMessage);
       setState('error');
     }
   };
+
+  const startPolling = (jobId: string) => {
+    // Clear any existing polling
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current);
+    }
+
+    // Poll every 2 seconds
+    pollingIntervalRef.current = setInterval(() => {
+      checkJobStatus(jobId);
+    }, 2000);
+  };
+
+  const checkJobStatus = async (jobId: string) => {
+    try {
+      const response = await apiClient.get<{
+        success: boolean;
+        data?: {
+          id: string;
+          status: 'pending' | 'processing' | 'completed' | 'failed';
+          result?: any;
+          confidence_score?: number;
+          detection_details?: any;
+          error?: string;
+        };
+      }>(`/api/v2/tasks/${jobId}`);
+      const taskData = response.data.data;
+
+      if (!response.data.success || !taskData) {
+        // Task not found or error - continue polling
+        return;
+      }
+
+      if (taskData.status === 'completed' && taskData.result) {
+        // Job completed - show real result
+        const result = {
+          prediction: taskData.confidence_score > 0.7 ? 'fake' : 'real',
+          confidence: taskData.confidence_score,
+          processingTime: taskData.result?.processingTime || 0,
+          analysis: taskData.detection_details || taskData.result
+        };
+        
+        setResult(result);
+        setState('completed');
+        onAnalysisComplete?.(result);
+        
+        // Stop polling
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+      } else if (taskData.status === 'failed') {
+        // Job failed
+        setError(taskData.error || 'Analysis failed');
+        setState('error');
+        
+        // Stop polling
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+      }
+      // If still pending or processing, continue polling
+    } catch (err) {
+      console.error('Error checking job status:', err);
+      // Don't stop polling on network errors, just continue
+    }
+  };
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+      }
+    };
+  }, []);
 
   const handleDrag = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -131,10 +211,17 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
   }, [handleFileSelect]);
 
   const handleReset = useCallback(() => {
+    // Stop polling if active
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current);
+      pollingIntervalRef.current = null;
+    }
+    
     setState('idle');
     setSelectedFile(null);
     setResult(null);
     setError(null);
+    setJobId(null);
   }, []);
 
   return (

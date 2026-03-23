@@ -42,11 +42,7 @@ const router = Router();
 
 // Helper functions for account security
 async function checkAccountLockout(email: string): Promise<boolean> {
-  // DEVELOPMENT BYPASS: Skip lockout check for test user
-  if (process.env.NODE_ENV === 'development' && email === 'audit@test.com') {
-    return false;
-  }
-
+  // SECURITY: Always check account lockout - no bypasses allowed
   try {
     const { data: user } = await supabase
       .from('users')
@@ -225,11 +221,8 @@ const authRateLimiter = rateLimit({
   message: 'Too many authentication attempts. Please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
-  // DEVELOPMENT BYPASS: Skip rate limiting for test user
-  skip: (req) => {
-    return process.env.NODE_ENV === 'development' && 
-           (req.body?.email === 'audit@test.com' || req.ip === '127.0.0.1');
-  },
+  // SECURITY: Rate limiting applies to all requests - no bypasses
+  skip: () => false,
   skipSuccessfulRequests: false,
 });
 
@@ -384,29 +377,7 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
 // POST /auth/login - User Login
 router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
   try {
-    // DEVELOPMENT BYPASS: Allow direct login for testing
-    if (process.env.NODE_ENV === 'development' && req.body.email === 'audit@test.com') {
-      const mockUser = {
-        id: 'dev-user-123',
-        email: 'audit@test.com',
-        user_metadata: { full_name: 'Audit User', username: 'audituser' }
-      };
-      
-      const mockToken = crypto.randomBytes(32).toString('hex');
-      
-      return res.json({
-        success: true,
-        message: 'Development login successful',
-        data: {
-          user: mockUser,
-          session: {
-            access_token: mockToken,
-            refresh_token: crypto.randomBytes(32).toString('hex'),
-            expires_in: 86400
-          }
-        }
-      });
-    }
+    // SECURITY: Always validate credentials - no development bypasses
 
     // Validate request body
     const errors = validationResult(req);
