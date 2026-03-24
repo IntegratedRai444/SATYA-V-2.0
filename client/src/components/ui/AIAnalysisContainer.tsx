@@ -26,7 +26,7 @@ interface JobResult {
 
 export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
   onAnalysisComplete,
-  acceptTypes = "image/*,video/*,audio/*",
+  acceptTypes = "image/*,video/*", // Audio disabled for production
   maxFileSize = 50 * 1024 * 1024 // 50MB
 }) => {
   const [state, setState] = useState<AnalysisState>('idle');

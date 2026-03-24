@@ -29,6 +29,7 @@ import {
   normalizePythonResponse,
 } from '../normalizers/python-response-normalizer';
 import { logger } from '../config/logger';
+import { createErrorResponse, createSuccessResponse, ERROR_CODES } from '../utils/error-responses';
 
 // Type definitions
 type AnalysisModality = 'image' | 'video' | 'audio' | 'text';
@@ -47,10 +48,11 @@ interface FileWithBuffer {
 
 // Constants
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
+const MAX_VIDEO_SIZE = 50 * 1024 * 1024; // 50MB for videos
 const ALLOWED_MIME_TYPES = {
   image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'],
-  audio: ['audio/mp3', 'audio/wav', 'audio/m4a', 'audio/ogg'],
+  audio: [], // Audio disabled for production - models not ready
   text: ['text/plain', 'text/csv', 'application/json'],
 };
 
@@ -93,24 +95,43 @@ router.post('/test-analysis/image', upload.single('file'), async (req: Request, 
   try {
     // Validate file
     if (!file) {
-      return res.status(400).json({
-        success: false,
-        error: 'No file provided',
-        requestId: correlationId,
-      });
+      return res.status(400).json(
+        createErrorResponse(
+          ERROR_CODES.MISSING_FILE,
+          'No file provided',
+          null,
+          correlationId
+        )
+      );
     }
 
     // Validate file type
+    if (type === 'audio') {
+      return res.status(400).json(
+        createErrorResponse(
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          'Audio analysis is currently not available',
+          {
+            message: 'Audio analysis has been disabled for production. Please use image or video files.',
+            audioStatus: 'disabled',
+          },
+          correlationId
+        )
+      );
+    }
+
     if (!ALLOWED_MIME_TYPES[type].includes(file.mimetype)) {
-      return res.status(400).json({
-        success: false,
-        error: `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
-        requestId: correlationId,
-        details: {
-          providedType: file.mimetype,
-          allowedTypes: ALLOWED_MIME_TYPES[type],
-        },
-      });
+      return res.status(400).json(
+        createErrorResponse(
+          ERROR_CODES.INVALID_FILE_TYPE,
+          `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${ALLOWED_MIME_TYPES[type].join(', ')}`,
+          {
+            providedType: file.mimetype,
+            allowedTypes: ALLOWED_MIME_TYPES[type],
+          },
+          correlationId
+        )
+      );
     }
 
     // Validate file size
@@ -141,14 +162,17 @@ router.post('/test-analysis/image', upload.single('file'), async (req: Request, 
     };
 
     // Send immediate response
-    res.status(202).json({
-      success: true,
-      data: {
-        jobId: job.id,
-        status: 'processing',
-        message: 'Test analysis started',
-      },
-    });
+    return res.status(202).json(
+      createSuccessResponse(
+        {
+          jobId: job.id,
+          status: 'processing',
+          message: 'Test analysis started',
+        },
+        'Test analysis queued successfully',
+        correlationId
+      )
+    );
 
     // Background processing
     setImmediate(async () => {
@@ -230,12 +254,30 @@ router.post(
         });
       }
 
-      // Validate file size
-      if (file.size > MAX_FILE_SIZE) {
+      // Validate file size with video-specific limits
+      const maxFileSize = type === 'video' ? MAX_VIDEO_SIZE : MAX_FILE_SIZE;
+      if (file.size > maxFileSize) {
         return res.status(413).json({
           success: false,
-          error: 'File too large',
+          error: `File too large for ${type} analysis`,
           requestId: correlationId,
+          details: {
+            size: file.size,
+            maxSize: maxFileSize,
+            maxSizeMB: maxFileSize / (1024 * 1024),
+            fileType: type,
+          },
+        });
+      }
+
+      // Video-specific validation
+      if (type === 'video') {
+        // For production, we'll add duration checking later when video processing library is available
+        // For now, we rely on file size limits to control video processing load
+        logger.info('Video file validation passed', {
+          fileName: file.originalname,
+          fileSize: file.size,
+          maxSize: maxFileSize,
         });
       }
 

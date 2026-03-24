@@ -119,20 +119,60 @@ export async function insertTask(userId: string, taskData: {
 }
 
 /**
- * Update task with results or status changes
+ * Update task with results or status changes (with validation)
  */
 export async function updateTask(taskId: string, updates: {
   result?: Record<string, unknown>;
   detection_details?: Record<string, unknown> | null;
   error?: string | null;
+  status?: 'pending' | 'processing' | 'completed' | 'failed';
 }) {
   const supabase = getSupabaseClient();
+  
+  // Validate status transitions
+  if (updates.status) {
+    const currentTask = await getTask(taskId);
+    const currentStatus = currentTask?.result?.status || 'pending';
+    
+    // Define allowed status transitions
+    const allowedTransitions: Record<string, string[]> = {
+      'pending': ['processing', 'failed'],
+      'processing': ['completed', 'failed'],
+      'completed': [], // Terminal state
+      'failed': [] // Terminal state
+    };
+    
+    if (!allowedTransitions[currentStatus]?.includes(updates.status)) {
+      logger.error('Invalid status transition', {
+        taskId,
+        from: currentStatus,
+        to: updates.status,
+        allowed: allowedTransitions[currentStatus]
+      });
+      throw new Error(`Invalid status transition from ${currentStatus} to ${updates.status}`);
+    }
+  }
   
   const updateData: Record<string, unknown> = {
     updated_at: new Date().toISOString()
   };
 
   if (updates.result !== undefined) {
+    // Validate result structure
+    if (updates.result && typeof updates.result === 'object') {
+      const requiredFields = ['status'];
+      const missingFields = requiredFields.filter(field => !(field in updates.result!));
+      
+      if (missingFields.length > 0) {
+        throw new Error(`Missing required fields in result: ${missingFields.join(', ')}`);
+      }
+      
+      // Set confidence_score based on result
+      if ('confidence_score' in updates.result && typeof updates.result.confidence_score === 'number') {
+        updateData.confidence_score = updates.result.confidence_score;
+      }
+    }
+    
     updateData.result = updates.result;
   }
   
@@ -142,22 +182,29 @@ export async function updateTask(taskId: string, updates: {
   
   if (updates.error !== undefined) {
     updateData.error = updates.error;
+    // Auto-set status to failed if error is provided
+    if (updates.error && !updates.status) {
+      updateData.result = {
+        ...(updateData.result as Record<string, unknown> || {}),
+        status: 'failed',
+        failed_at: new Date().toISOString()
+      };
+    }
   }
 
   const { data, error } = await supabase
     .from('tasks')
     .update(updateData)
     .eq('id', taskId)
-    .select('id, result, updated_at')
+    .select('id, result, updated_at, confidence_score')
     .single();
 
   if (error) {
-    logger.error('Task update failed:', { taskId, error: error.message });
+    logger.error('Task update failed:', { taskId, error: error.message, updateData });
     throw new Error(`Failed to update task: ${error.message}`);
   }
 
-  logger.info('Task updated successfully:', { taskId, updateData });
-  console.log('🔧 DEBUG: Database update data:', updateData);
+  logger.info('Task updated successfully:', { taskId, status: updates.status, updateData });
   return data;
 }
 
@@ -179,7 +226,7 @@ export async function failTask(taskId: string, error: string | Error, metadata?:
 }
 
 /**
- * Get task by ID with RLS enforcement
+ * Get task by ID with RLS enforcement and soft delete filter
  */
 export async function getTask(taskId: string) {
   const supabase = getSupabaseClient();
@@ -188,6 +235,7 @@ export async function getTask(taskId: string) {
     .from('tasks')
     .select('*')
     .eq('id', taskId)
+    .is('deleted_at', null) // CRITICAL: Soft delete filter
     .single();
 
   if (error) {
@@ -276,6 +324,48 @@ export async function deleteTask(taskId: string, userId: string) {
 
   logger.info('Task deleted successfully:', { taskId, userId });
   return true;
+}
+
+/**
+ * Get statistics for dashboard with soft delete filter
+ */
+export async function getUserStats(userId: string) {
+  const supabase = getSupabaseClient();
+  
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('modality, result, confidence_score')
+    .eq('user_id', userId)
+    .eq('type', 'analysis')
+    .is('deleted_at', null); // CRITICAL: Soft delete filter
+
+  if (error) {
+    logger.error('Stats fetch failed:', { userId, error: error.message });
+    throw new Error(`Failed to fetch stats: ${error.message}`);
+  }
+
+  const tasks = data || [];
+  const total = tasks.length;
+  const completed = tasks.filter(t => t.result?.status === 'completed').length;
+  const failed = tasks.filter(t => t.result?.status === 'failed').length;
+  const processing = tasks.filter(t => t.result?.status === 'processing').length;
+  
+  const modalityCounts = tasks.reduce((acc, task) => {
+    acc[task.modality] = (acc[task.modality] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>);
+
+  return {
+    total,
+    completed,
+    failed,
+    processing,
+    pending: total - completed - failed - processing,
+    modality_counts: modalityCounts,
+    avg_confidence: tasks.length > 0 
+      ? tasks.reduce((sum, t) => sum + (t.confidence_score || 0), 0) / tasks.length 
+      : 0
+  };
 }
 
 /**

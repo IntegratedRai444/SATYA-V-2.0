@@ -58,57 +58,65 @@ HF_AUDIO_MODEL = None
 HF_AUDIO_PROCESSOR = None
 HF_AUDIO_MODEL_LOADED = False
 
-# Load proper audio deepfake detection model at startup
 def load_audio_deepfake_model():
-    """Load proper audio deepfake detection model"""
+    """Load proper audio deepfake detection model with custom classification head"""
     global HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED
     
     try:
         if not TRANSFORMERS_AVAILABLE:
-            logger.warning("❌ Transformers not available for audio models")
+            logger.error("❌ Transformers not available for audio models")
             HF_AUDIO_MODEL_LOADED = False
-            return
+            return None, None, False
         
-        # Try proper deepfake audio models
-        deepfake_models = [
-            "microsoft/wavlm-base-plus",  # WavLM for audio analysis
-            "facebook/wav2vec2-large-960h",  # Large Wav2Vec2
-        ]
+        if not TORCH_AVAILABLE:
+            logger.error("❌ PyTorch not available for audio models")
+            HF_AUDIO_MODEL_LOADED = False
+            return None, None, False
         
-        for model_name in deepfake_models:
+        # Try to load custom deepfake model first
+        try:
+            from models.audio_deepfake_classifier import create_audio_deepfake_model
+            
+            # Create custom deepfake classifier
+            model = create_audio_deepfake_model()
+            if model is None:
+                raise ImportError("Failed to create custom deepfake model")
+            
+            # Load processor for Wav2Vec2 - OFFLINE MODE
             try:
-                logger.info(f"Loading audio deepfake model: {model_name}")
-                processor = AutoProcessor.from_pretrained(model_name)
-                model = AutoModelForAudioClassification.from_pretrained(model_name)
-                
-                # Move to device
-                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                model.to(device)
-                model.eval()
-                
-                # Store globally
-                HF_AUDIO_PROCESSOR = processor
-                HF_AUDIO_MODEL = model
-                HF_AUDIO_MODEL_LOADED = True
-                
-                logger.info(f"✅ Audio deepfake model loaded: {model_name}")
-                logger.info(f"Model labels: {model.config.id2label}")
-                return
-                
-            except Exception as e:
-                logger.warning(f"Failed to load {model_name}: {e}")
-                continue
-        
-        # If all proper models fail, log clearly
-        logger.error("❌ All audio deepfake models failed to load")
-        HF_AUDIO_MODEL_LOADED = False
+                processor = AutoProcessor.from_pretrained("facebook/wav2vec2-base", local_files_only=True)
+            except Exception:
+                # Fallback to online if local not available
+                processor = AutoProcessor.from_pretrained("facebook/wav2vec2-base")
+            
+            # Move to device
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            model.to(device)
+            model.eval()
+            
+            # Store globally
+            HF_AUDIO_PROCESSOR = processor
+            HF_AUDIO_MODEL = model
+            HF_AUDIO_MODEL_LOADED = True
+            
+            logger.info("✅ Custom audio deepfake classifier loaded successfully")
+            logger.info(f"Model device: {device}")
+            return model, processor, True
+            
+        except ImportError as e:
+            logger.warning(f"Custom deepfake model not available: {e}")
+            
+        # PRODUCTION: NO FALLBACK MODELS - FAIL FAST
+        logger.error("❌ PRODUCTION: No audio models loaded successfully")
+        raise Exception("Audio deepfake models not available in production")
         
     except Exception as e:
         logger.error(f"❌ Failed to load audio deepfake models: {e}")
         HF_AUDIO_MODEL_LOADED = False
+        return None, None, False
 
-# Initialize models at module import
-load_audio_deepfake_model()
+# Initialize models at module import - only load once
+# load_audio_deepfake_model()  # Removed duplicate load
 
 # Spectrogram-based audio deepfake detection
 def spectrogram_deepfake_detection(audio_path: str) -> Dict[str, Any]:
@@ -236,8 +244,16 @@ def spectrogram_deepfake_detection(audio_path: str) -> Dict[str, Any]:
             'processing_time': time.time() - start_time
         }
 
-# Load model at module level
-HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED = load_audio_deepfake_model()
+# Load model at module level - safe unpacking
+result = load_audio_deepfake_model()
+
+if result is None:
+    logger.error("❌ Audio model function returned None")
+    HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED = None, None, False
+else:
+    HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED = result
+    if not HF_AUDIO_MODEL_LOADED:
+        logger.warning("⚠️ Audio model fallback active")
 
 # HUGGING FACE AUDIO INFERENCE - Primary Real ML
 def hugging_face_audio_inference(audio_path: str) -> Dict[str, Any]:
@@ -336,18 +352,31 @@ def hugging_face_audio_inference(audio_path: str) -> Dict[str, Any]:
 
 class AudioDetector:
     """
-    Audio deepfake detector using Hugging Face models:
-    1. Load audio using librosa
-    2. Use Hugging Face Wav2Vec2 for classification
-    3. Return standardized output
+    Audio deepfake detector with custom deepfake classification head
+    Uses proper deepfake detection models with confidence scoring
     """
 
     def __init__(self, config: Optional[Dict] = None):
         """Initialize audio detector with real ML models only."""
         self.config = config or self._default_config()
-        self.version = "2.0.0-HUGGING-FACE"
+        self.version = "2.1.0-DEEPFAKE-CLASSIFIER"
         
-        logger.info("✅ Audio Detector initialized with HUGGING FACE MODELS")
+        # Load models at initialization
+        self.model_loaded = False
+        self.model = None
+        self.processor = None
+        
+        try:
+            logger.info("🔧 Loading audio deepfake models...")
+            self.model, self.processor, self.model_loaded = load_audio_deepfake_model()
+            
+            if self.model_loaded:
+                logger.info("✅ Audio deepfake detector initialized successfully")
+            else:
+                logger.error("❌ Failed to load audio deepfake models")
+        except Exception as e:
+            logger.error(f"❌ Audio detector initialization failed: {e}")
+            self.model_loaded = False
 
     def _default_config(self) -> Dict[str, Any]:
         """Default configuration for audio analysis."""
@@ -368,17 +397,30 @@ class AudioDetector:
 
     def detect(self, audio_path: str) -> Dict[str, Any]:
         """
-        Main audio detection method with safety checks
+        Main audio detection method with fail-fast behavior
         
         Args:
             audio_path: Path to audio file
             
         Returns:
-            Standardized detection result with safety warnings
+            Standardized detection result with deepfake classification
         """
         start_time = time.time()
         
         try:
+            # Check if models are loaded
+            if not self.model_loaded or not self.model or not self.processor:
+                logger.error("❌ Audio deepfake models not loaded")
+                return {
+                    'prediction': 'unavailable',
+                    'confidence': 0.0,
+                    'reason': 'Audio deepfake model not available',
+                    'source': 'disabled',
+                    'audio_status': 'not_loaded',
+                    'processing_time': time.time() - start_time,
+                    'timestamp': datetime.utcnow().isoformat()
+                }
+            
             # Check if audio detection is enabled
             audio_enabled = os.environ.get('AUDIO_DETECTION_ENABLED', 'true').lower() == 'true'
             
@@ -389,7 +431,6 @@ class AudioDetector:
                     'source': 'disabled',
                     'reason': 'Audio detection disabled for production safety',
                     'audio_status': 'disabled',
-                    'note': 'Feature disabled by configuration',
                     'processing_time': time.time() - start_time,
                     'timestamp': datetime.utcnow().isoformat()
                 }
@@ -405,41 +446,32 @@ class AudioDetector:
                     'timestamp': datetime.utcnow().isoformat()
                 }
             
-            logger.info(f"Analyzing audio: {audio_path}")
+            logger.info(f"🔍 Analyzing audio with deepfake detection: {audio_path}")
             
-            # 1. SPECTROGRAM DEEPFAKE DETECTION (Priority 1)
+            # Use the loaded deepfake model for detection
             try:
-                spec_result = spectrogram_deepfake_detection(audio_path)
-                if spec_result.get('source') == 'ml':
-                    logger.info("✅ Using spectrogram-based deepfake detection")
-                    return spec_result
+                hf_result = hugging_face_audio_inference(audio_path)
+                if hf_result.get('source') == 'ml':
+                    logger.info("✅ Deepfake audio analysis completed")
+                    return hf_result
             except Exception as e:
-                logger.error(f"Spectrogram detection failed: {e}")
+                logger.error(f"❌ Deepfake audio inference failed: {e}")
             
-            # 2. HUGGING FACE REAL MODEL ANALYSIS (Priority 2)
-            if HF_AUDIO_MODEL_LOADED:
-                try:
-                    hf_result = hugging_face_audio_inference(audio_path)
-                    if hf_result.get('source') == 'ml':
-                        logger.info("✅ Using Hugging Face model for detection")
-                        return hf_result
-                except Exception as e:
-                    logger.error(f"Hugging Face inference failed: {e}")
-            
-            # 3. DISABLE FALLBACK ANALYSIS - Return unavailable instead
-            logger.warning("⚠️ Audio models not available - returning unavailable status")
+            # If model inference fails, return unavailable
+            logger.warning("⚠️ Audio deepfake analysis failed - returning unavailable")
             return {
                 'prediction': 'unavailable',
                 'confidence': 0.0,
-                'reason': 'Audio model not configured',
+                'reason': 'Audio deepfake analysis failed',
                 'source': 'disabled',
-                'audio_status': 'disabled',
+                'audio_status': 'error',
+                'error': str(e),
                 'processing_time': time.time() - start_time,
                 'timestamp': datetime.utcnow().isoformat()
             }
             
         except Exception as e:
-            logger.error(f"Audio detection failed: {e}")
+            logger.error(f"❌ Audio detection failed: {e}")
             return {
                 'prediction': 'unavailable',
                 'confidence': 0.0,

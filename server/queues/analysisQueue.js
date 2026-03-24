@@ -8,24 +8,22 @@ import Queue from 'bullmq';
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config';
 import axios from 'axios';
+import { redisConnection } from '../lib/redis';
 
-// Redis connection configuration
-const redisConfig = {
-  host: process.env.REDIS_HOST || 'localhost',
-  port: parseInt(process.env.REDIS_PORT) || 6379,
-  password: process.env.REDIS_PASSWORD || undefined,
-  db: parseInt(process.env.REDIS_DB) || 0,
-  retryDelayOnFailover: 100,
-  maxRetriesPerRequest: 3,
-  lazyConnect: true,
-  keepAlive: 30000,
-  connectTimeout: 10000,
-  commandTimeout: 5000,
+// Get Redis connection configuration
+const getRedisConnection = async () => {
+  try {
+    const redis = await redisConnection.getInstance();
+    return redis;
+  } catch (error) {
+    logger.error('❌ Failed to get Redis connection for queue:', error);
+    throw error;
+  }
 };
 
-// Create analysis queue
+// Create analysis queue with shared Redis connection
 export const analysisQueue = new Queue('analysis', {
-  connection: redisConfig,
+  connection: getRedisConnection(),
   defaultJobOptions: {
     removeOnComplete: 10, // Keep last 10 completed jobs
     removeOnFail: 50, // Keep last 50 failed jobs

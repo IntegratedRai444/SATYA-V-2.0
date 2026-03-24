@@ -22,6 +22,14 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 # Configure logging
 logger = logging.getLogger(__name__)
 
+# Add ConfidenceLevel enum
+class ConfidenceLevel(Enum):
+    VERY_LOW = auto()
+    LOW = auto()
+    MEDIUM = auto()
+    HIGH = auto()
+    VERY_HIGH = auto()
+
 # Import ML models - use consistent import paths
 try:
     from detectors.image_detector import ImageDetector

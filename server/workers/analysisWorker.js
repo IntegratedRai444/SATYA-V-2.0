@@ -5,16 +5,20 @@ import { logger } from '../config';
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
+import { redisConnection } from '../lib/redis';
 
-// Redis connection configuration (same as queue)
-const redisConfig = {
-  host: process.env.REDIS_HOST || 'localhost',
-  port: parseInt(process.env.REDIS_PORT) || 6379,
-  password: process.env.REDIS_PASSWORD || undefined,
-  db: parseInt(process.env.REDIS_DB) || 0,
+// Get Redis connection for worker
+const getRedisConnection = async () => {
+  try {
+    const redis = await redisConnection.getInstance();
+    return redis;
+  } catch (error) {
+    logger.error('❌ Failed to get Redis connection for worker:', error);
+    throw error;
+  }
 };
 
-// Create analysis worker
+// Create analysis worker with shared Redis connection
 export const analysisWorker = new Worker(
   'analysis',
   async (job) => {
@@ -91,7 +95,7 @@ export const analysisWorker = new Worker(
     }
   },
   {
-    connection: redisConfig,
+    connection: getRedisConnection(),
     concurrency: parseInt(process.env.ANALYSIS_WORKER_CONCURRENCY) || 2,
     limiter: {
       max: 10,
@@ -345,17 +349,27 @@ analysisWorker.on('error', (err) => {
   });
 });
 
-// Graceful shutdown
+// Graceful shutdown - DO NOT crash the system
 process.on('SIGTERM', async () => {
-  logger.info('Received SIGTERM, closing analysis worker...');
-  await analysisWorker.close();
-  process.exit(0);
+  logger.info('Received SIGTERM, closing analysis worker gracefully...');
+  try {
+    await analysisWorker.close();
+    logger.info('Analysis worker closed successfully');
+  } catch (error) {
+    logger.error('Error closing analysis worker:', error);
+  }
+  // Let the process exit naturally, don't force it
 });
 
 process.on('SIGINT', async () => {
-  logger.info('Received SIGINT, closing analysis worker...');
-  await analysisWorker.close();
-  process.exit(0);
+  logger.info('Received SIGINT, closing analysis worker gracefully...');
+  try {
+    await analysisWorker.close();
+    logger.info('Analysis worker closed successfully');
+  } catch (error) {
+    logger.error('Error closing analysis worker:', error);
+  }
+  // Let the process exit naturally, don't force it
 });
 
 export default analysisWorker;

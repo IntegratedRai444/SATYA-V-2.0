@@ -11,17 +11,28 @@ import { routes } from './routes';
 import { redisConnection } from './lib/redis';
 import { deepfakeQueue } from './queue/deepfake-queue';
 import { deepfakeWorker } from './worker/deepfake-worker';
-import { checkRedisHealth, startRedisHealthMonitoring, getRedisHealthStatus } from './lib/redis-health';
-
+import { checkRedisHealth } from './lib/redis-health';
 import { createRequestLogger } from './config/logger';
 import healthRouter from './routes/health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import globalErrorHandlers from './config/global-error-handlers';
 import { sanitizeInput } from './middleware/validation';
 import { logger } from './config/logger';
+import axios from 'axios';
+import { getSupabaseClient } from './lib/supabase';
 
 // Load environment variables
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+
+// 🔴 CRITICAL: Validate environment variables at startup
+import { validateEnvironment } from './utils/env-validator';
+try {
+  validateEnvironment();
+} catch (error) {
+  console.error('❌ ENVIRONMENT VALIDATION FAILED - SERVER CANNOT START');
+  console.error('Please fix the environment configuration and restart');
+  process.exit(1);
+}
 
 // GLOBAL PROMISE SAFETY: Setup global error handlers before server start
 globalErrorHandlers.setup();
@@ -117,11 +128,22 @@ const initializeRedisAndQueue = async () => {
     await redisConnection.getInstance();
     console.log('✅ Redis connection initialized');
     
-    deepfakeQueue.getInstance();
-    console.log('✅ Deepfake queue initialized');
+    try {
+      await deepfakeQueue.getInstance();
+      console.log('✅ Deepfake queue initialized');
+    } catch (error) {
+      console.error('❌ Failed to initialize deepfake queue:', error);
+    }
     
-    deepfakeWorker.getInstance();
-    console.log('✅ Deepfake worker initialized');
+    try {
+      await deepfakeWorker.getInstance();
+      console.log('✅ Deepfake worker initialized');
+    } catch (error: unknown) {
+      console.error('❌ Failed to initialize deepfake worker:', error);
+    }
+    
+    // Text analysis worker is initialized automatically when imported
+    console.log('✅ Text analysis worker initialized');
     
     return { redisAvailable: true };
   } catch (error) {
@@ -314,7 +336,7 @@ const validateSystemStartup = async () => {
     const response = await axios.get(`${pythonServiceUrl}/health`, {
       timeout: 3000,
       headers: { 'User-Agent': 'SatyaAI-Startup-Check/1.0' }
-    });
+    }) as { status: number; data?: unknown };
     
     validationResults.python = {
       status: response.status === 200 ? 'ok' : 'critical',
@@ -332,7 +354,7 @@ const validateSystemStartup = async () => {
   // 3. Check Database connection
   try {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.from('tasks').select('id').limit(1);
+    const { error } = await supabase.from('tasks').select('id').limit(1);
     
     validationResults.database = {
       status: error ? 'critical' : 'ok',

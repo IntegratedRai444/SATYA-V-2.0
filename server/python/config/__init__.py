@@ -209,6 +209,10 @@ if settings.APP_ENV == "production":
 elif settings.APP_ENV == "testing":
     settings.DEBUG = True
     settings.TESTING = True
+else:
+    # Development mode - DISABLED for production readiness
+    settings.DEBUG = False
+    settings.LOG_LEVEL = "INFO"
 
 # Configure logging
 logging.basicConfig(

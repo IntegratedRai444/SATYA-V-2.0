@@ -1,7 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import healthRouter from './health';
 import analysisRouter from './analysis.routes';
-import analysisAsyncRoutes from './analysis-async.routes';
 import { dashboardRouter } from './dashboard.routes';
 import { historyRouter } from './history';
 import { chatRouter } from './chat';
@@ -14,6 +13,7 @@ import { createApiError } from '../middleware/api-version';
 import { requireAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 import { websocketRouter } from './websocket';
+import jobStatusRouter from './job-status.routes';
 import multer from 'multer';
 import FormData from 'form-data';
 import axios from 'axios';
@@ -267,7 +267,7 @@ v2Router.use('/history', requireAuth, historyRouter);
 
 // Analysis routes (PROTECTED)
 v2Router.use('/analysis', requireAuth, analysisRouter);
-v2Router.use('/analyze', requireAuth, analysisAsyncRoutes);
+v2Router.use('/analyze', requireAuth, analysisRouter);
 v2Router.use('/job', requireAuth, jobStatusRouter);
 
 // Chat routes (PROTECTED)

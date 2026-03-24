@@ -37,48 +37,86 @@ export interface DeepfakeJobResult {
 // Queue configuration
 const QUEUE_NAME = 'deepfake-jobs';
 const DEFAULT_JOB_OPTIONS = {
-  // Retry configuration
+  // Retry configuration with exponential backoff
   attempts: 3,
   backoff: {
     type: 'exponential' as const,
     delay: 2000, // Start with 2 seconds
   },
-  // Job timeout (15 minutes)
-  removeOnFail: false, // We'll handle this manually
+  // Job timeout (2 minutes for production)
+  removeOnFail: false, // Keep failed jobs for debugging
+  removeOnComplete: false, // Keep completed jobs for audit
   delay: 0, // Process immediately
+  // Production settings
+  stalledInterval: 30 * 1000, // 30 seconds
+  maxStalledCount: 1, // Only allow 1 stall
 };
 
 class DeepfakeQueue {
   private static instance: Queue<DeepfakeJobData> | null = null;
   private static queueEvents: QueueEvents | null = null;
+  private static initializing = false;
+  private static initPromise: Promise<void> | null = null;
 
   /**
-   * Get singleton queue instance
+   * Get singleton queue instance with proper async initialization
    */
-  public static getInstance(): Queue<DeepfakeJobData> {
-    if (!this.instance) {
+  public static async getInstance(): Promise<Queue<DeepfakeJobData>> {
+    // If already initialized, return instance
+    if (this.instance) {
+      return this.instance;
+    }
+
+    // If currently initializing, wait for it
+    if (this.initializing && this.initPromise) {
+      await this.initPromise;
+      return this.instance!;
+    }
+
+    // Start initialization
+    this.initializing = true;
+    this.initPromise = this.initializeQueue();
+    
+    try {
+      await this.initPromise;
+      return this.instance!;
+    } finally {
+      this.initializing = false;
+      this.initPromise = null;
+    }
+  }
+
+  /**
+   * Initialize queue and events
+   */
+  private static async initializeQueue(): Promise<void> {
+    try {
+      const redis = await redisConnection.getInstance();
       this.instance = new Queue<DeepfakeJobData>(QUEUE_NAME, {
-        connection: redisConnection.getInstance(),
+        connection: redis,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       });
 
       // Setup queue events for monitoring
-      this.setupQueueEvents();
+      await this.setupQueueEvents();
 
       logger.info('✅ Deepfake queue initialized successfully');
+    } catch (error) {
+      logger.error('❌ Failed to initialize deepfake queue:', error);
+      this.instance = null;
+      throw error;
     }
-
-    return this.instance;
   }
 
   /**
    * Setup queue event listeners
    */
-  private static setupQueueEvents(): void {
+  private static async setupQueueEvents(): Promise<void> {
     if (!this.instance) return;
 
+    const redis = await redisConnection.getInstance();
     this.queueEvents = new QueueEvents(QUEUE_NAME, {
-      connection: redisConnection.getInstance(),
+      connection: redis,
     });
 
     this.queueEvents.on('error', (error) => {
@@ -118,23 +156,48 @@ class DeepfakeQueue {
     options?: { jobId?: string; delay?: number }
   ): Promise<{ jobId: string; status: string }> {
     try {
-      const queue = this.getInstance();
+      // Check Redis health before proceeding
+      try {
+        // Use the health check method from redis module
+        const healthResult = await redisConnection.healthCheck();
+        if (healthResult.status !== 'connected') {
+          throw new Error('Redis is not available for queue operations');
+        }
+      } catch (redisError) {
+        throw new Error('Redis is not available for queue operations');
+      }
+
+      const queue = await this.getInstance();
       
       // Generate unique job ID if not provided
       const jobId = options?.jobId || `job_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
       
-      // Add job to queue
-      const job = await queue.add(data, {
-        jobId,
-        delay: options?.delay || 0,
+      // Add job to queue with proper options
+      const jobOptions = {
         ...DEFAULT_JOB_OPTIONS,
-      });
+        jobId,
+      };
+      
+      // Add delay only if provided
+      if (options?.delay && options.delay > 0) {
+        jobOptions.delay = options.delay;
+      }
+      
+      const job = await queue.add('analyze', data, jobOptions);
 
-      // Store initial job status in Redis immediately
-      await this.updateJobStatus(jobId, {
-        status: 'waiting',
-        startedAt: new Date().toISOString(),
-      });
+      // Store initial job status in Redis immediately (with error handling)
+      try {
+        await this.updateJobStatus(jobId, {
+          status: 'waiting',
+          startedAt: new Date().toISOString(),
+        });
+      } catch (statusError) {
+        logger.warn('Failed to store job status in Redis, but job was queued', {
+          jobId,
+          error: statusError instanceof Error ? statusError.message : 'Unknown error',
+        });
+        // Don't fail the operation, just log the warning
+      }
 
       logger.info(`📝 Job ${jobId} added to queue for ${data.type} analysis`, {
         fileName: data.fileName,
@@ -174,8 +237,8 @@ class DeepfakeQueue {
         updatedAt: new Date().toISOString(),
       };
 
-      // Store in Redis with TTL (7 days)
-      await redis.setex(key, 604800, JSON.stringify(updatedStatus));
+      // Store in Redis with TTL (7 days = 604800 seconds)
+      await (redis as any).setex(key, 604800, JSON.stringify(updatedStatus));
       
       logger.debug(`🔄 Job ${jobId} status updated:`, status);
     } catch (error) {
@@ -211,7 +274,7 @@ class DeepfakeQueue {
     paused: number;
   }> {
     try {
-      const queue = this.getInstance();
+      const queue = await this.getInstance();
       const [waiting, active, completed, failed, delayed, paused] = await Promise.all([
         queue.getWaiting(),
         queue.getActive(),
@@ -231,64 +294,79 @@ class DeepfakeQueue {
       };
     } catch (error) {
       logger.error('❌ Failed to get queue stats:', error);
-      throw error;
+      throw new Error(`Failed to get queue statistics: ${error}`);
     }
   }
 
   /**
-   * Pause the queue
+   * Pause queue processing
    */
   public static async pause(): Promise<void> {
     try {
-      const queue = this.getInstance();
+      const queue = await this.getInstance();
       await queue.pause();
       logger.info('⏸️ Deepfake queue paused');
     } catch (error) {
       logger.error('❌ Failed to pause queue:', error);
-      throw error;
+      throw new Error(`Failed to pause queue: ${error}`);
     }
   }
 
   /**
-   * Resume the queue
+   * Resume queue processing
    */
   public static async resume(): Promise<void> {
     try {
-      const queue = this.getInstance();
+      const queue = await this.getInstance();
       await queue.resume();
       logger.info('▶️ Deepfake queue resumed');
     } catch (error) {
       logger.error('❌ Failed to resume queue:', error);
-      throw error;
+      throw new Error(`Failed to resume queue: ${error}`);
     }
   }
 
   /**
-   * Close the queue
+   * Clear all jobs from queue
+   */
+  public static async clear(): Promise<void> {
+    try {
+      const queue = await this.getInstance();
+      await queue.drain();
+      logger.info('🗑️ Deepfake queue cleared');
+    } catch (error) {
+      logger.error('❌ Failed to clear queue:', error);
+      throw new Error(`Failed to clear queue: ${error}`);
+    }
+  }
+
+  /**
+   * Close queue connection
    */
   public static async close(): Promise<void> {
-    if (this.instance) {
-      try {
-        await this.instance.close();
-        if (this.queueEvents) {
-          await this.queueEvents.close();
-        }
-        logger.info('✅ Deepfake queue closed');
-      } catch (error) {
-        logger.error('❌ Error closing queue:', error);
-      } finally {
-        this.instance = null;
+    try {
+      if (this.queueEvents) {
+        await this.queueEvents.close();
         this.queueEvents = null;
       }
+      
+      if (this.instance) {
+        await this.instance.close();
+        this.instance = null;
+      }
+      
+      logger.info('🔌 Deepfake queue connections closed');
+    } catch (error) {
+      logger.error(' Failed to close queue connections:', error);
+      throw new Error(`Failed to close queue: ${error}`);
     }
   }
 }
 
-// Export queue instance
-export const deepfakeQueue = DeepfakeQueue;
+export { DeepfakeQueue };
 
-// Export types
-export type { DeepfakeJobData, DeepfakeJobResult };
+// Export queue instance for use in other modules
+export const deepfakeQueue = DeepfakeQueue;
 
 // Export default
 export default DeepfakeQueue;

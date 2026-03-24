@@ -9,6 +9,14 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 from pathlib import Path
+from enum import Enum
+
+# Add ModalityType enum
+class ModalityType(Enum):
+    IMAGE = "image"
+    VIDEO = "video"
+    AUDIO = "audio"
+    TEXT = "text"
 
 from .image_detector import ImageDetector
 from .video_detector import VideoDetector  
@@ -20,7 +28,8 @@ logger = logging.getLogger(__name__)
 class UnifiedDetector:
     """Unified interface for all deepfake detection modalities"""
     
-    def __init__(self):
+    def __init__(self, config=None):
+        self.config = config or {}
         self.image_detector = None
         self.video_detector = None
         self.audio_detector = None
@@ -33,27 +42,51 @@ class UnifiedDetector:
         try:
             logger.info("Initializing unified detector system...")
             
-            # Initialize image detector
-            self.image_detector = ImageDetector()
+            # Initialize image detector with error handling
+            try:
+                self.image_detector = ImageDetector()
+                if not hasattr(self.image_detector, 'loaded'):
+                    self.image_detector.loaded = False
+                logger.info(f"Image detector initialized: {self.image_detector.loaded}")
+            except Exception as e:
+                logger.error(f"Failed to initialize image detector: {e}")
+                self.image_detector = None
             
-            # Initialize video detector (uses image detector)
-            self.video_detector = VideoDetector(self.image_detector)
+            # Initialize video detector (uses image detector) with error handling
+            try:
+                if self.image_detector:
+                    self.video_detector = VideoDetector(self.image_detector)
+                else:
+                    self.video_detector = VideoDetector()
+                if not hasattr(self.video_detector, 'loaded'):
+                    self.video_detector.loaded = False
+                logger.info(f"Video detector initialized: {self.video_detector.loaded}")
+            except Exception as e:
+                logger.error(f"Failed to initialize video detector: {e}")
+                self.video_detector = None
             
-            # Initialize audio detector
-            self.audio_detector = AudioDetector()
+            # Initialize audio detector with error handling
+            try:
+                self.audio_detector = AudioDetector()
+                if not hasattr(self.audio_detector, 'loaded'):
+                    self.audio_detector.loaded = False
+                logger.info(f"Audio detector initialized: {self.audio_detector.loaded}")
+            except Exception as e:
+                logger.error(f"Failed to initialize audio detector: {e}")
+                self.audio_detector = None
             
             # Check if at least one detector loaded
             self.loaded = (
-                self.image_detector.loaded or 
-                self.video_detector.loaded or 
-                self.audio_detector.loaded
+                (self.image_detector and self.image_detector.loaded) or 
+                (self.video_detector and self.video_detector.loaded) or 
+                (self.audio_detector and self.audio_detector.loaded)
             )
             
             if self.loaded:
                 logger.info("✅ Unified detector system initialized successfully")
-                logger.info(f"Image detector: {'✅' if self.image_detector.loaded else '❌'}")
-                logger.info(f"Video detector: {'✅' if self.video_detector.loaded else '❌'}")
-                logger.info(f"Audio detector: {'✅' if self.audio_detector.loaded else '❌'}")
+                logger.info(f"Image detector: {'✅' if self.image_detector and self.image_detector.loaded else '❌'}")
+                logger.info(f"Video detector: {'✅' if self.video_detector and self.video_detector.loaded else '❌'}")
+                logger.info(f"Audio detector: {'✅' if self.audio_detector and self.audio_detector.loaded else '❌'}")
             else:
                 logger.error("❌ No detectors loaded successfully")
                 
@@ -302,9 +335,9 @@ def test_unified_detector():
         print(f"Test failed: {e}")
         return False
 
-def get_unified_detector():
+def get_unified_detector(config=None):
     """Get singleton instance of UnifiedDetector"""
-    return UnifiedDetector()
+    return UnifiedDetector(config)
 
 if __name__ == "__main__":
     test_unified_detector()

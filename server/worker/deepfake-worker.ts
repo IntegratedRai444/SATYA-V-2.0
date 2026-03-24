@@ -8,7 +8,7 @@
 import { Worker, Job } from 'bullmq';
 import axios from 'axios';
 import { redisConnection } from '../lib/redis';
-import { deepfakeQueue, DeepfakeJobData, DeepfakeJobResult } from '../queue/deepfake-queue';
+import { deepfakeQueue, DeepfakeJobData } from '../queue/deepfake-queue';
 import { logger } from '../config/logger';
 
 // Worker configuration
@@ -41,7 +41,7 @@ class DeepfakeWorker {
         WORKER_CONFIG.name,
         this.processJob.bind(this),
         {
-          connection: redisConnection.getInstance(),
+          connection: redisConnection.getInstance() as any,
           concurrency: WORKER_CONFIG.concurrency,
         }
       );
@@ -266,28 +266,29 @@ class DeepfakeWorker {
   }
 
   /**
-   * Graceful shutdown
+   * Graceful shutdown - DO NOT crash the system
    */
   public static async close(): Promise<void> {
     if (this.instance) {
       try {
-        logger.info('🔄 Shutting down deepfake worker...');
+        logger.info('🔄 Shutting down deepfake worker gracefully...');
         
         // Wait for current jobs to complete (max 30 seconds)
         await this.instance.close();
         
         logger.info('✅ Deepfake worker closed successfully');
       } catch (error) {
-        logger.error('❌ Error closing worker:', error);
-        throw error;
-      } finally {
-        this.instance = null;
+        logger.error('❌ Error closing deepfake worker:', error);
       }
+      // Let the process exit naturally, don't force it
     }
   }
 }
 
-// Export worker instance
+// Export worker class
+export { DeepfakeWorker };
+
+// Export worker instance getter
 export const deepfakeWorker = DeepfakeWorker;
 
 // Export default

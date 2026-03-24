@@ -84,25 +84,33 @@ class TextNLPDetector:
         self._load_nlp_models()
 
     def _default_config(self) -> Dict:
-        """Default configuration"""
+        """Default configuration with explicit model definitions"""
         return {
             "models": {
                 "ai_text_detector": {
                     "enabled": True,
-                    "model_options": [
-                        "roberta-base-openai-detector",
-                        "distilbert-base-uncased",
-                    ],
+                    "model_name": "roberta-base-openai-detector",
+                    "fallback_model": "distilbert-base-uncased-finetuned-sst-2-english",
                 },
-                "sentiment": {"enabled": True},
-                "ner": {"enabled": True},
+                "sentiment": {
+                    "enabled": True,
+                    "model_name": "cardiffnlp/twitter-roberta-base-sentiment-latest",
+                },
+                "ner": {
+                    "enabled": True,
+                    "model_name": "dbmdz/bert-large-cased-finetuned-conll03-english",
+                },
+                "classification": {
+                    "enabled": True,
+                    "model_name": "microsoft/DialoGPT-medium",
+                },
             },
             "analysis": {
                 "enable_linguistic": True,
                 "enable_sentiment": True,
                 "enable_coherence": True,
                 "enable_entities": True,
-                "enable_fact_check": True,
+                "enable_fact_check": False,  # Disabled for performance
             },
             "thresholds": {
                 "ai_generated": 0.7,
@@ -112,60 +120,101 @@ class TextNLPDetector:
         }
 
     def _load_nlp_models(self):
-        """Load NLP transformer models"""
+        """Load NLP transformer models with explicit model definitions"""
         if not TRANSFORMERS_AVAILABLE:
-            logger.warning("⚠️ Transformers not available, NLP detection disabled")
+            logger.error("❌ Transformers not available - NLP detection disabled")
+            self.models_loaded = False
+            return False
+        
+        if not NLTK_AVAILABLE:
+            logger.error("❌ NLTK not available - install with: pip install nltk")
+            self.models_loaded = False
+            return False
+        
+        if not TEXTBLOB_AVAILABLE:
+            logger.error("❌ TextBlob not available - install with: pip install textblob")
+            self.models_loaded = False
             return False
 
         try:
-            logger.info("📦 Loading NLP models...")
+            logger.info("📦 Loading explicit NLP models...")
 
-            # 1. AI-generated text detector
-            try:
-                # Try RoBERTa-based AI text detector
-                self.tokenizer = AutoTokenizer.from_pretrained("roberta-base")
-                self.model = AutoModelForSequenceClassification.from_pretrained(
-                    "roberta-base"
-                )
-                self.model = self.model.to(self.device)
-                self.model.eval()
-                logger.info("✅ RoBERTa model loaded for AI text detection")
-            except Exception as e:
-                logger.warning(f"Could not load RoBERTa: {e}")
+            # 1. AI-generated text detector - explicit model
+            if self.config["models"]["ai_text_detector"]["enabled"]:
+                model_name = self.config["models"]["ai_text_detector"]["model_name"]
+                try:
+                    self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+                    self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
+                    self.model = self.model.to(self.device)
+                    self.model.eval()
+                    logger.info(f"✅ AI text detector loaded: {model_name}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to load AI text detector '{model_name}': {e}")
+                    # No fallback - fail fast
+                    self.models_loaded = False
+                    return False
 
-            # 2. Sentiment analysis pipeline
+            # 2. Sentiment analysis - explicit model
             if self.config["models"]["sentiment"]["enabled"]:
+                model_name = self.config["models"]["sentiment"]["model_name"]
                 try:
                     self.sentiment_analyzer = pipeline(
-                        "sentiment-analysis", device=0 if self.device == "cuda" else -1
+                        "sentiment-analysis", 
+                        model=model_name,
+                        device=0 if self.device == "cuda" else -1
                     )
-                    logger.info("✅ Sentiment analyzer loaded")
+                    logger.info(f"✅ Sentiment analyzer loaded: {model_name}")
                 except Exception as e:
-                    logger.warning(f"Could not load sentiment analyzer: {e}")
+                    logger.error(f"❌ Failed to load sentiment analyzer '{model_name}': {e}")
+                    # No fallback - fail fast
+                    self.models_loaded = False
+                    return False
 
-            # 3. Named Entity Recognition
+            # 3. Named Entity Recognition - explicit model
             if self.config["models"]["ner"]["enabled"]:
+                model_name = self.config["models"]["ner"]["model_name"]
                 try:
                     self.ner_pipeline = pipeline(
                         "ner",
+                        model=model_name,
                         device=0 if self.device == "cuda" else -1,
                         aggregation_strategy="simple",
                     )
-                    logger.info("✅ NER pipeline loaded")
+                    logger.info(f"✅ NER pipeline loaded: {model_name}")
                 except Exception as e:
-                    logger.warning(f"Could not load NER: {e}")
+                    logger.error(f"❌ Failed to load NER pipeline '{model_name}': {e}")
+                    # No fallback - fail fast
+                    self.models_loaded = False
+                    return False
+
+            # 4. Classification model - explicit model
+            if self.config["models"]["classification"]["enabled"]:
+                model_name = self.config["models"]["classification"]["model_name"]
+                try:
+                    self.classification_pipeline = pipeline(
+                        "text-classification",
+                        model=model_name,
+                        device=0 if self.device == "cuda" else -1
+                    )
+                    logger.info(f"✅ Classification pipeline loaded: {model_name}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to load classification pipeline '{model_name}': {e}")
+                    # No fallback - fail fast
+                    self.models_loaded = False
+                    return False
 
             self.models_loaded = True
-            logger.info("✅ All NLP models loaded successfully")
+            logger.info("✅ All explicit NLP models loaded successfully")
             return True
 
         except Exception as e:
             logger.error(f"❌ Failed to load NLP models: {e}")
+            self.models_loaded = False
             return False
 
     def detect(self, text: str, metadata: Optional[Dict] = None) -> Dict:
         """
-        Comprehensive text analysis
+        Comprehensive text analysis with fail-fast behavior
 
         Args:
             text: Text to analyze
@@ -176,6 +225,17 @@ class TextNLPDetector:
         """
         try:
             logger.info(f"🔍 Analyzing text ({len(text)} characters)")
+            
+            # Check if models are loaded
+            if not self.models_loaded:
+                logger.error("❌ NLP models not loaded - cannot analyze text")
+                return {
+                    "success": False,
+                    "error": "NLP models not available",
+                    "message": "Text analysis unavailable - models failed to load",
+                    "confidence": 0.0,
+                    "label": "unavailable"
+                }
 
             # Initialize results
             results = {
@@ -195,20 +255,37 @@ class TextNLPDetector:
                 "flags": [],
             }
 
-            # 1. AI-generated text detection
-            if self.models_loaded and self.model is not None:
-                ai_result = self._detect_ai_generated_text(text)
-                results["details"]["ai_text_detection"] = ai_result
-                logger.info(f"AI Text Detection: {ai_result['score']:.3f}")
+            # 1. AI-generated text detection - required
+            if not self.model or not self.tokenizer:
+                logger.error("❌ AI text detection model not available")
+                return {
+                    "success": False,
+                    "error": "AI text detection model not available",
+                    "confidence": 0.0,
+                    "label": "unavailable"
+                }
+            
+            ai_result = self._detect_ai_generated_text(text)
+            results["details"]["ai_text_detection"] = ai_result
+            logger.info(f"AI Text Detection: {ai_result['score']:.3f}")
 
-            # 2. Linguistic pattern analysis
+            # 2. Linguistic pattern analysis - always enabled
             if self.config["analysis"]["enable_linguistic"]:
                 linguistic_result = self._analyze_linguistic_patterns(text)
                 results["details"]["linguistic_analysis"] = linguistic_result
                 logger.info(f"Linguistic Analysis: {linguistic_result['score']:.3f}")
 
-            # 3. Sentiment analysis
-            if self.config["analysis"]["enable_sentiment"] and self.sentiment_analyzer:
+            # 3. Sentiment analysis - required if enabled
+            if self.config["analysis"]["enable_sentiment"]:
+                if not self.sentiment_analyzer:
+                    logger.error("❌ Sentiment analyzer not available")
+                    return {
+                        "success": False,
+                        "error": "Sentiment analysis model not available",
+                        "confidence": 0.0,
+                        "label": "unavailable"
+                    }
+                
                 sentiment_result = self._analyze_sentiment(text)
                 results["details"]["sentiment_analysis"] = sentiment_result
                 logger.info(f"Sentiment Analysis: {sentiment_result['score']:.3f}")

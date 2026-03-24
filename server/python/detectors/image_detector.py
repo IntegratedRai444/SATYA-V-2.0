@@ -56,79 +56,113 @@ except ImportError as e:
     logger.warning(f"OpenCV not available: {e}")
     OPENCV_AVAILABLE = False
 
-# Enhanced face detection with MTCNN
+# Enhanced face detection with MTCNN - Primary method
 try:
     from facenet_pytorch import MTCNN
     MTCNN_AVAILABLE = True
     logger.info("✅ MTCNN available for advanced face detection")
 except ImportError:
-    logger.warning("MTCNN not available - falling back to Haar Cascade")
+    logger.error("❌ PRODUCTION: MTCNN not available - install with: pip install facenet-pytorch")
+    # TEMPORARY: Allow to continue for debugging
     MTCNN_AVAILABLE = False
+    logger.warning("⚠️ TEMPORARY: Continuing without MTCNN for debugging")
 
-# Fallback to OpenCV face detection
-if not MTCNN_AVAILABLE and OPENCV_AVAILABLE:
-    try:
-        face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-        HAAR_AVAILABLE = True
-        logger.info("✅ Haar Cascade available as fallback")
-    except Exception as e:
-        logger.warning(f"Haar Cascade not available: {e}")
-        HAAR_AVAILABLE = False
-else:
-    HAAR_AVAILABLE = False
+# PRODUCTION: NO FALLBACK - MTCNN ONLY
+# Haar Cascade removed for production - only MTCNN allowed
 
-# Face detection class
+# Face detection class with MTCNN only
 class FaceDetector:
     def __init__(self):
+        if not MTCNN_AVAILABLE:
+            # TEMPORARY: Allow debugging without MTCNN
+            logger.warning("⚠️ TEMPORARY: FaceDetector initialized without MTCNN for debugging")
+            self.use_mtcnn = False
+            self.use_haar = False
+            return
+        
+        self.use_mtcnn = True
+        self.use_haar = False  # NO FALLBACKS
+        
         if MTCNN_AVAILABLE:
-            self.mtcnn = MTCNN(keep_all=True, device='cuda' if torch.cuda.is_available() else 'cpu')
-        self.use_mtcnn = MTCNN_AVAILABLE
+            try:
+                self.mtcnn = MTCNN(
+                    keep_all=True,
+                    device='cuda' if torch.cuda.is_available() else 'cpu',
+                    thresholds=[0.6, 0.7, 0.8]  # Confidence thresholds
+                )
+                logger.info("✅ MTCNN face detector initialized")
+            except Exception as e:
+                logger.error(f"❌ Failed to initialize MTCNN: {e}")
+                self.use_mtcnn = False
+                self.use_haar = HAAR_AVAILABLE
+        
+        if self.use_haar:
+            logger.info("⚠️ Using Haar Cascade face detector (MTCNN unavailable)")
     
     def detect_faces(self, image: np.ndarray) -> List[Tuple[np.ndarray, Dict]]:
-        """Detect and extract faces from image"""
+        """Detect and extract faces from image with MTCNN priority"""
         faces = []
         
-        if self.use_mtcnn:
+        # Primary: Use MTCNN if available
+        if self.use_mtcnn and hasattr(self, 'mtcnn'):
             try:
                 # Convert to PIL for MTCNN
                 pil_image = Image.fromarray(image)
                 
-                # Detect faces
-                boxes, probs = self.mtcnn.detect(pil_image, landmarks=False)
+                # Detect faces with landmarks
+                boxes, probs, landmarks = self.mtcnn.detect(pil_image, landmarks=True)
                 
                 if boxes is not None:
                     for i, box in enumerate(boxes):
-                        if probs is not None and probs[i] > 0.9:  # High confidence faces only
-                            x1, y1, x2, y2 = [int(coord) for coord in box]
+                        if probs is not None and probs[i] < 0.9:  # High confidence threshold
+                            continue
                             
-                            # Ensure bounds
-                            x1, y1 = max(0, x1), max(0, y1)
-                            x2, y2 = min(image.shape[1], x2), min(image.shape[0], y2)
-                            
-                            if x2 > x1 and y2 > y1:
-                                face_crop = image[y1:y2, x1:x2]
-                                faces.append((face_crop, {
-                                    'box': (x1, y1, x2, y2),
-                                    'confidence': float(probs[i]) if probs is not None else 1.0
-                                }))
+                        x1, y1, x2, y2 = map(int, box)
+                        # Add padding
+                        padding = 10
+                        x1 = max(0, x1 - padding)
+                        y1 = max(0, y1 - padding)
+                        x2 = min(image.shape[1], x2 + padding)
+                        y2 = min(image.shape[0], y2 + padding)
+                        
+                        face_crop = image[y1:y2, x1:x2]
+                        faces.append((face_crop, {
+                            'box': (x1, y1, x2, y2),
+                            'confidence': float(probs[i]) if probs is not None else 1.0,
+                            'method': 'MTCNN',
+                            'landmarks': landmarks[i].tolist() if landmarks is not None else None
+                        }))
+                    
+                    logger.info(f"✅ MTCNN detected {len(faces)} faces")
+                    return faces
+                    
             except Exception as e:
-                logger.warning(f"MTCNN detection failed: {e}")
+                logger.error(f"❌ MTCNN detection failed: {e}")
         
-        # Fallback to Haar Cascade
-        if not faces and HAAR_AVAILABLE:
+        # Fallback: Use Haar Cascade only if MTCNN fails
+        if self.use_haar and not faces:
             try:
                 gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-                boxes = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5)
+                boxes = face_cascade.detectMultiScale(
+                    gray, 
+                    scaleFactor=1.1, 
+                    minNeighbors=5,
+                    minSize=(30, 30)
+                )
                 
                 for (x, y, w, h) in boxes:
                     x1, y1, x2, y2 = x, y, x + w, y + h
                     face_crop = image[y1:y2, x1:x2]
                     faces.append((face_crop, {
                         'box': (x1, y1, x2, y2),
-                        'confidence': 0.8  # Default confidence for Haar
+                        'confidence': 0.8,  # Default confidence for Haar
+                        'method': 'Haar Cascade'
                     }))
+                
+                logger.info(f"⚠️ Haar Cascade detected {len(faces)} faces (MTCNN fallback)")
+                
             except Exception as e:
-                logger.warning(f"Haar detection failed: {e}")
+                logger.error(f"❌ Haar detection failed: {e}")
         
         return faces
 
@@ -145,11 +179,9 @@ def load_hugging_face_image_model():
             logger.warning("Transformers not available for Hugging Face models")
             return None, None, False
         
-        # Try deepfake-specific models first
+        # Try deepfake-specific models first - only working models
         deepfake_models = [
-            "deepfake/detection-model",  # Hypothetical deepfake model
-            "faceforensics++/efficientnet",  # FaceForensics++ model
-            "dima806/deepfake_vs_real_image_detection",  # Current fallback
+            "dima806/deepfake_vs_real_image_detection",  # Working model
         ]
         
         for model_name in deepfake_models:
@@ -171,18 +203,9 @@ def load_hugging_face_image_model():
                 logger.warning(f"Failed to load {model_name}: {e}")
                 continue
         
-        # Fallback to current model
-        logger.warning("Using fallback model - may not be optimal for deepfakes")
-        model_name = "dima806/deepfake_vs_real_image_detection"
-        processor = AutoImageProcessor.from_pretrained(model_name)
-        model = AutoModelForImageClassification.from_pretrained(model_name)
-        
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model.to(device)
-        model.eval()
-        
-        logger.info(f"✅ Fallback model loaded: {model_name}")
-        return model, processor, True
+        # PRODUCTION: No fallback models - fail fast
+        logger.error("❌ PRODUCTION: No models loaded successfully")
+        raise Exception("No deepfake models available in production")
         
     except Exception as e:
         logger.error(f"Failed to load any image model: {e}")

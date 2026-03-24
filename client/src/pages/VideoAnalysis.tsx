@@ -132,13 +132,11 @@ export default function VideoAnalysis() {
   // Subscribe to job updates when jobId changes
   useEffect(() => {
     if (jobId) {
-      console.log('🔍 DEBUG: Subscribing to video job updates for:', jobId);
       subscribeToJob(jobId);
       
       // Check for existing progress
       const progress = getJobProgress(jobId);
       if (progress) {
-        console.log('🔍 DEBUG: Found existing video job progress:', progress);
         
         if (progress.status === 'completed') {
           setAnalysisResult({
@@ -162,7 +160,7 @@ export default function VideoAnalysis() {
               `Model: ${(progress.result as any)?.details?.modelInfo?.name || 'SatyaAI'}`,
               'Video analysis completed successfully'
             ],
-            case_id: `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+            case_id: (progress.result as any)?.metadata?.report_code || `CASE_${Date.now()}`,
             analysis_date: new Date().toISOString(),
             technical_details: {
               processing_time_seconds: (progress.metrics as any)?.processingTime || 0

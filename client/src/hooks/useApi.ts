@@ -182,11 +182,11 @@ export const useTextAnalysis = () => {
       const response = await apiClient.post('/analysis/text', { text });
       
       // Extract jobId from response like other analysis methods
-      if (!response?.data?.success || !response?.data?.job_id) {
+      if (!response?.data?.success || !response?.data?.data?.jobId) {
         throw new Error('Failed to start text analysis');
       }
       
-      return { jobId: response.data.job_id };
+      return { jobId: response.data.data.jobId };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });

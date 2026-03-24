@@ -4,6 +4,9 @@ import { enhancedPythonBridge } from '../config/python-bridge';
 import { captureError } from '../services/error-monitor';
 import { setInterval } from 'timers';
 
+// Check if strict mode is enabled
+const STRICT_MODE = process.env.STRICT_MODE === 'true';
+
 interface ServiceHealth {
   python: boolean;
   database: boolean;
@@ -27,12 +30,19 @@ class FallbackManager {
   };
 
   private config: FallbackConfig = {
-    enablePythonFallback: true,
-    enableDatabaseFallback: true,
-    enableWebSocketFallback: true,
-    pythonFailureMessage: 'AI analysis service temporarily unavailable. Please try again later.',
-    databaseFailureMessage: 'Database temporarily unavailable. Your analysis is still being processed.',
-    webSocketFailureMessage: 'Real-time updates temporarily unavailable. Results will be available upon completion.'
+    // 🔴 PRODUCTION: Disable all fallbacks in strict mode
+    enablePythonFallback: !STRICT_MODE,
+    enableDatabaseFallback: !STRICT_MODE,
+    enableWebSocketFallback: !STRICT_MODE,
+    pythonFailureMessage: STRICT_MODE 
+      ? 'AI analysis service is unavailable. System is in strict mode.'
+      : 'AI analysis service temporarily unavailable. Please try again later.',
+    databaseFailureMessage: STRICT_MODE
+      ? 'Database is unavailable. System is in strict mode.'
+      : 'Database temporarily unavailable. Your analysis is still being processed.',
+    webSocketFailureMessage: STRICT_MODE
+      ? 'Real-time updates are unavailable. System is in strict mode.'
+      : 'Real-time updates temporarily unavailable. Results will be available upon completion.'
   };
 
   // Check service health
@@ -79,25 +89,44 @@ class FallbackManager {
       if (req.path.includes('/analysis') && req.method === 'POST') {
         this.checkServiceHealth();
 
-        // Python service fallback
-        if (finalConfig.enablePythonFallback && !this.serviceHealth.python) {
-          logger.warn('[FALLBACK] Python service down, returning fallback response', {
-            path: req.path,
-            method: req.method
-          });
-
-          return res.status(503).json({
-            success: false,
-            error: {
-              code: 'AI_SERVICE_UNAVAILABLE',
-              message: finalConfig.pythonFailureMessage,
-              retryAfter: 60
-            },
-            fallback: {
-                type: 'python_service_down',
-                message: 'AI analysis service is temporarily unavailable'
+        // 🔴 PRODUCTION: In strict mode, fail fast instead of fallback
+        if (STRICT_MODE) {
+          if (!this.serviceHealth.python) {
+            logger.error('[STRICT_MODE] Python service down - failing fast', {
+              path: req.path,
+              method: req.method
+            });
+            return res.status(503).json({
+              success: false,
+              error: {
+                code: 'AI_SERVICE_UNAVAILABLE',
+                message: 'AI analysis service is unavailable. System is in strict mode - no fallbacks allowed.',
+                retryAfter: 60,
+                strictMode: true
               }
-          });
+            });
+          }
+        } else {
+          // Development mode: Allow fallbacks
+          if (finalConfig.enablePythonFallback && !this.serviceHealth.python) {
+            logger.warn('[FALLBACK] Python service down, returning fallback response', {
+              path: req.path,
+              method: req.method
+            });
+
+            return res.status(503).json({
+              success: false,
+              error: {
+                code: 'AI_SERVICE_UNAVAILABLE',
+                message: finalConfig.pythonFailureMessage,
+                retryAfter: 60
+              },
+              fallback: {
+                  type: 'python_service_down',
+                  message: 'AI analysis service is temporarily unavailable'
+                }
+            });
+          }
         }
 
         // Database fallback

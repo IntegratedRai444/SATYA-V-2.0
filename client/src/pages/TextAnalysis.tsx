@@ -47,13 +47,11 @@ const TextAnalysis: React.FC = () => {
   // Subscribe to job updates when jobId changes
   useEffect(() => {
     if (jobId) {
-      console.log('🔍 DEBUG: Subscribing to text job updates for:', jobId);
       subscribeToJob(jobId);
       
       // Check for existing progress
       const progress = getJobProgress(jobId);
       if (progress) {
-        console.log('🔍 DEBUG: Found existing text job progress:', progress);
         
         if (progress.status === 'completed') {
           const analysisResult: TextAnalysisResult = {

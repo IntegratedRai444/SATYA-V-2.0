@@ -77,6 +77,22 @@ class DatabaseManager:
                 "error": str(e)
             }
     
+    async def test_connection(self):
+        """Test database connection"""
+        try:
+            if self.async_engine:
+                async with self.async_engine.begin() as conn:
+                    await conn.execute(text("SELECT 1"))
+                return {"healthy": True, "database_connected": True}
+            else:
+                return {"healthy": False, "database_connected": False, "error": "Database not initialized"}
+        except Exception as e:
+            return {
+                "healthy": False,
+                "database_connected": False,
+                "error": str(e)
+            }
+    
     async def close(self):
         """Close database connections"""
         if self.async_engine:
@@ -85,3 +101,7 @@ class DatabaseManager:
 
 # Global instance
 database_manager = DatabaseManager()
+
+def get_db_manager():
+    """Get the global database manager instance"""
+    return database_manager

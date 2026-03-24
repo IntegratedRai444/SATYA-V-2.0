@@ -14,7 +14,7 @@ import numpy as np
 
 # Import our upgraded image detector
 try:
-    from image_detector import ImageDetector
+    from .image_detector import ImageDetector
     IMAGE_DETECTOR_AVAILABLE = True
     logger = logging.getLogger(__name__)
     logger.info("✅ Upgraded image detector imported for video analysis")
