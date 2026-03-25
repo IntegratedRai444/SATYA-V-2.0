@@ -102,8 +102,8 @@ def initialize_detectors():
     
     try:
         # Import and initialize image detector
-        from detectors.image_detector import EnhancedDeepfakeDetector
-        image_detector = EnhancedDeepfakeDetector()
+        from detectors.image_detector import ImageDetector
+        image_detector = ImageDetector()
         
         # PRODUCTION: Verify detector has real models
         status = image_detector.get_model_status()

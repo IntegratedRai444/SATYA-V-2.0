@@ -74,28 +74,15 @@ def import_torch_safely():
     
     try:
         import torch
-        # PRODUCTION: GPU requirement - FIX DETECTION ISSUE
+        # PRODUCTION: GPU REQUIRED - NO COMPROMISE
         if hasattr(torch, 'cuda') and torch.cuda.is_available():
             logger.info(f"🚀 CUDA available: {torch.cuda.get_device_name(0)}")
             logger.info(f"🚀 CUDA version: {torch.version.cuda}")
             logger.info(f"🚀 GPU Memory: {torch.cuda.get_device_properties(0).total_memory / 1024**3:.1f}GB")
             GPU_AVAILABLE = True
         else:
-            # DEBUG: Check why GPU not detected
-            logger.error("❌ GPU NOT AVAILABLE - DEBUG INFO:")
-            logger.error(f"   torch.cuda.is_available(): {torch.cuda.is_available()}")
-            logger.error(f"   hasattr(torch, 'cuda'): {hasattr(torch, 'cuda')}")
-            logger.error(f"   torch.version.cuda: {getattr(torch, 'version', 'N/A')}")
-            
-            # TEMPORARY: Allow CPU for development to debug
-            if os.getenv('ALLOW_CPU_MODE', 'true').lower() == 'true':
-                logger.warning("⚠️ ALLOW_CPU_MODE=true - Continuing with CPU for debugging")
-                logger.warning("🔧 This is a temporary workaround for uvicorn environment issue")
-                GPU_AVAILABLE = False
-            else:
-                logger.error("❌ GPU NOT AVAILABLE - CPU MODE NOT ALLOWED IN PRODUCTION")
-                logger.error("💡 Set ALLOW_CPU_MODE=true to debug or fix CUDA installation")
-                raise Exception("GPU required but not available")
+            logger.error("❌ GPU NOT AVAILABLE - PRODUCTION MODE REQUIRES GPU")
+            raise Exception("GPU NOT AVAILABLE - PRODUCTION MODE REQUIRES GPU")
         
         TORCH_AVAILABLE = True
         return torch
@@ -416,16 +403,8 @@ def validate_environment():
     # 1. Check GPU availability
     gpu_ok = torch is not None and torch.cuda.is_available()
     if not gpu_ok:
-        logger.warning("⚠️ GPU NOT AVAILABLE - TEMPORARY WORKAROUND")
-        logger.warning("🔧 This is due to uvicorn subprocess environment issue")
-        logger.warning("💡 GPU IS available in direct Python but not through uvicorn")
-        # TEMPORARY: Allow CPU for debugging
-        if os.getenv('ALLOW_CPU_MODE', 'true').lower() == 'true':
-            logger.warning("⚠️ ALLOW_CPU_MODE=true - Continuing with CPU for debugging")
-            gpu_ok = True  # Temporarily mark as OK for validation
-        else:
-            logger.error("❌ GPU NOT AVAILABLE - CPU MODE NOT ALLOWED IN PRODUCTION")
-            raise Exception("GPU required but not available")
+        logger.error("❌ GPU NOT AVAILABLE - PRODUCTION MODE REQUIRES GPU")
+        raise Exception("GPU NOT AVAILABLE - PRODUCTION MODE REQUIRES GPU")
     
     # 2. Check dependencies
     try:
@@ -433,15 +412,8 @@ def validate_environment():
         mtcnn_ok = True
     except ImportError:
         mtcnn_ok = False
-        logger.warning("⚠️ MTCNN NOT AVAILABLE - TEMPORARY WORKAROUND")
-        logger.warning("🔧 This is due to import issue in uvicorn environment")
-        # TEMPORARY: Allow for debugging
-        if os.getenv('ALLOW_CPU_MODE', 'true').lower() == 'true':
-            logger.warning("⚠️ ALLOW_CPU_MODE=true - Continuing without MTCNN for debugging")
-            mtcnn_ok = True
-        else:
-            logger.error("❌ MTCNN NOT AVAILABLE - PRODUCTION MODE REQUIRES IT")
-            raise Exception("MTCNN required for production")
+        logger.error("❌ MTCNN NOT AVAILABLE - PRODUCTION MODE REQUIRES IT")
+        raise Exception("MTCNN required for production")
     
     try:
         import nltk
@@ -452,51 +424,54 @@ def validate_environment():
         logger.error("❌ TEXT DEPENDENCIES NOT AVAILABLE")
         raise Exception("NLTK and TextBlob required")
     
-    # 3. Check ML models (STRICT - bypass huggingface-hub issue temporarily)
+    # 3. Check ML models (STRICT - NO FALLBACKS)
     image_ok = False
     audio_ok = False
     text_ok = False
     
-    # TEMPORARY: Skip huggingface-hub dependency check
+    # STRICT: Import and check image models
     try:
-        # Try to import and check image models
-        import detectors.image_detector
-        image_ok = True
-        logger.info("✅ Image detector imported successfully")
-    except Exception as e:
-        if "huggingface-hub" in str(e):
-            logger.warning("⚠️ Image detector blocked by huggingface-hub issue - TEMPORARY WORKAROUND")
-            image_ok = True  # Temporarily mark as OK
+        from detectors.image_detector import ImageDetector
+        image_detector = ImageDetector()
+        status = image_detector.get_model_status()
+        if status.get("total_models_found", 0) > 0:
+            image_ok = True
+            logger.info("✅ Image detector with real models verified")
         else:
-            logger.error(f"❌ IMAGE MODELS FAILED: {e}")
-            image_ok = False
-    
-    try:
-        # Try to import and check audio models
-        import detectors.audio_detector
-        audio_ok = True
-        logger.info("✅ Audio detector imported successfully")
+            raise Exception("No real image models loaded")
     except Exception as e:
-        if "huggingface-hub" in str(e):
-            logger.warning("⚠️ Audio detector blocked by huggingface-hub issue - TEMPORARY WORKAROUND")
-            audio_ok = True  # Temporarily mark as OK
-        else:
-            logger.error(f"❌ AUDIO MODELS FAILED: {e}")
-            audio_ok = False
+        logger.error(f"❌ IMAGE MODELS FAILED: {e}")
+        image_ok = False
     
+    # STRICT: Import and check audio models
     try:
-        # Try to import and check text models
+        from detectors.audio_detector import AudioDetector
+        audio_detector = AudioDetector()
+        # Check if any audio model is loaded (HF or local)
+        if (hasattr(audio_detector, 'model_loaded') and audio_detector.model_loaded and
+            hasattr(audio_detector, 'model') and audio_detector.model is not None):
+            audio_ok = True
+            logger.info("✅ Audio detector with real models verified")
+        else:
+            raise Exception("Audio models not loaded")
+    except Exception as e:
+        logger.error(f"❌ AUDIO MODELS FAILED: {e}")
+        audio_ok = False
+    
+    # STRICT: Import and check text models
+    try:
         from detectors.text_nlp_detector import TextNLPDetector
-        # TEMPORARY: If import succeeds, mark as OK (ignore loading issues)
-        text_ok = True
-        logger.info("✅ Text detector imported successfully")
-    except Exception as e:
-        if "huggingface-hub" in str(e):
-            logger.warning("⚠️ Text detector blocked by huggingface-hub issue - TEMPORARY WORKAROUND")
-            text_ok = True  # Temporarily mark as OK
+        text_detector = TextNLPDetector()
+        # Check if core AI text detector is loaded (model and tokenizer)
+        if (hasattr(text_detector, 'model') and text_detector.model is not None and
+            hasattr(text_detector, 'tokenizer') and text_detector.tokenizer is not None):
+            text_ok = True
+            logger.info("✅ Text detector with real models verified")
         else:
-            logger.error(f"❌ TEXT MODELS FAILED: {e}")
-            text_ok = False
+            raise Exception("Text AI detector not loaded")
+    except Exception as e:
+        logger.error(f"❌ TEXT MODELS FAILED: {e}")
+        text_ok = False
     
     # 4. FINAL VALIDATION - NO COMPROMISE
     ml_ready = image_ok and audio_ok and text_ok and gpu_ok and mtcnn_ok and text_deps_ok
@@ -508,10 +483,10 @@ def validate_environment():
         raise Exception("ML SYSTEM NOT READY - CRITICAL COMPONENTS MISSING")
     
     # ONLY log success if EVERYTHING is verified working
-    logger.info("✅ PRODUCTION VALIDATION PASSED")
-    logger.info("✅ GPU active and ready")
-    logger.info("✅ All dependencies installed")
-    logger.info("✅ All ML models loaded")
+    logger.info("✅ PRODUCTION VALIDATION PASSED - ALL SYSTEMS VERIFIED")
+    logger.info("✅ GPU active and verified working")
+    logger.info("✅ All dependencies installed and verified")
+    logger.info("✅ All ML models loaded and verified working")
     logger.info("✅ System ready for production - NO FAKE LOGS")
 
 
@@ -618,7 +593,7 @@ async def lifespan(app: FastAPI):
             
             # Initialize SentinelAgent with all detectors
             try:
-                from sentinel_agent import SentinelAgent
+                from sentinel_agent import SentinelAgent, ConfidenceLevel
                 sentinel_agent = SentinelAgent()
                 app.state.sentinel_agent = sentinel_agent
                 

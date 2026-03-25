@@ -63,9 +63,7 @@ try:
     logger.info("✅ MTCNN available for advanced face detection")
 except ImportError:
     logger.error("❌ PRODUCTION: MTCNN not available - install with: pip install facenet-pytorch")
-    # TEMPORARY: Allow to continue for debugging
-    MTCNN_AVAILABLE = False
-    logger.warning("⚠️ TEMPORARY: Continuing without MTCNN for debugging")
+    raise Exception("MTCNN required for production image detection")
 
 # PRODUCTION: NO FALLBACK - MTCNN ONLY
 # Haar Cascade removed for production - only MTCNN allowed
@@ -74,12 +72,7 @@ except ImportError:
 class FaceDetector:
     def __init__(self):
         if not MTCNN_AVAILABLE:
-            # TEMPORARY: Allow debugging without MTCNN
-            logger.warning("⚠️ TEMPORARY: FaceDetector initialized without MTCNN for debugging")
-            self.use_mtcnn = False
-            self.use_haar = False
-            return
-        
+            raise Exception("MTCNN required for production")
         self.use_mtcnn = True
         self.use_haar = False  # NO FALLBACKS
         
@@ -1127,6 +1120,37 @@ class ImageDetector:
             except Exception as e:
                 logger.error(f"Failed to initialize simple CNN: {e}")
                 self.simple_cnn = None
+    
+    def get_model_status(self):
+        """
+        Get the status of loaded models for validation.
+        
+        Returns:
+            dict: Dictionary containing model status information
+        """
+        status = {
+            "total_models_found": 0,
+            "models_loaded": [],
+            "models_available": self.models_available,
+            "advanced_model": self.advanced_model is not None,
+            "simple_cnn": self.simple_cnn is not None,
+            "local_models": LOCAL_MODELS_AVAILABLE
+        }
+        
+        # Count available models
+        if self.models_available:
+            status["total_models_found"] = 1
+            status["models_loaded"].append("local_models")
+        
+        if self.advanced_model:
+            status["total_models_found"] += 1
+            status["models_loaded"].append("advanced_model")
+            
+        if self.simple_cnn:
+            status["total_models_found"] += 1
+            status["models_loaded"].append("simple_cnn")
+            
+        return status
     
     def _setup_basic_analysis(self):
         """

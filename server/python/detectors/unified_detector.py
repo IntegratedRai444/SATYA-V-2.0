@@ -89,10 +89,12 @@ class UnifiedDetector:
                 logger.info(f"Audio detector: {'✅' if self.audio_detector and self.audio_detector.loaded else '❌'}")
             else:
                 logger.error("❌ No detectors loaded successfully")
+                raise Exception("CRITICAL: No ML detectors initialized - SYSTEM NOT READY")
                 
         except Exception as e:
             logger.error(f"Failed to initialize detectors: {e}")
             self.loaded = False
+            raise Exception(f"CRITICAL: Cannot initialize detectors: {e}")
     
     def detect_image(self, image_path: str) -> Dict[str, Any]:
         """Detect deepfake in image"""
