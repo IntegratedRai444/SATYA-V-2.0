@@ -109,7 +109,7 @@ class Settings(BaseSettings):
     TEST_DATABASE_URL: Optional[str] = None
 
     # Redis
-    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_URL: Optional[str] = None  # No default - must be set in .env
 
     # Supabase
     SUPABASE_URL: Optional[str] = None

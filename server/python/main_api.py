@@ -15,17 +15,45 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 load_dotenv()
 load_dotenv('../../.env')
 
-# FAST STARTUP CONFIGURATION - DISABLED FOR PRODUCTION
-# CRITICAL FIX: Disable lazy loading to ensure models load properly
-os.environ['LAZY_LOAD_MODELS'] = 'false'  # Changed: Force model loading
-os.environ['STARTUP_MODE'] = 'production'  # Changed: Production mode
-os.environ['DISABLE_AUDIO_PRELOAD'] = 'false'  # Changed: Enable audio preload
-os.environ['DISABLE_ADVANCED_PRELOAD'] = 'false'  # Changed: Enable advanced preload
-os.environ['FAST_STARTUP'] = 'false'  # Changed: Full startup
-os.environ['SKIP_HEAVY_IMPORTS'] = 'false'  # Changed: Load all imports
-os.environ['LAZY_ML_LOADING'] = 'false'  # Changed: Load ML models immediately
-os.environ['FORCE_ML_LOADING'] = 'true'  # Ensure ML models load
-os.environ['EAGER_LOAD_IMAGE'] = 'true'  # Eagerly load image models
+# EXECUTION MODE CONFIGURATION
+# DEV MODE: Fast startup, minimal models, direct execution
+# PRODUCTION MODE: Full startup, all models, optimized for scale
+
+node_env = os.getenv('NODE_ENV', 'development')
+force_mode = os.getenv('FORCE_EXECUTION_MODE')
+execution_mode = force_mode or node_env
+
+if execution_mode == 'development':
+    # 🚀 DEV MODE: Fast startup configuration
+    print("🚀 DEV MODE: Fast startup configuration")
+    os.environ['LAZY_LOAD_MODELS'] = 'true'  # Lazy load for speed
+    os.environ['STARTUP_MODE'] = 'development'
+    os.environ['DISABLE_AUDIO_PRELOAD'] = 'true'  # Skip audio for speed
+    os.environ['DISABLE_ADVANCED_PRELOAD'] = 'true'  # Skip advanced features
+    os.environ['FAST_STARTUP'] = 'true'  # Fast startup
+    os.environ['SKIP_HEAVY_IMPORTS'] = 'true'  # Skip heavy imports
+    os.environ['LAZY_ML_LOADING'] = 'true'  # Lazy ML loading
+    os.environ['FORCE_ML_LOADING'] = 'false'  # Don't force load
+    os.environ['EAGER_LOAD_IMAGE'] = 'false'  # Lazy image loading
+    os.environ['MAX_RESOLUTION'] = '512'  # Limit resolution for speed
+    os.environ['OPTIMIZE_FOR_SPEED'] = 'true'  # Speed optimization
+    os.environ['REDUCE_MODEL_SIZE'] = 'true'  # Use smaller models
+else:
+    # 🔄 PRODUCTION MODE: Full configuration
+    print("🔄 PRODUCTION MODE: Full configuration")
+    os.environ['LAZY_LOAD_MODELS'] = 'false'  # Load all models
+    os.environ['STARTUP_MODE'] = 'production'
+    os.environ['DISABLE_AUDIO_PRELOAD'] = 'false'  # Enable audio
+    os.environ['DISABLE_ADVANCED_PRELOAD'] = 'false'  # Enable advanced features
+    os.environ['FAST_STARTUP'] = 'false'  # Full startup
+    os.environ['SKIP_HEAVY_IMPORTS'] = 'false'  # Load all imports
+    os.environ['LAZY_ML_LOADING'] = 'false'  # Load ML models immediately
+    os.environ['FORCE_ML_LOADING'] = 'true'  # Force model loading
+    os.environ['EAGER_LOAD_IMAGE'] = 'true'  # Eagerly load image models
+    os.environ['MAX_RESOLUTION'] = '1024'  # Higher resolution for accuracy
+    os.environ['OPTIMIZE_FOR_SPEED'] = 'false'  # Accuracy over speed
+    os.environ['REDUCE_MODEL_SIZE'] = 'false'  # Use full models
+
 # Disable HuggingFace downloads during startup
 os.environ['TRANSFORMERS_OFFLINE'] = 'true'
 os.environ['HF_DATASETS_OFFLINE'] = 'true'
@@ -490,8 +518,44 @@ def validate_environment():
     logger.info("✅ System ready for production - NO FAKE LOGS")
 
 
-# Validate environment before starting the server
-validate_environment()
+# PRODUCTION: Clean startup sequence
+def startup_sequence():
+    """Clean startup sequence for production"""
+    logger.info("🚀 SatyaAI Production Startup Sequence")
+    
+    # 1. Validate environment
+    validate_environment()
+    
+    # 2. Initialize database (required)
+    logger.info("📦 Initializing database...")
+    from services.database import get_db_manager
+    db_manager = get_db_manager()
+    
+    # 3. Initialize ML components (required)
+    logger.info("🤖 Initializing ML components...")
+    from sentinel_agent import SentinelAgent, ConfidenceLevel
+    sentinel_agent = SentinelAgent()
+    
+    # 4. Initialize unified detector (required)
+    logger.info("🔧 Initializing unified detector...")
+    from detectors.unified_detector import UnifiedDetector
+    unified_detector = UnifiedDetector()
+    
+    # 5. Initialize cache
+    logger.info("💾 Initializing cache...")
+    from services.cache import CacheManager
+    cache_manager = CacheManager()
+    
+    logger.info("✅ All components initialized successfully")
+    return {
+        'sentinel_agent': sentinel_agent,
+        'unified_detector': unified_detector,
+        'cache_manager': cache_manager,
+        'db_manager': db_manager
+    }
+
+# Run startup sequence
+COMPONENTS = startup_sequence()
 
 
 @asynccontextmanager
@@ -575,17 +639,17 @@ async def lifespan(app: FastAPI):
                         break  # Success, exit retry loop
                     except Exception as e:
                         logger.error(f"❌ Database initialization failed: {e}")
-                        logger.warning("⚠️ Continuing without database - some features may be limited")
                         if attempt == max_retries - 1:
-                            logger.warning("⚠️ Max retries reached, continuing without database")
-                        break
+                            logger.error("❌ CRITICAL: Database required for production - aborting startup")
+                            raise Exception("Database initialization failed - required for production")
+                        continue
 
             except Exception as e:
                 logger.error(f"❌ Database setup failed: {e}")
-                logger.warning("⚠️ Continuing without database - some features may be limited")
+                raise Exception("Database required for production - cannot continue")
 
-
-        # Load ML models (CRITICAL - must succeed for production)
+            
+            # Load ML models (CRITICAL - must succeed for production)
 
         if ML_AVAILABLE:
 
@@ -634,9 +698,7 @@ async def lifespan(app: FastAPI):
 
             except Exception as e:
                 logger.error(f"❌ SentinelAgent initialization failed: {e}")
-                logger.warning("⚠️ Continuing without SentinelAgent - ML analysis will be limited")
-                # Set sentinel_agent to None but don't crash the service
-                app.state.sentinel_agent = None
+                raise Exception("SentinelAgent required for production - cannot continue")
 
             
             # Initialize unified detector for consistent interface (non-critical)
@@ -653,8 +715,8 @@ async def lifespan(app: FastAPI):
                     app.state.unified_detector = get_unified_detector(config)
                     logger.info("✅ Unified detector initialized with consistent interface")
                 except Exception as e:
-                    logger.warning(f"⚠️ Unified detector initialization failed (non-critical): {e}")
-                    app.state.unified_detector = None
+                    logger.error(f"❌ CRITICAL: Unified detector initialization failed: {e}")
+                    raise Exception("Unified detector required for production - cannot continue")
 
             
             # Initialize SatyaAI Core with multi-modal fusion (only if unified detector not available)
@@ -702,9 +764,21 @@ async def lifespan(app: FastAPI):
         try:
             from config import settings
             import redis
-            redis_client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
-            redis_client.ping()
-            logger.info("✅ Redis connected")
+            
+            if not settings.REDIS_URL:
+                logger.warning("⚠️ REDIS_URL not configured - skipping Redis connection")
+            else:
+                # Configure TLS for Upstash Redis with timeout
+                redis_client = redis.Redis.from_url(
+                    settings.REDIS_URL, 
+                    decode_responses=True,
+                    ssl_cert_reqs=None,  # Disable cert verification for Upstash
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                    retry_on_timeout=True
+                )
+                redis_client.ping()
+                logger.info("✅ Redis connected with TLS")
         except Exception as e:
             logger.error(f"❌ Redis connection failed: {e}")
         

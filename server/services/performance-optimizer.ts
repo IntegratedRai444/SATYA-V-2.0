@@ -4,8 +4,6 @@ import { setInterval, setImmediate, clearInterval } from 'timers';
 import checkDiskSpace from 'check-disk-space';
 import { logger } from '../config';
 
-type NodeJS = any; // Type declaration for NodeJS.Timeout
-
 interface PerformanceMetrics {
   timestamp: Date;
   memory: {
@@ -82,7 +80,6 @@ class PerformanceOptimizer extends EventEmitter {
     const memUsage = process.memoryUsage();
     const cpuUsage = process.cpuUsage();
     const totalMemory = os.totalmem();
-    const freeMemory = os.freemem();
     
     // Calculate memory percentage
     const memoryPercentage = ((memUsage.rss) / totalMemory) * 100;
@@ -294,7 +291,7 @@ class PerformanceOptimizer extends EventEmitter {
    */
   private async getDiskUsage(): Promise<{ used: number; available: number; percentage: number }> {
     try {
-      const diskSpace = await (checkDiskSpace as any)(process.cwd());
+      const diskSpace = await (checkDiskSpace as unknown as (path: string) => Promise<{ diskPath: string; free: number; size: number }>)(process.cwd());
       const total = diskSpace.size;
       const free = diskSpace.free;
       const used = total - free;

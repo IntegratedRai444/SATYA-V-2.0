@@ -2,7 +2,7 @@ import { Router, Response, Request } from 'express';
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
-import { requireAuth, authenticate } from '../middleware/auth.middleware';
+import { authenticateToken } from '../middleware/auth.middleware';
 import { parseAnalysisResult } from '../utils/result-parser';
 
 // Get centralized Supabase client
@@ -25,7 +25,7 @@ const dashboardRateLimit = rateLimit({
 // 🔥 PRODUCTION: Enhanced auth middleware - ALWAYS REQUIRE AUTH
 const checkAuth = (req: Request, res: Response, next: (err?: unknown) => void) => {
   // Always require authentication - remove development bypass
-  return authenticate(req, res, next);
+  return authenticateToken(req, res, next);
 };
 
 // GET /api/v2/dashboard/stats - Get dashboard statistics
@@ -248,7 +248,7 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
 
 // GET /api/v2/dashboard/recent-activity - Get recent user activity
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.get('/recent-activity', requireAuth, dashboardRateLimit, async (req: any, res: Response) => {
+router.get('/recent-activity', authenticateToken, dashboardRateLimit, async (req: any, res: Response) => {
   try {
     const userId = req.user?.id;
     

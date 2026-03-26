@@ -19,14 +19,20 @@ export const requestIdMiddleware = (req: Request, res: Response, next: NextFunct
   const responseWithId = res as ResponseWithId;
   
   // Generate unique request ID
-  requestWithId.id = randomUUID();
-  requestWithId.correlationId = requestWithId.id;
+  const id = randomUUID();
+  requestWithId.id = id;
+  requestWithId.correlationId = id;
   requestWithId.startTime = Date.now();
   
+  // Add tracing properties for compatibility
+  (req as any).requestId = id;
+  (req as any).traceId = id;
+  (req as any).spanId = randomUUID();
+  
   // Add request ID to response headers
-  responseWithId.setHeader('X-Request-ID', requestWithId.id);
-  responseWithId.setHeader('X-Correlation-ID', requestWithId.correlationId);
-  responseWithId.requestId = requestWithId.id;
+  responseWithId.setHeader('X-Request-ID', id);
+  responseWithId.setHeader('X-Correlation-ID', id);
+  responseWithId.requestId = id;
   
   next();
 };

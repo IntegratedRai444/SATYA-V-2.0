@@ -5,8 +5,6 @@ import rateLimit from 'express-rate-limit';
 import slowDown from 'express-slow-down';
 import { z } from 'zod';
 import { ZodError } from 'zod';
-import RedisStore from 'rate-limit-redis';
-import { createClient } from 'redis';
 import { AuthenticatedRequest, AuthenticatedUser } from '../types/auth';
 import { User } from '@supabase/supabase-js';
 import { setInterval } from 'timers';
@@ -49,46 +47,14 @@ class MemoryStore {
 }
 
 // Initialize rate limiting store
-let rateLimitStore: MemoryStore | RedisStore;
+let rateLimitStore: MemoryStore;
 
 // Create a function to initialize the rate limit store
 const initializeRateLimitStore = async () => {
-  if (process.env.REDIS_URL) {
-    try {
-      const redisClient = createClient({
-        url: process.env.REDIS_URL,
-        socket: {
-          reconnectStrategy: (retries) => Math.min(retries * 100, 5000)
-        }
-      });
-
-      redisClient.on('error', (err) => {
-        logger.error('Redis error:', err);
-        // Fall back to in-memory store
-        rateLimitStore = new MemoryStore({ windowMs: 15 * 60 * 1000 });
-      });
-
-      await redisClient.connect();
-      
-      // Create Redis store with proper typing
-      // Note: Type incompatibility between ioredis and rate-limit-redis
-      const redisStore = new RedisStore({
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-sendCommand: (...args: unknown[]) => (redisClient as any).sendCommand(...args),
-        prefix: 'ratelimit:'
-      });
-      
-      rateLimitStore = redisStore;
-      return redisStore;
-    } catch (error) {
-      logger.error('Failed to initialize Redis store, falling back to in-memory store:', error);
-      rateLimitStore = new MemoryStore({ windowMs: 15 * 60 * 1000 });
-      return rateLimitStore;
-    }
-  } else {
-    rateLimitStore = new MemoryStore({ windowMs: 15 * 60 * 1000 });
-    return rateLimitStore;
-  }
+  // Use MemoryStore for now since Redis rate limiting has compatibility issues with Upstash
+  logger.info('Using in-memory store for rate limiting (Redis compatibility issues with Upstash)');
+  rateLimitStore = new MemoryStore({ windowMs: 15 * 60 * 1000 });
+  return rateLimitStore;
 };
 
 // Initialize the store immediately and store the promise
@@ -108,7 +74,7 @@ const convertToAuthenticatedUser = (user: User): AuthenticatedUser => ({
 });
 
 // FIXED: Supabase token validation function
-const validateSupabaseToken = async (token: string): Promise<AuthenticatedUser | null> => {
+export const validateSupabaseToken = async (token: string): Promise<AuthenticatedUser | null> => {
   try {
     const { data: { user }, error } = await supabase.auth.getUser(token);
     
@@ -164,7 +130,7 @@ const createRateLimiters = async () => {
   const apiRateLimiter = rateLimit({
     windowMs: RATE_LIMIT_WINDOW_MS,
     max: MAX_REQUESTS_PER_WINDOW,
-    store: store as RedisStore | MemoryStore, // Type assertion for RedisStore compatibility
+    store: store,
     skip: (req: ExpressRequest) => {
       // Skip rate limiting for health checks, static files, and test endpoints
       return req.path === '/health' || 
@@ -191,7 +157,7 @@ const createRateLimiters = async () => {
     message: 'Too many authentication attempts, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
-    store: store as RedisStore | MemoryStore, // Type assertion needed due to RedisStore type issues
+    store: store,
     keyGenerator: (req: ExpressRequest) => {
       // Include both IP and email if available for auth endpoints
       const identifier = req.body?.email || 'unknown';
@@ -220,7 +186,7 @@ const createRateLimiters = async () => {
     message: 'Too many refresh token attempts, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
-    store: store as RedisStore | MemoryStore, // Type assertion needed due to RedisStore type issues
+    store: store,
     keyGenerator: (req: ExpressRequest) => {
       // Use IP + user ID if available, otherwise just IP
       const userId = req.user?.id || 'anonymous';
@@ -297,162 +263,150 @@ export const getUserId = (req: AuthenticatedRequest): string | null => {
   return req.user?.id || null;
 };
 
-/**
- * FIXED: Supabase Authentication Middleware with enhanced frontend compatibility
- */
-export const authenticate = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+// Authentication middleware
+export const authenticateToken = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    // FIXED: Use the centralized token extraction function
-    const token = extractTokenFromHeader(req.headers.authorization);
+    const authHeader = req.headers.authorization;
+    const token = extractTokenFromHeader(authHeader);
     
-    // Also check for token in cookies (for web clients)
-    const cookieToken = req.cookies?.['sb-access-token'];
-    const finalToken = token || cookieToken;
-    
-    if (!finalToken) {
+    if (!token) {
       return res.status(401).json({
         success: false,
-        error: 'Authentication required',
-        code: 'AUTH_TOKEN_MISSING'
+        error: "Access token required",
+        code: "TOKEN_REQUIRED"
       });
     }
 
     // Check cache first
-    const cacheKey = `auth:${finalToken}`;
-    const cached = authCache.get(cacheKey);
+    const cached = authCache.get(token);
+    const now = Date.now();
     
-    if (cached && Date.now() < cached.expires) {
+    if (cached && now < cached.expires) {
       req.user = cached.user;
       return next();
     }
 
     // Validate token with Supabase
-    const user = await validateSupabaseToken(finalToken);
+    const user = await validateSupabaseToken(token);
     
     if (!user) {
       return res.status(401).json({
         success: false,
-        error: 'Invalid or expired token',
-        code: 'AUTH_TOKEN_INVALID'
+        error: "Invalid or expired token",
+        code: "TOKEN_INVALID"
       });
     }
 
     // Cache the result
-    authCache.set(cacheKey, {
-      user,
-      expires: Date.now() + CACHE_TTL
-    });
-
+    authCache.set(token, { user, expires: now + CACHE_TTL });
     req.user = user;
-    next();
     
+    next();
   } catch (error) {
     logger.error('Authentication error:', error);
     return res.status(500).json({
       success: false,
-      error: 'Authentication service error',
-      code: 'AUTH_SERVICE_ERROR'
+      error: "Authentication failed",
+      code: "AUTH_ERROR"
     });
   }
 };
 
-// FIXED: Export token validation functions for WebSocket use
-export { validateSupabaseToken, extractTokenFromHeader };
-
-// FIXED: Export the authenticate function directly (no duplicate declaration)
-// The requireAuth middleware is already defined below as an array
-
-/**
- * Role-Based Access Control Middleware
- * @param roles Array of allowed roles or a single role
- */
-// Role type for type safety
-type UserRole = 'user' | 'admin' | 'moderator';
-
-export const requireRole = (roles: UserRole | UserRole[]) => {
-  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    if (!req.user) {
-      return res.status(401).json({ 
-        success: false,
-        code: 'UNAUTHORIZED',
-        message: 'Authentication required' 
-      });
-    }
-
-    try {
-      // Default to 'user' role if not specified
-      const userRole = req.user.role || 'user';
-      const userRoles = Array.isArray(userRole) ? userRole : [userRole];
-      const requiredRoles = Array.isArray(roles) ? roles : [roles];
+// Optional authentication middleware (doesn't fail if no token)
+export const optionalAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const token = extractTokenFromHeader(authHeader);
+    
+    if (token) {
+      // Check cache first
+      const cached = authCache.get(token);
+      const now = Date.now();
       
-      const hasRole = requiredRoles.some(role => userRoles.includes(role));
-      
-      if (!hasRole) {
-        return res.status(403).json({ 
-          success: false,
-          code: 'FORBIDDEN',
-          message: 'Insufficient permissions' 
-        });
+      if (cached && now < cached.expires) {
+        req.user = cached.user;
+        return next();
       }
+
+      // Try to validate token
+      const user = await validateSupabaseToken(token);
       
-      next();
-    } catch (error) {
-      logger.error('Role check error:', error);
-      return res.status(500).json({ 
+      if (user) {
+        // Cache the result
+        authCache.set(token, { user, expires: now + CACHE_TTL });
+        req.user = user;
+      }
+    }
+    
+    next();
+  } catch (error) {
+    logger.warn('Optional authentication error (continuing):', error);
+    next(); // Continue without authentication on error
+  }
+};
+
+// Role-based access control
+export const requireRole = (roles: string | string[]) => {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!validateAuth(req, res)) return;
+
+    const allowedRoles = Array.isArray(roles) ? roles : [roles];
+    const userRole = req.user?.role || 'user';
+    
+    if (!allowedRoles.includes(userRole)) {
+      return res.status(403).json({
         success: false,
-        code: 'ROLE_CHECK_ERROR',
-        message: 'Error checking user permissions' 
+        error: "Insufficient permissions",
+        code: "INSUFFICIENT_PERMISSIONS",
+        required: allowedRoles,
+        current: userRole
       });
     }
+    
+    next();
   };
 };
 
-// CSRF protection is not needed for JWT-based authentication
-// since we use Authorization headers instead of cookies
-export const generateCsrfToken = () => {
-  return { token: '', cookie: '' };
-};
+// Admin-only middleware
+export const requireAdmin = requireRole(['admin', 'superadmin']);
 
-export const csrfProtection = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  return next();
-};
+// Self or admin middleware (users can access their own data or admins can access any)
+export const requireSelfOrAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!validateAuth(req, res)) return;
 
-/**
- * Middleware to check if user's email is verified
- * Must be used after authenticate middleware
- */
-export const requireVerifiedEmail = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      code: 'AUTH_REQUIRED',
-      message: 'Authentication required'
-    });
+  const userId = req.user?.id;
+  const targetUserId = req.params.id || req.params.userId || req.body.userId;
+  
+  // Allow if user is accessing their own data or is an admin
+  if (userId === targetUserId || (req.user?.role === 'admin') || (req.user?.role === 'superadmin')) {
+    return next();
   }
+  
+  return res.status(403).json({
+    success: false,
+    error: "Access denied",
+    code: "ACCESS_DENIED"
+  });
+};
 
-  if (!req.user.email_verified) {
+// Email verification middleware
+export const requireEmailVerified = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!validateAuth(req, res)) return;
+
+  if (!req.user?.email_verified) {
     return res.status(403).json({
       success: false,
-      code: 'EMAIL_NOT_VERIFIED',
-      message: 'Please verify your email address to access this resource'
+      error: "Email verification required",
+      code: "EMAIL_NOT_VERIFIED"
     });
   }
-
+  
   next();
 };
 
-// FIXED: Export authenticate function and create middleware array
-export const requireAuth = [authenticate];
-export const requireVerifiedUser = [authenticate, requireVerifiedEmail];
-export const requireAdmin = [authenticate, requireRole('admin')];
-export const requireModerator = [authenticate, requireRole(['admin', 'moderator'])];
-
-/**
- * Request validation middleware
- * Validates request body against a Zod schema
- */
+// Request validation middleware
 export const validateRequest = (schema: z.ZodSchema) => {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  return (req: ExpressRequest, res: Response, next: NextFunction) => {
     try {
       schema.parse(req.body);
       next();
@@ -460,63 +414,37 @@ export const validateRequest = (schema: z.ZodSchema) => {
       if (error instanceof ZodError) {
         return res.status(400).json({
           success: false,
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid request data',
-          errors: error.issues
+          error: "Validation failed",
+          code: "VALIDATION_ERROR",
+          details: error.issues.map((err: z.ZodIssue) => ({
+            field: err.path.join('.'),
+            message: err.message
+          }))
         });
       }
-      next(error);
+      
+      return res.status(400).json({
+        success: false,
+        error: "Invalid request data",
+        code: "INVALID_REQUEST"
+      });
     }
   };
 };
 
-/**
- * Error handling middleware
- * Standardizes error responses
- */
-export const errorHandler = (
-  err: Error,
-  req: AuthenticatedRequest,
-  res: Response,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _next: NextFunction
-) => {
-  logger.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, {
-    error: err.message,
-    stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
-    body: req.body,
-    params: req.params,
-    query: req.query
-  });
-
-  // Determine appropriate status code based on error type
-  let responseStatusCode = 500;
-  let errorMessage = 'Internal Server Error';
-
-  if (err.name === 'ValidationError') {
-    responseStatusCode = 400;
-    errorMessage = 'Bad Request';
-  } else if (err.name === 'UnauthorizedError') {
-    responseStatusCode = 401;
-    errorMessage = 'Unauthorized';
-  } else if (err.name === 'ForbiddenError') {
-    responseStatusCode = 403;
-    errorMessage = 'Forbidden';
-  } else if (err.name === 'NotFoundError') {
-    responseStatusCode = 404;
-    errorMessage = 'Not Found';
-  } else if (err.name === 'ServiceUnavailableError') {
-    responseStatusCode = 503;
-    errorMessage = 'Service Temporarily Unavailable';
-  }
-
-  const finalStatusCode = res.statusCode === 200 ? responseStatusCode : res.statusCode;
-  
-  res.status(finalStatusCode).json({
-    success: false,
-    code: err.name || 'INTERNAL_ERROR',
-    message: process.env.NODE_ENV === 'development' 
-      ? err.message 
-      : errorMessage
-  });
+// Export all middleware for easy importing
+export default {
+  authenticateToken,
+  optionalAuth,
+  requireRole,
+  requireAdmin,
+  requireSelfOrAdmin,
+  requireEmailVerified,
+  validateRequest,
+  validateAuth,
+  getUserId,
+  apiLimiter,
+  loginLimiter,
+  refreshTokenLimiter,
+  speedLimiter
 };

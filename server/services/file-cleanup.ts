@@ -180,7 +180,7 @@ class FileCleanupService {
       logger.debug('File cleaned up successfully', { filePath });
       return true;
     } catch (error) {
-      if ((error as any).code === 'ENOENT') {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         // File doesn't exist, consider it cleaned up
         return true;
       }

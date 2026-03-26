@@ -42,7 +42,7 @@ const envSchema = z.object({
 type EnvVars = z.infer<typeof envSchema>;
 
 // Load environment variables
-const envVars = config().parsed;
+config().parsed;
 
 // Validate environment variables
 export const validateEnvironment = (): EnvVars => {

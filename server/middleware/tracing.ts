@@ -1,15 +1,31 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
+import type { AuthenticatedUser } from '../types/auth';
 
-declare global {
-  namespace Express {
-    interface Request {
-      requestId: string;
-      traceId: string;
-      spanId: string;
-      parentSpanId?: string;
-    }
+declare module 'express' {
+  interface Request {
+    // From request-id middleware
+    id?: string;
+    correlationId?: string;
+    startTime?: number;
+    
+    // From tracing middleware
+    requestId?: string;
+    traceId?: string;
+    spanId?: string;
+    parentSpanId?: string;
+    
+    // From auth middleware
+    user?: AuthenticatedUser;
+    apiVersion?: string;
+    nonce?: string;
+    rateLimit?: {
+      limit: number;
+      current: number;
+      remaining: number;
+      resetTime?: Date;
+    };
   }
 }
 

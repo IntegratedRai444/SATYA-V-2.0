@@ -8,12 +8,12 @@ export interface ErrorResponse {
   error: string;
   code?: string;
   message?: string;
-  details?: any;
+  details?: Record<string, unknown>;
   requestId?: string;
   timestamp: string;
 }
 
-export interface SuccessResponse<T = any> {
+export interface SuccessResponse<T = Record<string, unknown>> {
   success: true;
   data: T;
   message?: string;
@@ -71,7 +71,7 @@ export const ERROR_CODES = {
 export function createErrorResponse(
   code: string,
   message: string,
-  details?: any,
+  details?: Record<string, unknown>,
   requestId?: string
 ): ErrorResponse {
   return {
@@ -142,7 +142,8 @@ export const ERROR_MESSAGES = {
  * Get user-friendly error message for a given error code
  */
 export function getErrorMessage(code: string, customMessage?: string): string {
-  return customMessage || ERROR_MESSAGES[code] || ERROR_MESSAGES[ERROR_CODES.UNKNOWN_ERROR];
+  const codeAsKey = code as keyof typeof ERROR_MESSAGES;
+  return customMessage || ERROR_MESSAGES[codeAsKey] || ERROR_MESSAGES[ERROR_CODES.UNKNOWN_ERROR];
 }
 
 /**
@@ -151,7 +152,7 @@ export function getErrorMessage(code: string, customMessage?: string): string {
 export function createStandardErrorResponse(
   code: string,
   customMessage?: string,
-  details?: any,
+  details?: Record<string, unknown>,
   requestId?: string
 ): ErrorResponse {
   const message = getErrorMessage(code, customMessage);

@@ -1,4 +1,4 @@
-import redisConnection, { RedisClient } from './redis';
+import redisConnection, { Redis } from './redis';
 import { logger } from '../config/logger';
 
 export interface RedisHealthStatus {
@@ -18,10 +18,10 @@ export async function checkRedisHealth(): Promise<RedisHealthStatus> {
   const startTime = Date.now();
   
   try {
-    const redis: RedisClient = await redisConnection.getInstance();
+    const redis: Redis = await redisConnection.getInstance();
     
     // Test connection with ping
-    const result = await redis.ping();
+    const result = await (redis as any).ping();
     const latency = Date.now() - startTime;
     
     if (result === 'PONG') {

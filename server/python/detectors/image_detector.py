@@ -1078,6 +1078,8 @@ class ImageDetector:
         self.use_advanced_model = use_advanced_model
         self.models_available = False
         self.advanced_model = None
+        self.loaded = False  # PRODUCTION: Add explicit loaded flag
+        self.initialized = False  # PRODUCTION: Track initialization state
         
         # Initialize advanced model if requested and available
         if use_advanced_model and ADVANCED_IMAGE_MODEL_AVAILABLE:
@@ -1107,6 +1109,20 @@ class ImageDetector:
         self._setup_basic_analysis()
         
         # Initialize simple CNN as fallback
+        self._initialize_simple_cnn()
+        
+        # PRODUCTION: Set final initialization state
+        self.initialized = True
+        self.loaded = self.models_available or self.simple_cnn is not None
+        
+        if self.loaded:
+            logger.info("✅ Image detector initialized successfully")
+        else:
+            logger.error("❌ Image detector initialization failed")
+            raise Exception("Image detector failed to initialize")
+    
+    def _initialize_simple_cnn(self):
+        """Initialize simple CNN as fallback model"""
         self.simple_cnn = None
         self.simple_cnn_device = None
         
@@ -1120,6 +1136,13 @@ class ImageDetector:
             except Exception as e:
                 logger.error(f"Failed to initialize simple CNN: {e}")
                 self.simple_cnn = None
+    
+    def is_ready(self):
+        """PRODUCTION: Check if detector is ready for inference"""
+        return self.initialized and self.loaded and (
+            self.models_available or 
+            self.simple_cnn is not None
+        )
     
     def get_model_status(self):
         """

@@ -1,212 +1,264 @@
 /**
- * Redis Connection Module
+ * Redis Connection Module - OPTIMIZED
  * 
  * Provides a singleton Redis connection using ioredis
  * Configured for production with Upstash cloud Redis support
+ * DEV MODE: No Redis connection
+ * PRODUCTION MODE: Single Redis client with retry logic
  */
 
 import Redis from 'ioredis';
 import { logger } from '../config/logger';
+import { isDevelopmentMode } from '../config/execution-mode';
 
-// Redis configuration - supports both local and Upstash cloud Redis
-const getRedisConfig = () => {
-  // Check if REDIS_URL is provided (Upstash cloud Redis)
-  if (process.env.REDIS_URL) {
-    logger.info('🌐 Using Upstash cloud Redis with REDIS_URL');
-    return {
-      // Upstash cloud Redis URL format: redis://user:pass@host:port
-      url: process.env.REDIS_URL,
-      // TLS configuration for cloud Redis
-      tls: {
-        // Enable TLS for secure connections
-        rejectUnauthorized: false,
-        requestCert: true,
-        // Additional TLS options for Upstash
-        servername: 'fine-mayfly-82372.upstash.io',
-      },
-      // Connection settings for cloud Redis
-      retryDelayOnFailover: 200,
-      maxRetriesPerRequest: 5,
-      lazyConnect: true,
-      keepAlive: 30000,
-      connectTimeout: 10000,
-      commandTimeout: 5000,
-      enableReadyCheck: true,
-      maxLoadingTimeout: 5000,
-      family: 4,
-      enableOfflineQueue: true,
-      healthCheckInterval: 30000,
-      // Cloud-specific settings
-      enableAutoPipelining: true,
-    };
-  } else {
-    // Local Redis configuration (development)
-    logger.info('🏠 Using local Redis configuration');
-    return {
-      host: process.env.REDIS_HOST || '127.0.0.1',
-      port: parseInt(process.env.REDIS_PORT || '6379', 10),
-      password: process.env.REDIS_PASSWORD || undefined,
-      db: parseInt(process.env.REDIS_DB || '0', 10),
-      retryDelayOnFailover: 100,
-      maxRetriesPerRequest: 3,
-      lazyConnect: true,
-      keepAlive: 30000,
-      connectTimeout: 10000,
-      commandTimeout: 5000,
-      enableReadyCheck: true,
-      maxLoadingTimeout: 5000,
-      family: 4,
-      enableOfflineQueue: true,
-      healthCheckInterval: 30000,
-    };
-  }
-};
+// Define Redis type locally to avoid import issues
+type RedisType = any;
 
+// Redis connection class - singleton pattern
 class RedisConnection {
-  private static instance: Redis | null = null;
-  private static connectionPromise: Promise<Redis> | null = null;
-  private static isConnecting = false;
+  private static instance: RedisConnection | null = null;
+  private client: RedisType | null = null;
+  private isConnected: boolean = false;
+  private connectionPromise: Promise<RedisType> | null = null;
+
+  private constructor() {}
 
   /**
-   * Get singleton Redis instance
+   * Get Redis configuration based on execution mode
    */
-  public static async getInstance(): Promise<Redis> {
-    if (this.instance) {
-      return this.instance;
+  private getRedisConfig = () => {
+    // DEV MODE: No Redis
+    if (isDevelopmentMode()) {
+      logger.info('🚀 DEV MODE: Redis disabled');
+      return null;
     }
 
-    if (this.isConnecting && this.connectionPromise) {
+    // PRODUCTION MODE: Redis configuration
+    if (process.env.REDIS_URL) {
+      logger.info('🌐 Using Upstash cloud Redis with REDIS_URL');
+      return {
+        url: process.env.REDIS_URL,
+        // TLS configuration for cloud Redis
+        tls: {
+          rejectUnauthorized: false,
+        },
+        // Optimized connection settings
+        retryDelayOnFailover: 200,
+        maxRetriesPerRequest: 3,
+        lazyConnect: true,
+        keepAlive: 30000,
+        connectTimeout: 10000,
+        commandTimeout: 5000,
+        enableReadyCheck: false,
+        maxLoadingTimeout: 5000,
+        family: 4,
+        enableOfflineQueue: true,
+        // Upstash-specific optimizations
+        enableAutoPipelining: false,
+        showFriendlyErrorStack: false,
+      };
+    } else {
+      // Local Redis configuration
+      logger.info('🏠 Using local Redis configuration');
+      return {
+        host: process.env.REDIS_HOST || '127.0.0.1',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+        password: process.env.REDIS_PASSWORD || undefined,
+        db: parseInt(process.env.REDIS_DB || '0', 10),
+        retryDelayOnFailover: 100,
+        maxRetriesPerRequest: 3,
+        lazyConnect: true,
+        keepAlive: 30000,
+        connectTimeout: 10000,
+        commandTimeout: 5000,
+        enableReadyCheck: true,
+        maxLoadingTimeout: 5000,
+        family: 4,
+        enableOfflineQueue: true,
+      };
+    }
+  };
+
+  /**
+   * Get singleton instance
+   */
+  public static getInstance(): RedisConnection {
+    if (!RedisConnection.instance) {
+      RedisConnection.instance = new RedisConnection();
+    }
+    return RedisConnection.instance;
+  }
+
+  /**
+   * Get Redis client
+   */
+  public async getClient(): Promise<RedisType | null> {
+    // DEV MODE: No Redis
+    if (isDevelopmentMode()) {
+      logger.warn('🚀 DEV MODE: Redis not available');
+      return null;
+    }
+
+    // PRODUCTION MODE: Use Redis
+    if (this.client && this.isConnected) {
+      return this.client;
+    }
+
+    // Connection already in progress
+    if (this.connectionPromise) {
       return this.connectionPromise;
     }
 
-    this.isConnecting = true;
-    this.connectionPromise = this.createConnection();
+    // Start connection
+    this.connectionPromise = this.connect();
+    return this.connectionPromise;
+  }
 
+  /**
+   * Connect to Redis
+   */
+  private async connect(): Promise<RedisType> {
     try {
-      this.instance = await this.connectionPromise;
-      this.isConnecting = false;
-      return this.instance;
+      const config = this.getRedisConfig();
+      
+      if (!config) {
+        throw new Error('Redis configuration not available');
+      }
+
+      logger.info('🔗 Connecting to Redis...', {
+        type: process.env.REDIS_URL ? 'Upstash Cloud' : 'Local',
+        config: {
+          ...config,
+          // Hide sensitive info in logs
+          url: config.url ? '[REDACTED]' : undefined,
+          password: config.password ? '[REDACTED]' : undefined,
+        }
+      });
+
+      // Create Redis client with type assertion
+      this.client = new (Redis as any)(config);
+
+      // Event handlers
+      this.client.on('connect', () => {
+        logger.info('✅ Redis connected successfully');
+        this.isConnected = true;
+      });
+
+      this.client.on('ready', () => {
+        logger.info('🚀 Redis ready for commands');
+        this.isConnected = true;
+      });
+
+      this.client.on('error', (error: any) => {
+        logger.error('❌ Redis connection error', {
+          error: error.message,
+          stack: error.stack,
+        });
+        this.isConnected = false;
+      });
+
+      this.client.on('close', () => {
+        logger.warn('⚠️ Redis connection closed');
+        this.isConnected = false;
+      });
+
+      this.client.on('reconnecting', () => {
+        logger.info('� Redis reconnecting...');
+      });
+
+      // Test connection
+      await this.client.ping();
+      
+      logger.info('✅ Redis connection established successfully');
+      return this.client;
+
     } catch (error) {
-      this.isConnecting = false;
+      logger.error('❌ Failed to connect to Redis', {
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+      });
+      
+      this.isConnected = false;
+      this.client = null;
       this.connectionPromise = null;
+      
       throw error;
     }
   }
 
   /**
-   * Create new Redis connection with error handling
+   * Disconnect from Redis
    */
-  private static async createConnection(): Promise<Redis> {
-    const REDIS_CONFIG = getRedisConfig();
-    
-    logger.info('🔗 Connecting to Redis...', {
-      type: process.env.REDIS_URL ? 'Upstash Cloud' : 'Local',
-      config: {
-        ...REDIS_CONFIG,
-        // Hide sensitive info in logs
-        url: REDIS_CONFIG.url ? '[REDACTED]' : undefined,
-        password: REDIS_CONFIG.password ? '[REDACTED]' : undefined,
-      }
-    });
-
-    const redis = new Redis(REDIS_CONFIG);
-
-    // Event handlers
-    redis.on('connect', () => {
-      logger.info('✅ Redis connected successfully');
-    });
-
-    redis.on('ready', () => {
-      logger.info('🚀 Redis ready for commands');
-    });
-
-    redis.on('error', (error: Error) => {
-      logger.error('❌ Redis connection error:', error);
-      // DO NOT crash the server - Redis errors are non-fatal
-    });
-
-    redis.on('close', () => {
-      logger.warn('⚠️ Redis connection closed - operations will be queued');
-      // DO NOT crash the server - connection will auto-reconnect
-    });
-
-    redis.on('reconnecting', (ms: number) => {
-      logger.info(`🔄 Redis reconnecting in ${ms}ms`);
-      // Reconnection is automatic, no action needed
-    });
-
-    redis.on('end', () => {
-      logger.info('🔚 Redis connection ended');
-      // DO NOT crash the server - this is expected behavior
-    });
-
-    // Test connection
-    try {
-      await redis.ping();
-      logger.info('✅ Redis connection verified with ping');
-      return redis;
-    } catch (error) {
-      logger.error('❌ Redis connection failed:', error);
-      redis.disconnect();
-      throw new Error(`Redis connection failed: ${error}`);
-    }
-  }
-
-  /**
-   * Close Redis connection
-   */
-  public static async close(): Promise<void> {
-    if (this.instance) {
+  public async disconnect(): Promise<void> {
+    if (this.client) {
       try {
-        await this.instance.quit();
-        logger.info('✅ Redis connection closed gracefully');
+        await this.client.quit();
+        logger.info('✅ Redis disconnected successfully');
       } catch (error) {
-        logger.error('❌ Error closing Redis connection:', error);
+        logger.warn('⚠️ Error during Redis disconnect', {
+          error: (error as Error).message,
+        });
       } finally {
-        this.instance = null;
+        this.client = null;
+        this.isConnected = false;
         this.connectionPromise = null;
       }
     }
   }
 
   /**
-   * Get Redis connection status
+   * Check if Redis is connected
    */
-  public static getStatus(): string {
-    if (!this.instance) {
-      return 'not_connected';
-    }
-    return 'connected';
+  public isRedisConnected(): boolean {
+    return this.isConnected && this.client !== null;
   }
 
   /**
-   * Health check for Redis
+   * Get Redis health status
    */
-  public static async healthCheck(): Promise<{ status: string; latency?: number; error?: string }> {
+  public async getHealthStatus(): Promise<{
+    connected: boolean;
+    latency?: number;
+    error?: string;
+  }> {
     try {
-      const start = Date.now();
-      const redis = await this.getInstance();
-      const result = await redis.ping();
-      const latency = Date.now() - start;
-      
+      if (isDevelopmentMode()) {
+        return {
+          connected: false,
+          error: 'Redis disabled in development mode',
+        };
+      }
+
+      const client = await this.getClient();
+      if (!client) {
+        return {
+          connected: false,
+          error: 'Redis client not available',
+        };
+      }
+
+      const startTime = Date.now();
+      await client.ping();
+      const latency = Date.now() - startTime;
+
       return {
-        status: result === 'PONG' ? 'healthy' : 'unhealthy',
+        connected: true,
         latency,
       };
     } catch (error) {
       return {
-        status: 'unhealthy',
-        error: error instanceof Error ? error.message : 'Unknown error',
+        connected: false,
+        error: (error as Error).message,
       };
     }
   }
 }
 
-// Export singleton instance getter
-export const redisConnection = RedisConnection;
+// Export singleton instance
+export const redisConnection = RedisConnection.getInstance();
 
-// Export Redis client type for use in other modules
-export type { Redis } from 'ioredis';
+// Export Redis types for use in other modules
+export type { RedisType };
 
 // Export default for convenience
-export default RedisConnection;
+export default redisConnection;

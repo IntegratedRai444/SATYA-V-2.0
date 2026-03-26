@@ -38,6 +38,10 @@ class VideoDetector:
         self.config = config or self._default_config()
         self.version = "2.0.0-REAL-ML"
         
+        # PRODUCTION: Add initialization flags
+        self.loaded = False
+        self.initialized = False
+        
         # Initialize image detector
         if IMAGE_DETECTOR_AVAILABLE:
             try:
@@ -50,7 +54,15 @@ class VideoDetector:
             logger.error("❌ Image detector not available - video analysis will be limited")
             self.image_detector = None
         
-        logger.info("✅ Video Detector initialized with REAL ML MODELS ONLY")
+        # PRODUCTION: Set final initialization state
+        self.initialized = True
+        self.loaded = self.image_detector is not None and self.image_detector.loaded
+        
+        if self.loaded:
+            logger.info("✅ Video Detector initialized with REAL ML MODELS ONLY")
+        else:
+            logger.error("❌ Video detector initialization failed")
+            raise Exception("Video detector failed to initialize")
 
     def _default_config(self) -> Dict[str, Any]:
         """Default configuration for video analysis."""
@@ -61,6 +73,13 @@ class VideoDetector:
             "confidence_threshold": 0.7,
             "aggregation_method": "majority_vote",  # or "average_confidence"
         }
+    
+    def is_ready(self):
+        """PRODUCTION: Check if detector is ready for inference"""
+        return self.initialized and self.loaded and (
+            self.image_detector is not None and
+            self.image_detector.is_ready()
+        )
 
     def _extract_frames(self, video_path: str) -> List[Tuple[np.ndarray, float]]:
         """Extract frames from video using OpenCV"""

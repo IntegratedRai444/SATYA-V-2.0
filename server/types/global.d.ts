@@ -60,6 +60,20 @@ declare module 'ioredis' {
     callback: (err: Error | null, reply: unknown) => void;
   }
   export interface Redis {
+    // Promise-based methods (preferred)
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<string | null>;
+    setex(key: string, seconds: number, value: string): Promise<string | null>;
+    del(key: string): Promise<number>;
+    exists(key: string): Promise<number>;
+    expire(key: string, seconds: number): Promise<number>;
+    expireat(key: string, timestamp: number): Promise<number>;
+    ttl(key: string): Promise<number>;
+    keys(pattern: string): Promise<string[]>;
+    flushdb(): Promise<string>;
+    flushall(): Promise<string>;
+    
+    // Callback-based methods (legacy compatibility)
     get(key: string, callback: (err: Error | null, reply: unknown) => void): void;
     set(key: string, value: string, callback?: (err: Error | null, reply: unknown) => void): void;
     setex(key: string, value: string, mode: string, ttl?: number, callback?: (err: Error | null, reply: unknown) => void): void;
@@ -71,6 +85,7 @@ declare module 'ioredis' {
     keys(pattern: string, callback: (err: Error | null, reply: unknown) => void): void;
     flushdb(callback?: (err: Error | null, reply: unknown) => void): void;
     flushall(callback?: (err: Error | null, reply: unknown) => void): void;
+    
     multi: RedisCommand[];
     scan(command: string, ...args: RedisCommand[], callback?: (err: Error | null, reply: unknown) => void): void;
     select(pattern: string, ...args: RedisCommand[], callback?: (err: Error | null, reply: unknown) => void): void;

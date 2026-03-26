@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
 import { enhancedPythonBridge } from '../config/python-bridge';
 import { captureError } from '../services/error-monitor';
-import { setInterval } from 'timers';
 
 // Check if strict mode is enabled
 const STRICT_MODE = process.env.STRICT_MODE === 'true';

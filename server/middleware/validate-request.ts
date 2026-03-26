@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { validationResult, ValidationChain } from 'express-validator';
-import { z, ZodError, ZodSchema, ZodTypeAny } from 'zod';
+import { ZodTypeAny } from 'zod';
 import { logger } from '../config/logger';
 
 export interface ValidationErrorResponse {
@@ -48,8 +48,8 @@ export const validateSchema = <T extends ZodTypeAny>(schema: T) => {
         });
       }
 
-      // Attach validated data to the request object
-      req.validated = result.data;
+      // Attach validated data to request object
+      req.validated = result.data as Record<string, unknown>;
       return next();
     } catch (error) {
       logger.error('Schema validation error:', error);
@@ -78,7 +78,7 @@ export const validateRequest = (validations: ValidationChain[]) => {
       logger.warn('Request validation failed', { errors: errorArray });
       
       const formattedErrors = errorArray.map(err => {
-        const param = 'param' in err ? (err as any).param : 'unknown';
+        const param = 'param' in err ? (err as { param?: string }).param : 'unknown';
         return {
           code: 'INVALID_INPUT',
           message: err.msg,
@@ -126,11 +126,9 @@ export const validate = <T extends ZodTypeAny>(
 };
 
 // Extend Express Request type to include validated data
-declare global {
-  namespace Express {
-    interface Request {
-      validated?: any;
-    }
+declare module 'express' {
+  interface Request {
+    validated?: Record<string, unknown>;
   }
 }
 

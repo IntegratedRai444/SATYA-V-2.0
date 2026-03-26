@@ -391,6 +391,8 @@ class AudioDetector:
         self.model_loaded = False
         self.model = None
         self.processor = None
+        self.loaded = False  # PRODUCTION: Add explicit loaded flag
+        self.initialized = False  # PRODUCTION: Track initialization state
         
         try:
             logger.info("🔧 Loading audio deepfake models...")
@@ -425,11 +427,25 @@ class AudioDetector:
             
             if self.model_loaded:
                 logger.info("✅ Audio deepfake detector initialized successfully")
+                self.loaded = True
             else:
                 logger.error("❌ Failed to load audio deepfake models")
+                self.loaded = False
         except Exception as e:
             logger.error(f"❌ Audio detector initialization failed: {e}")
             self.model_loaded = False
+            self.loaded = False
+            raise Exception(f"Audio detector failed to initialize: {e}")
+        
+        # PRODUCTION: Set final initialization state
+        self.initialized = True
+        
+        if not self.loaded:
+            raise Exception("Audio detector failed to initialize - no models loaded")
+    
+    def is_ready(self):
+        """PRODUCTION: Check if detector is ready for inference"""
+        return self.initialized and self.loaded and self.model is not None
 
     def _default_config(self) -> Dict[str, Any]:
         """Default configuration for audio analysis."""

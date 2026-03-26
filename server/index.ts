@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { createServer } from 'http';
 import path from 'path';
 import cookieParser from 'cookie-parser';
@@ -161,25 +161,22 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(sanitizeInput);
 
 // Performance monitoring middleware
-app.use((req: Request, res: Response, next) => {
+app.use((req: Request, res: Response, next: NextFunction) => {
   const start = Date.now();
   
-  // Add response time header
-  res.on('finish', () => {
+  // Add response time header (before sending)
+  const originalSend = res.send;
+  res.send = function(data) {
     const duration = Date.now() - start;
     res.setHeader('x-response-time', `${duration}ms`);
     
     // Log slow requests
     if (duration > 1000) {
-      logger.warn('[SLOW_REQUEST]', {
-        method: req.method,
-        path: req.path,
-        duration: `${duration}ms`,
-        statusCode: res.statusCode,
-        userAgent: req.headers['user-agent']
-      });
+      logger.warn(`Slow request detected: ${req.method} ${req.originalUrl} took ${duration}ms`);
     }
-  });
+    
+    return originalSend.call(this, data);
+  };
   
   next();
 });
@@ -201,7 +198,7 @@ if (process.env.NODE_ENV === 'development') {
 app.use(createRequestLogger());
 
 // Security headers middleware
-app.use((req: Request, res: Response, next) => {
+app.use((req: Request, res: Response, next: NextFunction) => {
   // Prevent clickjacking
   res.setHeader('X-Frame-Options', 'DENY');
   
@@ -278,7 +275,7 @@ app.use('/api/v2', routes);
 app.use('/system', healthRouter);
 
 // Error handling middleware (SECURITY: Limited information exposure)
-app.use((err: Error, req: Request, res: Response) => {
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   console.error('Unhandled error:', err);
   console.error('Error details:', {
     message: err.message,
@@ -333,7 +330,7 @@ const validateSystemStartup = async () => {
   // 2. Check Python service availability
   try {
     const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://localhost:8000';
-    const response = await axios.get(`${pythonServiceUrl}/health`, {
+    const response = await (axios as any).get(`${pythonServiceUrl}/health`, {
       timeout: 3000,
       headers: { 'User-Agent': 'SatyaAI-Startup-Check/1.0' }
     }) as { status: number; data?: unknown };

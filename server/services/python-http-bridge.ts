@@ -391,7 +391,7 @@ class PythonHttpBridge {
     }
     
     // Never assume response.data.success exists - check safely
-    if (response.data.success === true || (response.data as any).status === 'success') {
+    if (response.data.success === true || (response.data as { status?: string }).status === 'success') {
       if (response.data.data !== undefined) return response.data.data as T;
       return response.data as unknown as T;
     }

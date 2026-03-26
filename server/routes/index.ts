@@ -10,7 +10,7 @@ import { resultsRouter } from './results.routes';
 import { modelsRouter } from './models.routes';
 import { getSystemMetrics } from './system-metrics';
 import { createApiError } from '../middleware/api-version';
-import { requireAuth } from '../middleware/auth.middleware';
+import { authenticateToken } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 import { websocketRouter } from './websocket';
 import jobStatusRouter from './job-status.routes';
@@ -51,15 +51,15 @@ v2Router.use('/health', healthRouter);
 v2Router.use('/auth', authRouter);
 
 // Dashboard routes (PROTECTED)
-v2Router.use('/dashboard', requireAuth, dashboardRouter);
+v2Router.use('/dashboard', authenticateToken, dashboardRouter);
 
 // Test route without authentication
-v2Router.get('/test', (req: Request, res: Response) => {
+v2Router.get('/test', (req: Request, res: Response, next: NextFunction) => {
   res.json({ message: 'Test route working', timestamp: new Date().toISOString() });
 });
 
 // Test analysis route without authentication for ML testing
-v2Router.post('/test-ml-analysis', upload.single('file'), async (req: Request, res: Response) => {
+v2Router.post('/test-ml-analysis', upload.single('file'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     console.log('🔍 ML Test upload request received:', {
       headers: req.headers,
@@ -104,7 +104,7 @@ v2Router.post('/test-ml-analysis', upload.single('file'), async (req: Request, r
     formData.append('user_id', 'test-user');
 
     try {
-      const pythonResponse = await axios.post(
+      const pythonResponse = await (axios as any).post(
         'http://localhost:8000/api/v2/analysis/unified/image',
         formData,
         {
@@ -263,30 +263,30 @@ v2Router.use((error: Error, req: Request, res: Response, next: NextFunction) => 
 });
 
 // History routes (PROTECTED)
-v2Router.use('/history', requireAuth, historyRouter);
+v2Router.use('/history', authenticateToken, historyRouter);
 
 // Analysis routes (PROTECTED)
-v2Router.use('/analysis', requireAuth, analysisRouter);
-v2Router.use('/analyze', requireAuth, analysisRouter);
-v2Router.use('/job', requireAuth, jobStatusRouter);
+v2Router.use('/analysis', authenticateToken, analysisRouter);
+v2Router.use('/analyze', authenticateToken, analysisRouter);
+v2Router.use('/job', authenticateToken, jobStatusRouter);
 
 // Chat routes (PROTECTED)
-v2Router.use('/chat', requireAuth, chatRouter);
+v2Router.use('/chat', authenticateToken, chatRouter);
 
 // Notifications routes (PROTECTED)
-v2Router.use('/notifications', requireAuth, notificationsRouter);
+v2Router.use('/notifications', authenticateToken, notificationsRouter);
 
 // User routes (PROTECTED)
-v2Router.use('/user', requireAuth, userRouter);
+v2Router.use('/user', authenticateToken, userRouter);
 
 // Results routes (PROTECTED)
-v2Router.use('/results', requireAuth, resultsRouter);
+v2Router.use('/results', authenticateToken, resultsRouter);
 
 // Models routes (PUBLIC - for model info)
 v2Router.use('/models', modelsRouter);
 
 // System metrics route (PROTECTED - for admin monitoring)
-v2Router.use('/system', requireAuth, getSystemMetrics);
+v2Router.use('/system', authenticateToken, getSystemMetrics);
 
 // Note: WebSocket connections are handled directly by the WebSocket server
 // at /api/v2/dashboard/ws - no Express route needed
@@ -363,7 +363,7 @@ router.use((req: Request, res: Response) => {
 });
 
 // WebSocket route (PROTECTED)
-v2Router.use('/ws', requireAuth, websocketRouter);
+v2Router.use('/ws', authenticateToken, websocketRouter);
 
 // API v2 Routes export
 export { v2Router };

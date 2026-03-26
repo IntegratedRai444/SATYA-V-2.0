@@ -56,8 +56,18 @@ class TextNLPDetector:
     7. Fact-checking and claim verification
     """
 
-    def __init__(self, device="cpu", config: Optional[Dict] = None):
+    def __init__(self, device=None, config: Optional[Dict] = None):
         """Initialize NLP detector with transformer models"""
+        # Auto-detect GPU if not specified
+        if device is None:
+            try:
+                import torch
+                # Force CPU for text models to prevent memory issues
+                device = "cpu"
+                logger.info("🔤 Forcing CPU for text models to prevent GPU memory overflow")
+            except ImportError:
+                device = "cpu"
+        
         self.device = device
         self.config = config or self._default_config()
 
@@ -70,6 +80,8 @@ class TextNLPDetector:
         self.tokenizer = None
         self.model = None
         self.models_loaded = False
+        self.loaded = False  # PRODUCTION: Add explicit loaded flag
+        self.initialized = False  # PRODUCTION: Track initialization state
 
         # Analysis weights
         self.analysis_weights = {
@@ -82,6 +94,16 @@ class TextNLPDetector:
 
         # Load models
         self._load_nlp_models()
+        
+        # PRODUCTION: Set final initialization state
+        self.initialized = True
+        self.loaded = self.models_loaded
+        
+        if self.loaded:
+            logger.info("✅ Text NLP detector initialized successfully")
+        else:
+            logger.error("❌ Text NLP detector initialization failed")
+            raise Exception("Text NLP detector failed to initialize")
 
     def _default_config(self) -> Dict:
         """Default configuration with explicit model definitions"""
@@ -97,8 +119,8 @@ class TextNLPDetector:
                     "model_name": "cardiffnlp/twitter-roberta-base-sentiment-latest",
                 },
                 "ner": {
-                    "enabled": True,
-                    "model_name": "dbmdz/bert-large-cased-finetuned-conll03-english",
+                    "enabled": True,  # RE-ENABLED: NER pipeline
+                    "model_name": "dslim/bert-base-NER",  # LIGHTER model
                 },
                 "classification": {
                     "enabled": True,
@@ -145,7 +167,7 @@ class TextNLPDetector:
                 try:
                     self.tokenizer = AutoTokenizer.from_pretrained(model_name)
                     self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
-                    self.model = self.model.to(self.device)
+                    # Keep on CPU to prevent memory overflow
                     self.model.eval()
                     logger.info(f"✅ AI text detector loaded: {model_name}")
                 except Exception as e:
@@ -170,22 +192,21 @@ class TextNLPDetector:
                     self.models_loaded = False
                     return False
 
-            # 3. Named Entity Recognition - explicit model
+            # 3. Named Entity Recognition - explicit model (FORCE CPU for memory)
             if self.config["models"]["ner"]["enabled"]:
                 model_name = self.config["models"]["ner"]["model_name"]
                 try:
                     self.ner_pipeline = pipeline(
                         "ner",
                         model=model_name,
-                        device=0 if self.device == "cuda" else -1,
+                        device=-1,  # FORCE CPU to prevent GPU memory overflow
                         aggregation_strategy="simple",
                     )
                     logger.info(f"✅ NER pipeline loaded: {model_name}")
                 except Exception as e:
-                    logger.error(f"❌ Failed to load NER pipeline '{model_name}': {e}")
-                    # No fallback - fail fast
-                    self.models_loaded = False
-                    return False
+                    logger.warning(f"⚠️ NER pipeline failed (non-critical): {e}")
+                    # NER is optional - continue without it
+                    self.ner_pipeline = None
 
             # 4. Classification model - explicit model
             if self.config["models"]["classification"]["enabled"]:
@@ -211,6 +232,17 @@ class TextNLPDetector:
             logger.error(f"❌ Failed to load NLP models: {e}")
             self.models_loaded = False
             return False
+    
+    def is_ready(self):
+        """PRODUCTION: Check if detector is ready for inference"""
+        # Essential models: AI text detector and tokenizer
+        essential_ready = (
+            self.initialized and 
+            self.loaded and 
+            self.model is not None and 
+            self.tokenizer is not None
+        )
+        return essential_ready
 
     def detect(self, text: str, metadata: Optional[Dict] = None) -> Dict:
         """

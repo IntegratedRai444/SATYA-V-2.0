@@ -119,7 +119,7 @@ class AnalysisResult(BaseModel):
     conclusions: List[Dict[str, Any]] = Field(default_factory=list)
     evidence_ids: List[str] = Field(default_factory=list)
     confidence: float = 0.0
-    confidence_level: ConfidenceLevel = ConfidenceLevel.VERY_LOW
+    confidence_level: ConfidenceLevel = "VERY_LOW"
     metadata: Dict[str, Any] = Field(default_factory=dict)
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     proof: Optional[Dict[str, Any]] = None
@@ -215,32 +215,17 @@ class SentinelAgent:
         # PERFORMANCE FIX: Optimize PyTorch for inference
         try:
             import torch
-            # CRITICAL FIX: Force CPU-only mode to avoid CUDA issues
-            torch.cuda.is_available = lambda: False
-            torch.cuda.device_count = lambda: 0
-            torch.cuda.current_device = lambda: -1
-            
-            torch.set_num_threads(1)  # Reduce CPU threads to 1
-            torch.set_grad_enabled(False)  # Disable gradients globally
-            torch.backends.cudnn.benchmark = False  # Disable cuDNN benchmark
-            torch.backends.cudnn.deterministic = True  # Deterministic behavior
-            
-            gpu_available = False  # CRITICAL FIX: Force CPU-only mode
-            if gpu_available:  # This will never be true now
-                # Test CUDA device to catch DLL issues
-                try:
-                    device = torch.device('cuda:0')
-                    test_tensor = torch.randn(1, 3, 224, 224).to(device)
-                    _ = test_tensor.sum()
-                    logger.info("✅ CUDA device test passed - GPU enabled")
-                    self.config.setdefault('enable_gpu', True)
-                except Exception as cuda_error:
-                    logger.error(f"❌ CUDA device test failed: {cuda_error}")
-                    logger.warning("⚠️ Falling back to CPU due to CUDA DLL issues")
-                    self.config.setdefault('enable_gpu', False)
+            # PRODUCTION: Enable GPU if available
+            if torch.cuda.is_available():
+                logger.info(f"✅ GPU available: {torch.cuda.get_device_name(0)}")
+                self.config.setdefault('enable_gpu', True)
+                torch.backends.cudnn.benchmark = True  # Enable cuDNN benchmark for performance
             else:
                 logger.warning("⚠️ CUDA not available - using CPU")
                 self.config.setdefault('enable_gpu', False)
+            
+            torch.set_num_threads(1)  # Reduce CPU threads to 1
+            torch.set_grad_enabled(False)  # Disable gradients globally
         except ImportError:
             logger.warning("⚠️ PyTorch not available - using CPU")
             self.config.setdefault('enable_gpu', False)

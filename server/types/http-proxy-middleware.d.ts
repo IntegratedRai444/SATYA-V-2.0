@@ -4,9 +4,9 @@ declare module 'http-proxy-middleware' {
   interface Options {
     target?: string;
     changeOrigin?: boolean;
-    pathRewrite?: { [key: string]: string } | Function;
-    onProxyReq?: (proxyReq: any, req: any, res: any) => void;
-    onError?: (err: Error, req: any, res: any) => void;
+    pathRewrite?: { [key: string]: string } | ((path: string) => string);
+    onProxyReq?: (proxyReq: Record<string, unknown>, req: Record<string, unknown>, res: Record<string, unknown>) => void;
+    onError?: (err: Error, req: Record<string, unknown>, res: Record<string, unknown>) => void;
   }
 
   export function createProxyMiddleware(options: Options): RequestHandler;

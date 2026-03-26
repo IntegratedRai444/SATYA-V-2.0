@@ -45,12 +45,12 @@ class UnifiedDetector:
             # Initialize image detector with error handling
             try:
                 self.image_detector = ImageDetector()
-                if not hasattr(self.image_detector, 'loaded'):
-                    self.image_detector.loaded = False
-                logger.info(f"Image detector initialized: {self.image_detector.loaded}")
+                self.image_ok = self.image_detector.is_ready()
+                logger.info(f"Image detector initialized: {self.image_ok}")
             except Exception as e:
                 logger.error(f"Failed to initialize image detector: {e}")
                 self.image_detector = None
+                self.image_ok = False
             
             # Initialize video detector (uses image detector) with error handling
             try:
@@ -58,48 +58,64 @@ class UnifiedDetector:
                     self.video_detector = VideoDetector(self.image_detector)
                 else:
                     self.video_detector = VideoDetector()
-                if not hasattr(self.video_detector, 'loaded'):
-                    self.video_detector.loaded = False
-                logger.info(f"Video detector initialized: {self.video_detector.loaded}")
+                self.video_ok = self.video_detector.is_ready()
+                logger.info(f"Video detector initialized: {self.video_ok}")
             except Exception as e:
                 logger.error(f"Failed to initialize video detector: {e}")
                 self.video_detector = None
+                self.video_ok = False
             
             # Initialize audio detector with error handling
             try:
                 self.audio_detector = AudioDetector()
-                if not hasattr(self.audio_detector, 'loaded'):
-                    self.audio_detector.loaded = False
-                logger.info(f"Audio detector initialized: {self.audio_detector.loaded}")
+                self.audio_ok = self.audio_detector.is_ready()
+                logger.info(f"Audio detector initialized: {self.audio_ok}")
             except Exception as e:
                 logger.error(f"Failed to initialize audio detector: {e}")
                 self.audio_detector = None
+                self.audio_ok = False
             
-            # Check if at least one detector loaded
-            self.loaded = (
-                (self.image_detector and self.image_detector.loaded) or 
-                (self.video_detector and self.video_detector.loaded) or 
-                (self.audio_detector and self.audio_detector.loaded)
-            )
+            # Initialize text detector with error handling
+            try:
+                from detectors.text_nlp_detector import TextNLPDetector
+                self.text_detector = TextNLPDetector()
+                self.text_ok = self.text_detector.is_ready()
+                logger.info(f"Text detector initialized: {self.text_ok}")
+            except Exception as e:
+                logger.error(f"Failed to initialize text detector: {e}")
+                self.text_detector = None
+                self.text_ok = False
+            
+            # PRODUCTION: Check if ALL detectors loaded (strict mode)
+            self.loaded = self.image_ok and self.video_ok and self.audio_ok and self.text_ok
             
             if self.loaded:
                 logger.info("✅ Unified detector system initialized successfully")
-                logger.info(f"Image detector: {'✅' if self.image_detector and self.image_detector.loaded else '❌'}")
-                logger.info(f"Video detector: {'✅' if self.video_detector and self.video_detector.loaded else '❌'}")
-                logger.info(f"Audio detector: {'✅' if self.audio_detector and self.audio_detector.loaded else '❌'}")
+                logger.info(f"Image detector: {'✅' if self.image_ok else '❌'}")
+                logger.info(f"Video detector: {'✅' if self.video_ok else '❌'}")
+                logger.info(f"Audio detector: {'✅' if self.audio_ok else '❌'}")
+                logger.info(f"Text detector: {'✅' if self.text_ok else '❌'}")
             else:
-                logger.error("❌ No detectors loaded successfully")
-                raise Exception("CRITICAL: No ML detectors initialized - SYSTEM NOT READY")
+                logger.error("❌ CRITICAL: Not all detectors loaded successfully")
+                logger.error(f"Status: Image={self.image_ok}, Video={self.video_ok}, Audio={self.audio_ok}, Text={self.text_ok}")
+                raise Exception("CRITICAL: All ML detectors must be initialized - SYSTEM NOT READY")
                 
         except Exception as e:
             logger.error(f"Failed to initialize detectors: {e}")
             self.loaded = False
             raise Exception(f"CRITICAL: Cannot initialize detectors: {e}")
     
+    def is_ready(self):
+        """PRODUCTION: Check if unified detector is ready for inference"""
+        return self.loaded and (
+            self.image_ok and self.video_ok and 
+            self.audio_ok and self.text_ok
+        )
+    
     def detect_image(self, image_path: str) -> Dict[str, Any]:
         """Detect deepfake in image"""
         try:
-            if not self.image_detector or not self.image_detector.loaded:
+            if not self.image_detector or not self.image_ok:
                 raise RuntimeError("Image detector not available")
             
             result = self.image_detector.detect(image_path)
@@ -120,7 +136,7 @@ class UnifiedDetector:
     def detect_video(self, video_path: str, max_frames: int = 30) -> Dict[str, Any]:
         """Detect deepfake in video"""
         try:
-            if not self.video_detector or not self.video_detector.loaded:
+            if not self.video_detector or not self.video_ok:
                 raise RuntimeError("Video detector not available")
             
             result = self.video_detector.detect(video_path, max_frames)
@@ -141,7 +157,7 @@ class UnifiedDetector:
     def detect_audio(self, audio_path: str) -> Dict[str, Any]:
         """Detect deepfake in audio"""
         try:
-            if not self.audio_detector or not self.audio_detector.loaded:
+            if not self.audio_detector or not self.audio_ok:
                 raise RuntimeError("Audio detector not available")
             
             result = self.audio_detector.detect(audio_path)
@@ -152,6 +168,27 @@ class UnifiedDetector:
             logger.error(f"Audio detection failed: {e}")
             return {
                 'modality': 'audio',
+                'prediction': 'inconclusive',
+                'confidence': 0.0,
+                'error': str(e),
+                'status': 'failed',
+                'timestamp': datetime.now().isoformat()
+            }
+    
+    def detect_text(self, text: str, metadata: Optional[Dict] = None) -> Dict[str, Any]:
+        """Detect deepfake in text"""
+        try:
+            if not self.text_detector or not self.text_ok:
+                raise RuntimeError("Text detector not available")
+            
+            result = self.text_detector.detect(text, metadata)
+            result['modality'] = 'text'
+            return result
+            
+        except Exception as e:
+            logger.error(f"Text detection failed: {e}")
+            return {
+                'modality': 'text',
                 'prediction': 'inconclusive',
                 'confidence': 0.0,
                 'error': str(e),

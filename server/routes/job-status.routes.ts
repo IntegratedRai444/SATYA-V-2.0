@@ -24,7 +24,8 @@ router.get('/job/:id', async (req: Request, res: Response) => {
     logger.info(`📋 Job status requested: ${id}`);
 
     // Get job status from Redis
-    const jobStatus = await deepfakeQueue.getJobStatus(id);
+    const jobIdStr = Array.isArray(id) ? id[0] : id;
+    const jobStatus = await deepfakeQueue.getJobStatus(jobIdStr);
 
     if (!jobStatus) {
       return res.status(404).json({
@@ -43,11 +44,11 @@ router.get('/job/:id', async (req: Request, res: Response) => {
         ...jobStatus,
         // Add queue position if still waiting
         ...(jobStatus.status === 'waiting' && {
-          queuePosition: await this.getQueuePosition(id),
+          queuePosition: await getQueuePosition(jobIdStr),
         }),
         // Add estimated time remaining if processing
         ...(jobStatus.status === 'processing' && {
-          estimatedTimeRemaining: await this.getEstimatedTimeRemaining(id),
+          estimatedTimeRemaining: await getEstimatedTimeRemaining(jobIdStr),
         }),
       },
       metadata: {
@@ -107,13 +108,23 @@ router.get('/jobs', async (req: Request, res: Response) => {
     const jobKeys = await redis.keys('job:*');
     
     // Filter and sort jobs
-    let jobs: Array<{ jobId: string; status: DeepfakeJobResult }> = [];
+    let jobs: Array<{ jobId: string; status: DeepfakeJobResult & {
+      userId?: string;
+      type?: string;
+      startedAt?: string;
+      completedAt?: string;
+    } }> = [];
     
     for (const key of jobKeys) {
       try {
         const jobData = await redis.get(key);
         if (jobData) {
-          const jobStatus = JSON.parse(jobData) as DeepfakeJobResult;
+          const jobStatus = JSON.parse(jobData) as DeepfakeJobResult & {
+            userId?: string;
+            type?: string;
+            startedAt?: string;
+            completedAt?: string;
+          };
           
           // Apply filters
           if (status && jobStatus.status !== status) continue;
@@ -122,7 +133,7 @@ router.get('/jobs', async (req: Request, res: Response) => {
           
           jobs.push({
             jobId: key.replace('job:', ''),
-            ...jobStatus,
+            status: jobStatus
           });
         }
       } catch (error) {
@@ -132,8 +143,8 @@ router.get('/jobs', async (req: Request, res: Response) => {
 
     // Sort by timestamp (newest first)
     jobs.sort((a, b) => {
-      const aTime = new Date(a.completedAt || a.startedAt || '').getTime();
-      const bTime = new Date(b.completedAt || b.startedAt || '').getTime();
+      const aTime = new Date(a.status.completedAt || a.status.startedAt || '').getTime();
+      const bTime = new Date(b.status.completedAt || b.status.startedAt || '').getTime();
       return bTime - aTime;
     });
 
@@ -252,7 +263,7 @@ router.get('/queue/stats', async (req: Request, res: Response) => {
  * Cancel a job (if not started)
  */
 router.delete('/job/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const startTime = Date.now();
 
   try {
@@ -324,10 +335,10 @@ router.delete('/job/:id', async (req: Request, res: Response) => {
  */
 async function getQueuePosition(jobId: string): Promise<number | null> {
   try {
-    const queue = deepfakeQueue.getInstance();
+    const queue = await deepfakeQueue.getInstance();
     const waitingJobs = await queue.getWaiting();
     
-    const position = waitingJobs.findIndex(job => job.id === jobId);
+    const position = waitingJobs.findIndex((job: any) => job.id === jobId);
     return position >= 0 ? position + 1 : null;
   } catch (error) {
     logger.error('❌ Error getting queue position:', error);
@@ -354,7 +365,7 @@ async function getEstimatedTimeRemaining(jobId: string): Promise<number | null> 
       audio: 60000, // 1 minute
     };
 
-    const avgTime = avgTimes[jobStatus.type as keyof typeof avgTimes] || 60000;
+    const avgTime = avgTimes[((jobStatus as any).type) as keyof typeof avgTimes] || 60000;
     const remaining = Math.max(0, avgTime - elapsed);
 
     return remaining;

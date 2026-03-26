@@ -36,7 +36,7 @@ router.get('/metrics', async (req: Request, res: Response) => {
       },
       queue: queueStats,
       performance: {
-        avg_processing_time: queueStats.avg_processing_time || 'N/A',
+        avg_processing_time: (queueStats as any).avg_processing_time || 'N/A',
         success_rate: queueStats.success_rate || 0,
         failure_rate: queueStats.failure_rate || 0
       },

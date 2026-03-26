@@ -16,12 +16,18 @@ export default [
         __filename: 'readonly',
         fetch: 'readonly',
         AbortSignal: 'readonly',
-        setTimeout: 'readonly',
-        clearTimeout: 'readonly',
         console: 'readonly',
         module: 'readonly',
         require: 'readonly',
-        exports: 'readonly'
+        exports: 'readonly',
+        NodeJS: 'readonly',
+        File: 'readonly',
+        setTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        clearTimeout: 'readonly',
+        AbortController: 'readonly',
+        URL: 'readonly'
       }
     },
     plugins: {
@@ -30,6 +36,10 @@ export default [
     rules: {
       ...js.configs.recommended.rules,
       ...tseslint.configs.recommended.rules,
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-vars': 'warn',
+      'no-undef': 'error',
+      'no-redeclare': 'off' // Disable to avoid conflicts with built-in globals
     },
   },
 ]
