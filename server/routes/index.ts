@@ -14,6 +14,7 @@ import { authenticateToken } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 import { websocketRouter } from './websocket';
 import jobStatusRouter from './job-status.routes';
+import { statsRouter } from './stats';
 import multer from 'multer';
 import FormData from 'form-data';
 import axios from 'axios';
@@ -49,6 +50,9 @@ v2Router.use('/health', healthRouter);
 
 // Auth routes (PUBLIC - for login, register, etc.)
 v2Router.use('/auth', authRouter);
+
+// Stats routes (PUBLIC - for system metrics)
+v2Router.use('/stats', statsRouter);
 
 // Dashboard routes (PROTECTED)
 v2Router.use('/dashboard', authenticateToken, dashboardRouter);

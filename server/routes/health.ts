@@ -27,6 +27,16 @@ interface ComponentStatus {
   [key: string]: unknown;
 }
 
+// Simple health check (fast, no external calls)
+router.get('/health/simple', (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    version: '2.0.0-PRODUCTION',
+    uptime: Date.now() - startupTime
+  });
+});
+
 router.get('/health', async (req: Request, res: Response) => {
   const startTime = performance.now();
   
@@ -232,6 +242,56 @@ async function checkRedis(): Promise<ComponentStatus> {
     };
   }
 }
+
+// Ready check endpoint (more comprehensive than basic health)
+router.get('/health/ready', async (req: Request, res: Response) => {
+  try {
+    // Check all critical components
+    const database = await checkDatabase();
+    const pythonService = await checkPythonService();
+    const mlModels = await checkMLModels();
+    
+    // System is ready if all critical components are healthy or at least functional
+    const isReady = [
+      database.status !== 'unhealthy' && database.status !== 'error',
+      pythonService.status !== 'unhealthy' && pythonService.status !== 'error',
+      mlModels.status !== 'error'
+    ].every(Boolean);
+    
+    if (isReady) {
+      return res.json({
+        status: 'ready',
+        timestamp: new Date().toISOString(),
+        components: {
+          database,
+          python_service: pythonService,
+          ml_models: mlModels
+        }
+      });
+    } else {
+      return res.status(503).json({
+        status: 'not_ready',
+        timestamp: new Date().toISOString(),
+        components: {
+          database,
+          python_service: pythonService,
+          ml_models: mlModels
+        },
+        issues: [
+          ...(database.status === 'unhealthy' || database.status === 'error' ? ['Database unavailable'] : []),
+          ...(pythonService.status === 'unhealthy' || pythonService.status === 'error' ? ['Python service unavailable'] : []),
+          ...(mlModels.status === 'error' ? ['ML models error'] : [])
+        ]
+      });
+    }
+  } catch (error) {
+    return res.status(503).json({
+      status: 'not_ready',
+      timestamp: new Date().toISOString(),
+      error: (error as Error).message
+    });
+  }
+});
 
 // Queue metrics endpoint
 router.get('/health/queue', async (req: Request, res: Response) => {

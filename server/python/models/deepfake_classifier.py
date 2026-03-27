@@ -108,8 +108,9 @@ class DeterminismConfig:
                 torch.backends.cudnn.benchmark = False
     
     @staticmethod
-    def apply_temperature_scaling(logits: torch.Tensor, model_type: str) -> torch.Tensor:
+    def apply_temperature_scaling(logits, model_type: str):
         """Apply temperature scaling for better calibration"""
+        import torch
         temp = DeterminismConfig.TEMPERATURE_SCALING.get(model_type, 1.0)
         return logits / temp
 
