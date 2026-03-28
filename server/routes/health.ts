@@ -13,6 +13,11 @@ const router = Router();
 // Track startup time
 const startupTime = Date.now();
 
+// Health check cache
+let healthCache: any = null;
+let lastHealthCheck = 0;
+const HEALTH_CACHE_DURATION = 30000; // 30 seconds
+
 interface HealthResponse {
   status: string;
   timestamp: string;
@@ -41,14 +46,36 @@ router.get('/health', async (req: Request, res: Response) => {
   const startTime = performance.now();
   
   try {
+    // Check cache first
+    const now = Date.now();
+    if (healthCache && (now - lastHealthCheck) < HEALTH_CACHE_DURATION) {
+      console.log(`Health check from cache in ${(performance.now() - startTime).toFixed(2)}ms`);
+      return res.json(healthCache);
+    }
+    
     // System info
     const uptime = Date.now() - startupTime;
     
-    // Component status
+    // Component status with timeout protection
     const components: Record<string, ComponentStatus> = {
-      ml_models: await checkMLModels(),
-      database: await checkDatabase(),
-      python_service: await checkPythonService(),
+      ml_models: await Promise.race([
+        checkMLModels(), 
+        new Promise<ComponentStatus>((resolve) => 
+          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
+        )
+      ]),
+      database: await Promise.race([
+        checkDatabase(), 
+        new Promise<ComponentStatus>((resolve) => 
+          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
+        )
+      ]),
+      python_service: await Promise.race([
+        checkPythonService(), 
+        new Promise<ComponentStatus>((resolve) => 
+          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
+        )
+      ]),
       system: await checkSystemResources(),
     };
     
@@ -66,6 +93,10 @@ router.get('/health', async (req: Request, res: Response) => {
       uptime,
       memory_usage: components.system.memory as Record<string, unknown>,
     };
+    
+    // Cache the result
+    healthCache = response;
+    lastHealthCheck = now;
     
     console.log(`Health check completed in ${(performance.now() - startTime).toFixed(2)}ms - Status: ${overallStatus}`);
     return res.json(response);
@@ -181,7 +212,8 @@ async function checkPythonService(): Promise<ComponentStatus> {
     
     const startTime = performance.now();
     try {
-      const response = await (axios as any).get(healthUrl, { timeout: 5000 });
+      // Reduced timeout for faster health checks
+      const response = await (axios as any).get(healthUrl, { timeout: 2000 });
       const responseTime = performance.now() - startTime;
       
       if (response.status === 200) {
@@ -204,6 +236,13 @@ async function checkPythonService(): Promise<ComponentStatus> {
           status: 'unhealthy',
           url: serviceUrl,
           error: 'Connection refused'
+        };
+      }
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ECONNABORTED') {
+        return {
+          status: 'degraded',
+          url: serviceUrl,
+          error: 'Request timeout'
         };
       }
       return {

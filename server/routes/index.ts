@@ -62,6 +62,16 @@ v2Router.get('/test', (req: Request, res: Response, next: NextFunction) => {
   res.json({ message: 'Test route working', timestamp: new Date().toISOString() });
 });
 
+// Direct simple health check for load balancers
+v2Router.get('/health/simple', (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    version: '2.0.0-PRODUCTION',
+    uptime: process.uptime() * 1000
+  });
+});
+
 // Test analysis route without authentication for ML testing
 v2Router.post('/test-ml-analysis', upload.single('file'), async (req: Request, res: Response, next: NextFunction) => {
   try {
