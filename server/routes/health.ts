@@ -56,27 +56,23 @@ router.get('/health', async (req: Request, res: Response) => {
     // System info
     const uptime = Date.now() - startupTime;
     
-    // Component status with timeout protection
+    // Component status with parallel execution and timeout protection
+    const timeoutGuard = (ms: number) => new Promise<ComponentStatus>((resolve) => 
+      setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), ms)
+    );
+
+    const [mlStatus, dbStatus, pyStatus, sysStatus] = await Promise.all([
+      Promise.race([checkMLModels(), timeoutGuard(2000)]),
+      Promise.race([checkDatabase(), timeoutGuard(2000)]),
+      Promise.race([checkPythonService(), timeoutGuard(2000)]),
+      checkSystemResources(),
+    ]);
+
     const components: Record<string, ComponentStatus> = {
-      ml_models: await Promise.race([
-        checkMLModels(), 
-        new Promise<ComponentStatus>((resolve) => 
-          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
-        )
-      ]),
-      database: await Promise.race([
-        checkDatabase(), 
-        new Promise<ComponentStatus>((resolve) => 
-          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
-        )
-      ]),
-      python_service: await Promise.race([
-        checkPythonService(), 
-        new Promise<ComponentStatus>((resolve) => 
-          setTimeout(() => resolve({ status: 'unknown', error: 'timeout' }), 2000)
-        )
-      ]),
-      system: await checkSystemResources(),
+      ml_models: mlStatus,
+      database: dbStatus,
+      python_service: pyStatus,
+      system: sysStatus,
     };
     
     // Determine overall status

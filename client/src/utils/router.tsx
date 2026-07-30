@@ -49,8 +49,6 @@ const Login = lazyWithRetry(() => import('@/pages/Login'));
 const Register = lazyWithRetry(() => import('@/pages/auth/Register'));
 const VerifyEmail = lazyWithRetry(() => import('@/pages/auth/VerifyEmail'));
 const Analytics = lazyWithRetry(() => import('@/pages/Analytics'));
-// DISABLED: Multimodal Analysis
-// const MultimodalAnalysis = lazyWithRetry(() => import('../pages/MultimodalAnalysis'));
 const TextAnalysis = lazyWithRetry(() => import('@/pages/TextAnalysis'));
 const History = lazyWithRetry(() => import('@/pages/History'));
 const Settings = lazyWithRetry(() => import('@/pages/Settings'));
@@ -233,20 +231,6 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        path: 'system-status',
-        element: <Navigate to="/dashboard" replace />,
-      },
-      // {
-      //   path: 'batch-analysis',
-      //   element: (
-      //     <ErrorBoundary level="page">
-      //       <Suspense fallback={<LoadingState message="Loading batch analysis..." />}>
-      //         <BatchAnalysis />
-      //       </Suspense>
-      //     </ErrorBoundary>
-      //   ),
-      // }, // DISABLED
-      {
         path: 'image-analysis',
         element: (
           <ErrorBoundary level="page">
@@ -275,10 +259,6 @@ export const router = createBrowserRouter([
             </Suspense>
           </ErrorBoundary>
         ),
-      },
-      {
-        path: 'multimodal-analysis',
-        element: <Navigate to="/text-analysis" replace />,
       },
       {
         path: 'detection-guide',

@@ -91,12 +91,12 @@ export async function insertTask(userId: string, taskData: {
       file_name: taskData.file_name,
       file_type: taskData.file_type,
       file_size: taskData.file_size,
+      report_code: `SATYA-${new Date().toISOString().slice(0,10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
       result: { status: 'pending' },
       confidence_score: 0,
       detection_details: null,
       metadata: {
         ...taskData.metadata,
-        report_code: `SATYA-${new Date().toISOString().slice(0,10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
         source: 'satya_ai_v2',
         created_at: new Date().toISOString()
       },
@@ -174,6 +174,12 @@ export async function updateTask(taskId: string, updates: {
     }
     
     updateData.result = updates.result;
+  } else if (updates.status) {
+    const currentTask = await getTask(taskId);
+    updateData.result = {
+      ...(currentTask?.result || {}),
+      status: updates.status
+    };
   }
   
   if (updates.detection_details !== undefined) {

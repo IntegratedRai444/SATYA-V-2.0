@@ -329,7 +329,7 @@ class ModelOptimizer:
             
         Returns:
             Path to the optimized ONNX model
-        ""
+        """
         try:
             import onnxruntime as ort
             from onnxruntime.quantization import quantize_dynamic, QuantType

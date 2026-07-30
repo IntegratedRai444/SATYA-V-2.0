@@ -59,6 +59,7 @@ export interface Database {
           file_name: string
           file_type: string
           file_size: number
+          report_code: string
           result: Json | null
           confidence_score: number
           detection_details: Json | null
@@ -76,6 +77,7 @@ export interface Database {
           file_name: string
           file_type: string
           file_size: number
+          report_code?: string
           result?: Json | null
           confidence_score?: number
           detection_details?: Json | null
@@ -93,6 +95,7 @@ export interface Database {
           file_name?: string
           file_type?: string
           file_size?: number
+          report_code?: string
           result?: Json | null
           confidence_score?: number
           detection_details?: Json | null

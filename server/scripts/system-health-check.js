@@ -1,7 +1,7 @@
 
 
 import { getSupabaseClient } from '../lib/supabase';
-import { analysisQueue } from '../queues/analysisQueue';
+import { deepfakeQueue } from '../queue/deepfake-queue';
 import { logger } from '../config/logger';
 import axios from 'axios';
 
@@ -93,8 +93,8 @@ class SystemHealthCheck {
     try {
       // Check 1: Queue connection
       try {
-        const waiting = await analysisQueue.getWaiting();
-        checks.connection = { status: 'ok', waiting_jobs: waiting.length };
+        const stats = await deepfakeQueue.getQueueStats();
+        checks.connection = { status: 'ok', waiting_jobs: stats.waiting };
       } catch (err) {
         checks.connection = { status: 'error', error: err.message };
         overallStatus = 'error';
@@ -102,17 +102,14 @@ class SystemHealthCheck {
 
       // Check 2: Queue stats
       try {
-        const waiting = await analysisQueue.getWaiting();
-        const active = await analysisQueue.getActive();
-        const completed = await analysisQueue.getCompleted();
-        const failed = await analysisQueue.getFailed();
+        const stats = await deepfakeQueue.getQueueStats();
         
         checks.stats = {
           status: 'ok',
-          waiting: waiting.length,
-          active: active.length,
-          completed: completed.length,
-          failed: failed.length
+          waiting: stats.waiting,
+          active: stats.active,
+          completed: stats.completed,
+          failed: stats.failed
         };
       } catch (err) {
         checks.stats = { status: 'error', error: err.message };
@@ -238,14 +235,8 @@ class SystemHealthCheck {
 
       // Check 2: Can queue a test job
       try {
-        const testJob = await analysisQueue.add('test', { test: true }, { 
-          removeOnComplete: 1, 
-          removeOnFail: 1 
-        });
-        checks.job_queuing = { status: 'ok', job_id: testJob.id };
-        
-        // Clean up test job
-        await testJob.remove();
+        const testJob = await deepfakeQueue.addJob({ type: 'image', fileName: 'test.jpg', fileSize: 100, filePath: '/tmp/test.jpg' });
+        checks.job_queuing = { status: 'ok', job_id: testJob.jobId };
       } catch (err) {
         checks.job_queuing = { status: 'error', error: err.message };
         overallStatus = 'error';

@@ -39,7 +39,7 @@ const MAX_VIDEO_SIZE = 50 * 1024 * 1024; // 50MB for videos
 const DEV_ALLOWED_MIME_TYPES = {
   image: ['image/jpeg', 'image/png', 'image/webp'],
   video: ['video/mp4', 'video/webm'],
-  audio: [], // Disabled in DEV
+  audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm', 'audio/mp3', 'audio/x-wav'],
   text: ['text/plain', 'application/json'],
 };
 
@@ -47,7 +47,7 @@ const DEV_ALLOWED_MIME_TYPES = {
 const PROD_ALLOWED_MIME_TYPES = {
   image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'],
-  audio: [], // Audio disabled for production
+  audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm', 'audio/mp3', 'audio/x-wav'],
   text: ['text/plain', 'text/csv', 'application/json'],
 };
 

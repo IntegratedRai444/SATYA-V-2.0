@@ -55,12 +55,20 @@ export function useFetch<TData = any>(
     const refetchIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const isMountedRef = useRef(true);
 
-    const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const fetcherRef = useRef(fetcher);
+    const onSuccessRef = useRef(onSuccess);
+    const onErrorRef = useRef(onError);
+
+    useEffect(() => {
+        fetcherRef.current = fetcher;
+        onSuccessRef.current = onSuccess;
+        onErrorRef.current = onError;
+    });
 
     const fetchData = useCallback(async (isRefetch = false) => {
         // Check if data is still fresh
         const now = Date.now();
-        if (staleTime > 0 && data && (now - lastFetchTimeRef.current) < staleTime && !isRefetch) {
+        if (staleTime > 0 && lastFetchTimeRef.current > 0 && (now - lastFetchTimeRef.current) < staleTime && !isRefetch) {
             return;
         }
 
@@ -72,7 +80,7 @@ export function useFetch<TData = any>(
             }
             setError(null);
 
-            const result = await fetcher();
+            const result = await fetcherRef.current();
 
             if (!isMountedRef.current) return;
 
@@ -80,7 +88,7 @@ export function useFetch<TData = any>(
             lastFetchTimeRef.current = now;
             retryCountRef.current = 0;
 
-            onSuccess?.(result);
+            onSuccessRef.current?.(result);
         } catch (err) {
             if (!isMountedRef.current) return;
 
@@ -89,7 +97,6 @@ export function useFetch<TData = any>(
             // Retry logic
             if (retryCountRef.current < retry) {
                 retryCountRef.current++;
-                // Clear any existing retry timeout
                 if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
 
                 retryTimeoutRef.current = setTimeout(() => {
@@ -101,14 +108,14 @@ export function useFetch<TData = any>(
             }
 
             setError(errorObj);
-            onError?.(errorObj);
+            onErrorRef.current?.(errorObj);
         } finally {
             if (isMountedRef.current) {
                 setIsLoading(false);
                 setIsRefetching(false);
             }
         }
-    }, [fetcher, onSuccess, onError, retry, retryDelay, staleTime, data]);
+    }, [retry, retryDelay, staleTime]);
 
     const refetch = useCallback(async () => {
         await fetchData(true);
@@ -119,7 +126,7 @@ export function useFetch<TData = any>(
         if (enabled) {
             fetchData();
         }
-    }, [enabled, fetchData]);
+    }, [enabled]);
 
     // Refetch interval
     useEffect(() => {

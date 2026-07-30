@@ -18,10 +18,13 @@ export async function checkRedisHealth(): Promise<RedisHealthStatus> {
   const startTime = Date.now();
   
   try {
-    const redis: Redis = await redisConnection.getInstance();
+    const redis = await redisConnection.getClient();
+    if (!redis) {
+      throw new Error('Redis client not available');
+    }
     
     // Test connection with ping
-    const result = await (redis as any).ping();
+    const result = await redis.ping();
     const latency = Date.now() - startTime;
     
     if (result === 'PONG') {

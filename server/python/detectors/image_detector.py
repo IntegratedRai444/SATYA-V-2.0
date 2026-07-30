@@ -196,9 +196,17 @@ def load_hugging_face_image_model():
                 logger.warning(f"Failed to load {model_name}: {e}")
                 continue
         
-        # PRODUCTION: No fallback models - fail fast
-        logger.error("❌ PRODUCTION: No models loaded successfully")
-        raise Exception("No deepfake models available in production")
+        # Fallback to local EfficientNet-B7 if HuggingFace loading failed or hit memory limits
+        logger.info("ℹ️ Hugging Face model load skipped or failed. Attempting local EfficientNet-B7 model...")
+        local_model, loaded = load_efficientnet_b7()
+        if loaded and local_model is not None:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            local_model.to(device)
+            local_model.eval()
+            return local_model, None, True
+
+        logger.error("❌ PRODUCTION: No image models loaded successfully")
+        return None, None, False
         
     except Exception as e:
         logger.error(f"Failed to load any image model: {e}")

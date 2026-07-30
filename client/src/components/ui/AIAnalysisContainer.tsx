@@ -13,7 +13,7 @@ interface AIAnalysisContainerProps {
   maxFileSize?: number;
 }
 
-interface JobResult {
+export interface JobResult {
   status: 'processing' | 'completed' | 'failed';
   result?: {
     prediction: 'real' | 'fake';
@@ -107,7 +107,7 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
     }
   };
 
-  const startPolling = (jobId: string) => {
+  const startPolling = (targetJobId: string) => {
     // Clear any existing polling
     if (pollingIntervalRef.current) {
       clearInterval(pollingIntervalRef.current);
@@ -115,11 +115,11 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
 
     // Poll every 2 seconds
     pollingIntervalRef.current = setInterval(() => {
-      checkJobStatus(jobId);
+      checkJobStatus(targetJobId);
     }, 2000);
   };
 
-  const checkJobStatus = async (jobId: string) => {
+  const checkJobStatus = async (targetJobId: string) => {
     try {
       const response = await apiClient.get<{
         success: boolean;
@@ -131,7 +131,7 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
           detection_details?: any;
           error?: string;
         };
-      }>(`/api/v2/tasks/${jobId}`);
+      }>(`/api/v2/tasks/${targetJobId}`);
       const taskData = response.data.data;
 
       if (!response.data.success || !taskData) {
@@ -141,11 +141,14 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
 
       if (taskData.status === 'completed' && taskData.result) {
         // Job completed - show real result
+        const confidenceScore = taskData.confidence_score ?? 0;
         const result = {
-          prediction: taskData.confidence_score > 0.7 ? 'fake' : 'real',
-          confidence: taskData.confidence_score,
+          prediction: confidenceScore > 0.7 ? 'fake' : 'real',
+          confidence: confidenceScore,
           processingTime: taskData.result?.processingTime || 0,
-          analysis: taskData.detection_details || taskData.result
+          analysis: taskData.detection_details || taskData.result,
+          case_id: targetJobId || jobId || taskData.id,
+          analysis_date: new Date().toISOString()
         };
         
         setResult(result);

@@ -29,6 +29,13 @@
   "exclude": [
     "node_modules",
     "dist",
+    "dist/**/*",
+    "python",
+    "python/**/*",
+    "uploads",
+    "uploads/**/*",
+    "logs",
+    "logs/**/*",
     "**/*.test.ts",
     "**/*.spec.ts",
     "**/__tests__/**/*",
@@ -36,7 +43,6 @@
     "test-connection.js",
     "scripts/complete-satyaai.ts",
     "tests/run-validation.ts",
-    "tests/**",
-    "python"
+    "tests/**"
   ]
 }

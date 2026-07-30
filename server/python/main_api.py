@@ -54,10 +54,14 @@ else:
     os.environ['OPTIMIZE_FOR_SPEED'] = 'false'  # Accuracy over speed
     os.environ['REDUCE_MODEL_SIZE'] = 'false'  # Use full models
 
-# Disable HuggingFace downloads during startup
-os.environ['TRANSFORMERS_OFFLINE'] = 'true'
-os.environ['HF_DATASETS_OFFLINE'] = 'true'
-os.environ['DISABLE_HUGGINGFACE'] = 'true'
+# HuggingFace download configuration (online download permitted if local cache missing)
+if os.getenv('FORCE_OFFLINE', 'false').lower() == 'true':
+    os.environ['TRANSFORMERS_OFFLINE'] = 'true'
+    os.environ['HF_DATASETS_OFFLINE'] = 'true'
+else:
+    os.environ.pop('TRANSFORMERS_OFFLINE', None)
+    os.environ.pop('HF_DATASETS_OFFLINE', None)
+    os.environ.pop('DISABLE_HUGGINGFACE', None)
 
 # Setup logging first (only if not already configured)
 if not logging.getLogger().handlers:

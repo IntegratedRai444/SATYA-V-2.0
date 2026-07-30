@@ -218,6 +218,7 @@ class RedisConnection {
    */
   public async getHealthStatus(): Promise<{
     connected: boolean;
+    status: 'connected' | 'disconnected';
     latency?: number;
     error?: string;
   }> {
@@ -225,6 +226,7 @@ class RedisConnection {
       if (isDevelopmentMode()) {
         return {
           connected: false,
+          status: 'disconnected',
           error: 'Redis disabled in development mode',
         };
       }
@@ -233,6 +235,7 @@ class RedisConnection {
       if (!client) {
         return {
           connected: false,
+          status: 'disconnected',
           error: 'Redis client not available',
         };
       }
@@ -243,22 +246,72 @@ class RedisConnection {
 
       return {
         connected: true,
+        status: 'connected',
         latency,
       };
     } catch (error) {
       return {
         connected: false,
+        status: 'disconnected',
         error: (error as Error).message,
       };
     }
+  }
+
+  /**
+   * Helper proxy for Redis GET command
+   */
+  public async get(key: string): Promise<string | null> {
+    const client = await this.getClient();
+    if (!client) return null;
+    return client.get(key);
+  }
+
+  /**
+   * Helper proxy for Redis KEYS command
+   */
+  public async keys(pattern: string): Promise<string[]> {
+    const client = await this.getClient();
+    if (!client) return [];
+    return client.keys(pattern);
+  }
+
+  /**
+   * Alias instance method for getInstance to maintain backward compatibility
+   */
+  public getInstance(): RedisConnection {
+    return RedisConnection.getInstance();
+  }
+
+  /**
+   * Alias instance method for close to maintain backward compatibility
+   */
+  public async close(): Promise<void> {
+    return this.disconnect();
+  }
+
+  /**
+   * Alias instance method for healthCheck to maintain backward compatibility
+   */
+  public async healthCheck(): Promise<{
+    connected: boolean;
+    status: 'connected' | 'disconnected';
+    latency?: number;
+    error?: string;
+  }> {
+    return this.getHealthStatus();
   }
 }
 
 // Export singleton instance
 export const redisConnection = RedisConnection.getInstance();
 
+// Export RedisConnection class
+export { RedisConnection };
+
 // Export Redis types for use in other modules
 export type { RedisType };
+export type { RedisType as Redis };
 
 // Export default for convenience
 export default redisConnection;

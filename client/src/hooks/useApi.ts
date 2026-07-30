@@ -151,28 +151,6 @@ export const useVideoAnalysis = () => {
   };
 };
 
-// DISABLED: Multimodal analysis temporarily deactivated
-// export const useMultimodalAnalysis = () => {
-//   const queryClient = useQueryClient();
-//   
-//   const analyzeMultimodal = useMutation({
-//     mutationFn: async ({ files }: { files: File[] }) => {
-//       throw new Error('Multimodal analysis is temporarily disabled');
-//     },
-//     onSuccess: () => {
-//       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
-//       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
-//     }
-//   });
-
-//   return {
-//     analyzeMultimodal: analyzeMultimodal.mutateAsync,
-//     isAnalyzing: false,
-//     error: new Error('Multimodal analysis is temporarily disabled'),
-//     data: null
-//   };
-// };
-
 // Text Analysis Hook
 export const useTextAnalysis = () => {
   const queryClient = useQueryClient();
@@ -269,25 +247,3 @@ export const useUserAnalytics = () => {
     staleTime: 10 * 60 * 1000, // 10 minutes
   });
 };
-
-// DISABLED: Batch analysis - not implemented in backend
-// export const useBatchAnalysis = () => {
-//   const queryClient = useQueryClient();
-//   
-//   const analyzeBatch = useMutation({
-//     mutationFn: async ({ files }: { files: File[] }) => {
-//       throw new Error('Batch analysis is not implemented yet');
-//     },
-//     onSuccess: () => {
-//       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
-//       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
-//     }
-//   });
-
-//   return {
-//     analyzeBatch: analyzeBatch.mutateAsync,
-//     isAnalyzing: analyzeBatch.isPending,
-//     error: analyzeBatch.error,
-//     data: analyzeBatch.data
-//   };
-// };

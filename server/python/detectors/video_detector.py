@@ -168,6 +168,14 @@ class VideoDetector:
                         'error': str(e)
                     })
         
+        # Clear CUDA memory cache to prevent VRAM fragmentation
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
         return results
 
     def _aggregate_results(self, frame_results: List[Dict[str, Any]]) -> Dict[str, Any]:

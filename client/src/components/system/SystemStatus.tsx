@@ -60,23 +60,29 @@ const SystemStatus: React.FC<SystemStatusProps> = ({ isOpen, onClose }) => {
     },
   });
 
-  // Simulate real-time health monitoring
+  // Real-time system health check
   useEffect(() => {
     if (!isOpen) return;
 
-    const checkHealth = () => {
-      // In a real implementation, this would make API calls to check actual system health
-      setSystemHealth(prev => ({
-        ...prev,
-        runtime: {
-          ...prev.runtime,
-          apiGateway: Math.random() > 0.95 ? 'Not Started' : 'Ready',
-          pythonService: Math.random() > 0.9 ? 'Configured' : 'Connected',
-        },
-      }));
+    const checkHealth = async () => {
+      try {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5001/api/v2'}/../health`).then(res => res.json()).catch(() => null);
+        setSystemHealth(prev => ({
+          ...prev,
+          runtime: {
+            ...prev.runtime,
+            apiGateway: response?.status === 'healthy' ? 'Ready' : 'Not Started',
+            pythonService: response?.components?.python_service?.status === 'healthy' ? 'Connected' : 'Configured',
+            database: response?.components?.database?.status === 'healthy' ? 'Connected' : 'Configured',
+          },
+        }));
+      } catch {
+        // Keep default status if unreachable
+      }
     };
 
-    const interval = setInterval(checkHealth, 5000);
+    checkHealth();
+    const interval = setInterval(checkHealth, 10000);
     return () => clearInterval(interval);
   }, [isOpen]);
 
