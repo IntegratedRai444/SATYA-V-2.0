@@ -2,22 +2,25 @@ import { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
 import { Readable } from 'stream';
+import fs from 'fs';
+import { logger } from '../config/logger';
 
-// Extend Request interface to include custom properties
-interface AuthenticatedRequest extends Request {
-  file?: {
-    fieldname: string;
-    originalname: string;
-    encoding: string;
-    mimetype: string;
-    size: number;
-    destination: string;
-    filename: string;
-    path: string;
-    buffer: Buffer;
-    stream: Readable; // Proper ReadableStream type
-    sanitizedName?: string; // Add missing sanitizedName property
-  };
+type UploadFile = {
+  fieldname: string;
+  originalname: string;
+  encoding: string;
+  mimetype: string;
+  size: number;
+  destination: string;
+  filename: string;
+  path: string;
+  buffer?: Buffer;
+  stream?: Readable;
+  sanitizedName?: string;
+};
+
+type AuthenticatedRequest = Request & {
+  file?: UploadFile | null;
   fileMetadata?: {
     detectedType: {
       mime: string;
@@ -25,9 +28,25 @@ interface AuthenticatedRequest extends Request {
     };
     isValid: boolean;
   };
+};
+
+// Ensure temp upload directory exists
+const uploadDir = path.join(process.cwd(), 'uploads', 'temp');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-// File type validation - using built-in MIME type checking instead of file-type
+// Multer configuration for disk storage (prevents OOM on large files)
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadDir);
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    const ext = path.extname(file.originalname);
+    cb(null, `upload-${uniqueSuffix}${ext}`);
+  }
+});
 const validateFileType = (buffer: Buffer, filename: string): boolean => {
   const ext = path.extname(filename).toLowerCase();
   return allowedExtensions.includes(ext);
@@ -55,8 +74,6 @@ const allowedExtensions = [
 ];
 
 // Multer configuration for file uploads
-const storage = multer.memoryStorage();
-
 const fileFilter = (req: AuthenticatedRequest, file: any, cb: multer.FileFilterCallback) => {
   // Check MIME type
   if (!allowedMimeTypes.includes(file.mimetype)) {
@@ -83,6 +100,17 @@ export const upload = multer({
   }
 });
 
+// Helper to clean up uploaded temp files
+export const cleanupTempFile = (filePath: string | undefined) => {
+  if (filePath && fs.existsSync(filePath)) {
+    try {
+      fs.unlinkSync(filePath);
+    } catch (error) {
+      logger.warn(`Failed to cleanup temp file ${filePath}:`, error);
+    }
+  }
+};
+
 // Advanced file validation using extension-based validation
 export const validateFileContent = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   if (!req.file) {
@@ -90,8 +118,13 @@ export const validateFileContent = async (req: AuthenticatedRequest, res: Respon
   }
 
   try {
+    const fileBuffer = req.file?.buffer || (req.file?.path ? fs.readFileSync(req.file.path) : null);
+    if (!fileBuffer) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
     // Use validateFileType function instead of fileTypeFromBuffer
-    const isValidFile = validateFileType(req.file.buffer, req.file.originalname);
+    const isValidFile = validateFileType(fileBuffer, req.file.originalname);
     
     if (!isValidFile) {
       return res.status(400).json({ error: 'Invalid file format' });

@@ -6,6 +6,8 @@ import React from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 
+import NotFound from '@/pages/NotFound';
+
 // Lazy load page components with custom loading
 const lazyWithRetry = (componentImport: () => Promise<{ default: React.ComponentType }>) =>
   lazy(async () => {
@@ -48,18 +50,21 @@ const Dashboard = lazyWithRetry(() => import('@/pages/Dashboard'));
 const Login = lazyWithRetry(() => import('@/pages/Login'));
 const Register = lazyWithRetry(() => import('@/pages/auth/Register'));
 const VerifyEmail = lazyWithRetry(() => import('@/pages/auth/VerifyEmail'));
+const ForgotPassword = lazyWithRetry(() => import('@/pages/auth/ForgotPassword'));
+const ResetPassword = lazyWithRetry(() => import('@/pages/auth/ResetPassword'));
 const Analytics = lazyWithRetry(() => import('@/pages/Analytics'));
 const TextAnalysis = lazyWithRetry(() => import('@/pages/TextAnalysis'));
 const History = lazyWithRetry(() => import('@/pages/History'));
 const Settings = lazyWithRetry(() => import('@/pages/Settings'));
 const Help = lazyWithRetry(() => import('@/pages/Help'));
+const About = lazyWithRetry(() => import('@/pages/About'));
+const SystemStatus = lazyWithRetry(() => import('@/pages/SystemStatus'));
 
 const ImageAnalysis = lazyWithRetry(() => import('@/pages/ImageAnalysis'));
 const VideoAnalysis = lazyWithRetry(() => import('@/pages/VideoAnalysis'));
 const AudioAnalysis = lazyWithRetry(() => import('@/pages/AudioAnalysis'));
 const DetectionGuide = lazyWithRetry(() => import('@/pages/DetectionGuide'));
 const WiringVerification = lazyWithRetry(() => import('@/pages/dev/WiringVerification'));
-const NotFound = lazyWithRetry(() => import('@/pages/NotFound'));
 
 // Layout components
 // Shared components (these will be used within their respective pages)
@@ -100,8 +105,8 @@ export const router = createBrowserRouter([
     path: '/forgot-password',
     element: (
       <ErrorBoundary level="page">
-        <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
-          <div>Forgot Password Page</div>
+        <Suspense fallback={<LoadingState variant="page" message="Loading..." />}>
+          <ForgotPassword />
         </Suspense>
       </ErrorBoundary>
     ),
@@ -110,8 +115,8 @@ export const router = createBrowserRouter([
     path: '/reset-password/:token',
     element: (
       <ErrorBoundary level="page">
-        <Suspense fallback={<LoadingState variant="page" message="Loading password reset..." />}>
-          <div>Reset Password Page</div>
+        <Suspense fallback={<LoadingState variant="page" message="Loading..." />}>
+          <ResetPassword />
         </Suspense>
       </ErrorBoundary>
     ),
@@ -121,7 +126,7 @@ export const router = createBrowserRouter([
     element: (
       <ErrorBoundary level="page">
         <Suspense fallback={<LoadingState message="Loading..." isLoading={true} />}>
-          <div>About Page</div>
+          <About />
         </Suspense>
       </ErrorBoundary>
     ),
@@ -221,6 +226,20 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'system-status',
+        element: (
+          <ErrorBoundary level="page">
+            <Suspense fallback={<LoadingState message="Loading system status..." />}>
+              <SystemStatus />
+            </Suspense>
+          </ErrorBoundary>
+        ),
+      },
+      {
+        path: 'analysis/history',
+        element: <Navigate to="/history" replace />,
+      },
+      {
         path: 'scan-history',
         element: (
           <ErrorBoundary level="page">
@@ -273,28 +292,24 @@ export const router = createBrowserRouter([
     ],
   },
 
-  // Dev Verification Route
+  // Dev Verification Route (protected)
   {
-    path: '/dev-wiring',
+    path: 'dev-wiring',
     element: (
-      <ErrorBoundary level="page">
-        <Suspense fallback={<LoadingState variant="page" message="Loading verification..." />}>
-          <WiringVerification />
-        </Suspense>
-      </ErrorBoundary>
+      <ProtectedRoute>
+        <ErrorBoundary level="page">
+          <Suspense fallback={<LoadingState variant="page" message="Loading verification..." />}>
+            <WiringVerification />
+          </Suspense>
+        </ErrorBoundary>
+      </ProtectedRoute>
     ),
   },
 
   // 404 route - must be last
   {
     path: '/404',
-    element: (
-      <ErrorBoundary>
-        <Suspense fallback={<LoadingState variant="page" message="Loading..." />}>
-          <NotFound />
-        </Suspense>
-      </ErrorBoundary>
-    ),
+    element: <NotFound />,
   },
   // Redirect all unknown paths to 404
   {

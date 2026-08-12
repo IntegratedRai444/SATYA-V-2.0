@@ -4,6 +4,7 @@ Provides functionality to validate model performance and outputs.
 """
 import json
 import logging
+import pickle
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -11,6 +12,37 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+
+class RestrictedUnpickler(pickle.Unpickler):
+    """Restricted unpickler that only allows safe types to prevent arbitrary code execution."""
+
+    SAFE_MODULES = {
+        'builtins': {'set', 'frozenset', 'slice', 'range', 'complex', 'bytes', 'bytearray'},
+        'numpy': {'ndarray', 'dtype', 'int64', 'float64', 'bool_', 'str_'},
+        'numpy.core.multiarray': {'scalar', '_reconstruct'},
+        'torch': {'FloatTensor', 'LongTensor', 'IntTensor', 'DoubleTensor', 'HalfTensor', 'BFloat16Tensor'},
+        'torch._utils': {'_rebuild_tensor_v2'},
+    }
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module in self.SAFE_MODULES and name in self.SAFE_MODULES[module]:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(
+            f"Attempting to load unsafe class {module}.{name} during model validation"
+        )
+
+
+def restricted_loads(data: bytes) -> Any:
+    """Safely load pickled data using restricted unpickler."""
+    return RestrictedUnpickler(io.BytesIO(data)).load()
+
+
+def safe_pickle_load(file_path: Path) -> Any:
+    """Safely load a pickle file with restricted unpickler."""
+    import io
+    with open(file_path, 'rb') as f:
+        return restricted_loads(f.read())
 
 
 class ModelValidator:
@@ -194,9 +226,7 @@ class ModelValidator:
             
             # Try pickle loading
             elif model_path.suffix == ".pkl":
-                import pickle
-                with open(model_path, 'rb') as f:
-                    return pickle.load(f)
+                return safe_pickle_load(model_path)
                     
         except Exception as e:
             logger.error(f"Failed to load model {model_name} from {model_path}: {e}")

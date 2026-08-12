@@ -432,7 +432,10 @@ class DeepfakeClassifier:
                 state_dict = torch.load(pth_path, map_location='cpu')
                 model.load_state_dict(state_dict, strict=False)
             else:
-                logger.warning("⚠️ No model weights found, using random initialization")
+                raise RuntimeError(
+                    f"No model weights found at {safetensors_path} or {pth_path}. "
+                    "Cannot initialize model with random weights in production."
+                )
             
             # Add classification head for deepfake detection
             num_features = model.classifier[1].in_features
@@ -564,26 +567,6 @@ class DeepfakeClassifier:
         except Exception as e:
             logger.error(f"Failed to load HuggingFace Text model: {e}")
             raise
-            
-            # Determine feature dimension and create classifier
-            if hasattr(model, 'classifier'):
-                if hasattr(model.classifier, 'in_features'):
-                    num_features = model.classifier.in_features
-                else:
-                    num_features = model.config.hidden_dim
-            else:
-                num_features = model.config.hidden_dim
-            
-            self.classifier = nn.Sequential(
-                nn.Dropout(0.4), 
-                nn.Linear(num_features, 2)
-            )
-            
-            logger.info(f"Loaded HuggingFace EfficientNet with {num_features} features")
-            return model
-            
-        except Exception as e:
-            logger.error(f"Failed to load HuggingFace EfficientNet: {e}")
             raise
     
     # REMOVED: Fallback model logic - PRODUCTION SECURITY

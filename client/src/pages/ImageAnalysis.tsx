@@ -150,12 +150,41 @@ const ImageAnalysis = () => {
     setAnalysisResult(null);
     
     try {
-      const result = await analyzeImage({ file: selectedFile, options: {} });
+      const response = await analyzeImage({ file: selectedFile, options: {} });
+      const apiResult = response?.data?.result;
       
-      // Set processing status and store jobId for WebSocket updates
-      setJobId((result as any).jobId); // Store jobId for WebSocket updates
+      if (apiResult) {
+        const confidence = apiResult.metrics?.confidence || apiResult.confidence || 0;
+        setAnalysisResult({
+          result: {
+            isAuthentic: !apiResult.details?.isDeepfake || true,
+            confidence: confidence,
+            details: {
+              isDeepfake: apiResult.details?.isDeepfake || false,
+              modelInfo: apiResult.details?.modelInfo || {},
+            },
+            metrics: {
+              processingTime: apiResult.metrics?.processingTime || 0,
+              modelVersion: apiResult.metrics?.modelVersion || 'unknown'
+            }
+          },
+          key_findings: apiResult.details?.key_findings || ['Analysis completed successfully'],
+          case_id: `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+          analysis_date: new Date().toISOString(),
+          technical_details: {
+            processing_time_seconds: apiResult.metrics?.processingTime || 0,
+            model_used: apiResult.details?.modelInfo?.name || 'SatyaAI',
+            model_version: apiResult.metrics?.modelVersion || 'unknown'
+          }
+        });
+      } else {
+        setJobId(response?.data?.jobId || response?.jobId);
+      }
       
-      console.log('🔍 DEBUG: Job started, waiting for WebSocket updates...');
+      console.log('🔍 DEBUG: Analysis initiated', {
+        hasDirectResult: !!apiResult,
+        jobId: response?.data?.jobId || response?.jobId
+      });
       
     } catch (err) {
       if (import.meta.env.DEV) {

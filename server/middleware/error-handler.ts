@@ -320,32 +320,5 @@ export const setupGracefulShutdown = (
   });
 };
 
-// Global error handler for unhandled rejections
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-process.on('unhandledRejection', (reason: Error | any, promise: Promise<any>) => {
-  logger.error('Unhandled Rejection at:', { 
-    promise, 
-    reason: reason?.message || reason,
-    stack: reason?.stack 
-  });
-  
-  // In production, you might want to gracefully shut down the server
-  if (process.env.NODE_ENV === 'production') {
-    // Consider using a process manager like PM2 to restart the process
-    process.exit(1);
-  }
-});
-
-// Global error handler for uncaught exceptions
-process.on('uncaughtException', (error: Error) => {
-  logger.error('Uncaught Exception:', { 
-    error: error.message, 
-    stack: error.stack 
-  });
-  
-  // In production, you might want to gracefully shut down the server
-  if (process.env.NODE_ENV === 'production') {
-    // Consider using a process manager like PM2 to restart the process
-    process.exit(1);
-  }
-});
+// NOTE: Global error handlers are registered in config/global-error-handlers.ts
+// to avoid duplicate process.on() registrations.

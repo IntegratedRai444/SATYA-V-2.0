@@ -7,7 +7,7 @@ import os
 import secrets
 from typing import Any, Dict, List, Optional
 
-from pydantic import Field, HttpUrl, PostgresDsn, field_validator, model_validator
+from pydantic import Field, HttpUrl, PostgresDsn, field_validator, model_validator, model_validator
 from pydantic_core.core_schema import FieldValidationInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Any, Dict, List, Optional, Union
@@ -30,14 +30,13 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRES_IN: str = "24h"
 
-    def __post_init__(self):
-        """CRITICAL: Validate required secrets on startup"""
+    @model_validator(mode='after')
+    def validate_required_secrets(self):
         if not self.SECRET_KEY:
             raise RuntimeError("SECRET_KEY environment variable is required for security")
         if not self.JWT_SECRET:
             raise RuntimeError("JWT_SECRET environment variable is required for security")
-        
-        logger.info("✅ Security secrets validated successfully")
+        return self
 
     # Server Configuration
     PORT: int = Field(default=8000, env=["PORT", "SERVER_PORT"])
@@ -112,6 +111,7 @@ class Settings(BaseSettings):
 
     # Redis
     REDIS_URL: Optional[str] = None  # No default - must be set in .env
+    REDIS_PASSWORD: Optional[str] = None
 
     # Supabase
     SUPABASE_URL: Optional[str] = None

@@ -56,15 +56,20 @@ export interface Database {
           user_id: string
           type: string
           modality: string
+          status: 'pending' | 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'
+          progress: number
           file_name: string
           file_type: string
           file_size: number
+          file_path: string
           report_code: string
           result: Json | null
           confidence_score: number
           detection_details: Json | null
           metadata: Json | null
           error: string | null
+          started_at: string | null
+          completed_at: string | null
           created_at: string
           updated_at: string
           deleted_at: string | null
@@ -74,15 +79,20 @@ export interface Database {
           user_id: string
           type?: string
           modality?: string
+          status?: 'pending' | 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'
+          progress?: number
           file_name: string
           file_type: string
           file_size: number
+          file_path?: string
           report_code?: string
           result?: Json | null
           confidence_score?: number
           detection_details?: Json | null
           metadata?: Json | null
           error?: string | null
+          started_at?: string | null
+          completed_at?: string | null
           created_at?: string
           updated_at?: string
           deleted_at?: string | null
@@ -92,15 +102,20 @@ export interface Database {
           user_id?: string
           type?: string
           modality?: string
+          status?: 'pending' | 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'
+          progress?: number
           file_name?: string
           file_type?: string
           file_size?: number
+          file_path?: string
           report_code?: string
           result?: Json | null
           confidence_score?: number
           detection_details?: Json | null
           metadata?: Json | null
           error?: string | null
+          started_at?: string | null
+          completed_at?: string | null
           created_at?: string
           updated_at?: string
           deleted_at?: string | null

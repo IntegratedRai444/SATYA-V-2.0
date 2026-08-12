@@ -126,3 +126,13 @@ const initializeAuthStore = async () => {
 
 // Initialize asynchronously to avoid blocking
 initializeAuthStore();
+
+// Additional exports for backward compatibility
+export const getSession = () => useAuthStore.getState().session;
+export const getUser = () => useAuthStore.getState().user;
+export const isAuthenticated = () => !!useAuthStore.getState().session;
+export const subscribeToAuth = (callback: (state: AuthState) => void) => {
+  return useAuthStore.subscribe(callback);
+};
+export type { AuthState };
+export { useAuthStore as AuthStore };

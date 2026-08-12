@@ -13,9 +13,9 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# 🔥 PRODUCTION: Memory thresholds raised to 98% for image model loading
-MAX_IMAGE_MODEL_MEMORY_PERCENT = 98
-MIN_MEMORY_FOR_IMAGE_MODEL_GB = 2  # Minimum 2GB required for any attempt
+# 🔥 PRODUCTION: Memory thresholds for safe model loading
+MAX_IMAGE_MODEL_MEMORY_PERCENT = 85
+MIN_MEMORY_FOR_IMAGE_MODEL_GB = 4  # Minimum 4GB required for image model loading
 
 class ModelPreloader:
     """Service for preloading ML models to improve first-request latency"""

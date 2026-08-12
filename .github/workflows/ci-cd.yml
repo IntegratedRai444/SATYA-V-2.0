@@ -247,7 +247,6 @@ jobs:
       run: |
         echo "Running smoke tests on production..."
         # Add smoke test commands here
-      run: |
         python -m pytest tests/
     
     - name: Run frontend tests

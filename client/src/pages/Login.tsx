@@ -56,31 +56,24 @@ export default function Login() {
       setNetworkError(null);
       setFormErrors({});
 
-      // Use real authentication
       await signIn(formData.email, formData.password);
       // Navigation will be handled by the useEffect hook when auth state changes
     } catch (err: unknown) {
+      const errorObj = err instanceof Error ? err : new Error('Fetch failed');
+      const message = errorObj.message || '';
 
-      const errorObj = err as { message?: string; response?: { status?: number } };
-
-      if (errorObj.message === 'Network Error') {
+      if (message === 'Network Error' || message.includes('NetworkError')) {
         setNetworkError('Unable to connect to server. Please check your internet connection and ensure server is running on port 5001.');
-      } else if (errorObj.response) {
-        switch (errorObj.response.status) {
-          case 401:
-            setFormErrors({ ...formErrors, general: 'Invalid email or password' });
-            break;
-          case 403:
-            setFormErrors({ ...formErrors, general: 'Access denied. Please contact support.' });
-            break;
-          case 500:
-            setFormErrors({ ...formErrors, general: 'Server error. Please try again later.' });
-            break;
-          default:
-            setFormErrors({ ...formErrors, general: `Server error (${errorObj.response.status}). Please try again.` });
-        }
+      } else if (message.includes('Invalid login credentials') || message.includes('Invalid email or password')) {
+        setFormErrors({ general: 'Invalid email or password' });
+      } else if (message.includes('Email not confirmed')) {
+        setFormErrors({ general: 'Please verify your email before logging in.' });
+      } else if (message.includes('Too many requests')) {
+        setFormErrors({ general: 'Too many login attempts. Please try again later.' });
+      } else if (message) {
+        setFormErrors({ general: message });
       } else {
-        setFormErrors({ ...formErrors, general: 'An unexpected error occurred. Please try again.' });
+        setFormErrors({ general: 'An unexpected error occurred. Please try again.' });
       }
     }
   };

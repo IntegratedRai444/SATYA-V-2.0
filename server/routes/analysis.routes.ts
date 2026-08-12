@@ -1,8 +1,8 @@
 /**
  * Optimized Analysis Routes with Execution Mode Support
  * 
- * DEV MODE: Direct Python execution, no Redis, fast synchronous response
- * PRODUCTION MODE: Redis queue, async job processing, scalable
+ * DEV MODE: Direct Python execution, fast synchronous response
+ * PRODUCTION MODE: Direct Python execution, scalable
  */
 
 import { Router, Request, Response } from 'express';
@@ -74,8 +74,25 @@ const fileFilter = (req: Request, file: FileWithBuffer, cb: FileFilterCallback) 
 };
 
 // Multer configuration - optimized for DEV mode
+import fs from 'fs';
+import path from 'path';
+
+const uploadDir = path.join(process.cwd(), 'uploads', 'temp');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+      const ext = path.extname(file.originalname);
+      cb(null, `upload-${uniqueSuffix}${ext}`);
+    }
+  }),
   limits: {
     fileSize: isDevelopmentMode() ? 10 * 1024 * 1024 : MAX_FILE_SIZE, // 10MB in DEV
   },
@@ -119,11 +136,12 @@ async function executeDirectPythonAnalysis(
     });
 
     // Prepare optimized request for DEV mode
+    const fileBuffer = fs.readFileSync(file.path);
     const pythonRequest = {
       file: {
         name: file.originalname,
         type: file.mimetype,
-        content: file.buffer.toString('base64'),
+        content: fileBuffer.toString('base64'),
       },
       optimize_for_speed: true, // DEV mode optimization
       max_resolution: isDevelopmentMode() ? 512 : undefined, // Limit resolution in DEV
@@ -132,6 +150,9 @@ async function executeDirectPythonAnalysis(
 
     // Call Python service directly
     const pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, pythonRequest);
+    
+    // Cleanup temp file
+    fs.promises.unlink(file.path).catch(() => {});
     
     const executionTime = Date.now() - startTime;
     logger.info(`✅ DEV MODE: Python execution completed in ${executionTime}ms`, {
@@ -203,175 +224,157 @@ async function executeQueuedAnalysis(
 }
 
 /**
- * 🎯 MAIN ANALYSIS ENDPOINT - Execution Mode Aware
+ * 📝 Text Analysis Endpoint - JSON-based, no file upload
  */
-router.post(
-  '/analysis/:type',
-  authenticateToken,
-  upload.single('file'),
-  async (req: Request, res: Response) => {
-    const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
-    const userId = (req as any).user?.id;
-    const type = req.params.type as AnalysisModality;
-    const file = req.file as FileWithBuffer;
+router.post('/text', authenticateToken, async (req: Request, res: Response) => {
+  const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
+  const userId = req.user?.id;
+  const { text } = req.body || {};
 
-    try {
-      // Validate file
-      if (!file) {
-        return res.status(400).json(
-          createErrorResponse('No file provided', correlationId)
-        );
-      }
-
-      // Validate type
-      if (!VALID_ANALYSIS_TYPES.includes(type)) {
-        return res.status(400).json(
-          createErrorResponse(`Invalid analysis type: ${type}`, correlationId)
-        );
-      }
-
-      // Validate file type with execution mode awareness
-      const allowedTypes = getAllowedMimeTypes();
-      const validTypes = allowedTypes[type] || [];
-      
-      if (!validTypes.includes(file.mimetype)) {
-        return res.status(400).json(
-          createErrorResponse(
-            `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${validTypes.join(', ')}`,
-            correlationId,
-            { providedType: file.mimetype, allowedTypes: validTypes }
-          )
-        );
-      }
-
-      // Validate file size - smaller limits in DEV mode
-      const maxFileSize = isDevelopmentMode() 
-        ? 10 * 1024 * 1024 // 10MB in DEV
-        : (type === 'video' ? MAX_VIDEO_SIZE : MAX_FILE_SIZE);
-      
-      if (file.size > maxFileSize) {
-        return res.status(413).json(
-          createErrorResponse(
-            `File too large. Max size: ${maxFileSize / (1024 * 1024)}MB`,
-            correlationId,
-            { size: file.size, maxSize: maxFileSize }
-          )
-        );
-      }
-
-      // 🚀 DEV MODE: Direct execution
-      if (isDevelopmentMode()) {
-        logger.info(`🚀 DEV MODE: Executing direct analysis for ${type}`, {
-          requestId: correlationId,
-          userId,
-          fileName: file.originalname,
-        });
-
-        try {
-          const result = await executeDirectPythonAnalysis(type, file, correlationId);
-          
-          // Return immediate result in DEV mode
-          return res.status(200).json(
-            createSuccessResponse(
-              {
-                status: 'completed',
-                result: result.data,
-                executionMode: 'development',
-                processingTime: Date.now(),
-              },
-              'Analysis completed successfully',
-              correlationId
-            )
-          );
-        } catch (error) {
-          logger.error(`❌ DEV MODE: Analysis failed`, {
-            requestId: correlationId,
-            error: (error as Error).message,
-          });
-          
-          return res.status(500).json(
-            createErrorResponse(
-              'Analysis failed',
-              correlationId,
-              { error: (error as Error).message }
-            )
-          );
-        }
-      }
-
-      // 🔄 PRODUCTION MODE: Queue-based execution
-      if (isProductionMode()) {
-        logger.info(`🔄 PRODUCTION MODE: Queueing analysis for ${type}`, {
-          requestId: correlationId,
-          userId,
-          fileName: file.originalname,
-        });
-
-        try {
-          const { jobId } = await executeQueuedAnalysis(type, file, userId!, correlationId);
-          
-          // Return job ID for polling
-          return res.status(202).json(
-            createSuccessResponse(
-              {
-                jobId,
-                status: 'processing',
-                executionMode: 'production',
-                message: 'Analysis job queued successfully',
-              },
-              'Analysis job queued for processing',
-              correlationId
-            )
-          );
-        } catch (error) {
-          logger.error(`❌ PRODUCTION MODE: Job creation failed`, {
-            requestId: correlationId,
-            error: (error as Error).message,
-          });
-          
-          return res.status(500).json(
-            createErrorResponse(
-              'Failed to queue analysis job',
-              correlationId,
-              { error: (error as Error).message }
-            )
-          );
-        }
-      }
-
-      // Fallback (should never reach here)
-      return res.status(500).json(
-        createErrorResponse('Invalid execution mode', correlationId)
-      );
-
-    } catch (error) {
-      logger.error(`❌ Analysis endpoint error`, {
-        requestId: correlationId,
-        error: (error as Error).message,
-        stack: (error as Error).stack,
-      });
-
-      return res.status(500).json(
-        createErrorResponse(
-          'Internal server error',
-          correlationId,
-          { error: (error as Error).message }
-        )
+  try {
+    if (!text || !text.trim()) {
+      return res.status(400).json(
+        createErrorResponse('Text is required', correlationId)
       );
     }
+
+    const pythonRequest = {
+      text,
+      request_id: correlationId,
+      user_id: userId,
+    };
+
+    const pythonResponse = await pythonBridge.post('/api/v2/analysis/unified/text', pythonRequest);
+
+    return res.status(200).json(
+      createSuccessResponse(
+        {
+          status: 'completed',
+          result: pythonResponse,
+          executionMode: 'development',
+        },
+        'Text analysis completed successfully',
+        correlationId
+      )
+    );
+  } catch (error) {
+    logger.error('Text analysis failed', {
+      requestId: correlationId,
+      error: (error as Error).message,
+    });
+
+    return res.status(500).json(
+      createErrorResponse(
+        'Text analysis failed',
+        correlationId,
+        { error: (error as Error).message }
+      )
+    );
   }
-);
+});
+
+/**
+ * 🎯 MAIN ANALYSIS ENDPOINT - Execution Mode Aware
+ */
+const handleAnalysis = async (req: Request, res: Response) => {
+  const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
+  const userId = req.user?.id;
+  const type = req.params.type as AnalysisModality;
+  const file = req.file as FileWithBuffer;
+
+  try {
+    if (!file) {
+      return res.status(400).json(createErrorResponse('No file provided', correlationId));
+    }
+
+    if (!VALID_ANALYSIS_TYPES.includes(type)) {
+      return res.status(400).json(createErrorResponse(`Invalid analysis type: ${type}`, correlationId));
+    }
+
+    const allowedTypes = getAllowedMimeTypes();
+    const validTypes = allowedTypes[type] || [];
+
+    if (!validTypes.includes(file.mimetype)) {
+      return res.status(400).json(createErrorResponse(
+        `Invalid file type: ${file.mimetype}. Allowed types for ${type}: ${validTypes.join(', ')}`,
+        correlationId,
+        { providedType: file.mimetype, allowedTypes: validTypes }
+      ));
+    }
+
+    const maxFileSize = isDevelopmentMode()
+      ? 10 * 1024 * 1024
+      : (type === 'video' ? MAX_VIDEO_SIZE : MAX_FILE_SIZE);
+
+    if (file.size > maxFileSize) {
+      return res.status(413).json(createErrorResponse(
+        `File too large. Max size: ${maxFileSize / (1024 * 1024)}MB`,
+        correlationId,
+        { size: file.size, maxSize: maxFileSize }
+      ));
+    }
+
+    if (isDevelopmentMode()) {
+      try {
+        const result = await executeDirectPythonAnalysis(type, file, correlationId);
+        return res.status(200).json(createSuccessResponse({
+          status: 'completed',
+          result,
+          executionMode: 'development',
+          processingTime: Date.now(),
+        }, 'Analysis completed successfully', correlationId));
+      } catch (error) {
+        return res.status(500).json(createErrorResponse('Analysis failed', correlationId, { error: (error as Error).message }));
+      }
+    }
+
+    if (isProductionMode()) {
+      try {
+        const { jobId } = await executeQueuedAnalysis(type, file, userId!, correlationId);
+        return res.status(202).json(createSuccessResponse({
+          jobId,
+          status: 'processing',
+          executionMode: 'production',
+          message: 'Analysis job queued successfully',
+        }, 'Analysis job queued for processing', correlationId));
+      } catch (error) {
+        return res.status(500).json(createErrorResponse('Failed to queue analysis job', correlationId, { error: (error as Error).message }));
+      }
+    }
+
+    return res.status(500).json(createErrorResponse('Invalid execution mode', correlationId));
+  } catch (error) {
+    return res.status(500).json(createErrorResponse('Internal server error', correlationId, { error: (error as Error).message }));
+  }
+};
+
+router.post('/analysis/:type', authenticateToken, upload.single('file'), handleAnalysis);
+
+router.post('/unified/image', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+  req.params.type = 'image';
+  return handleAnalysis(req, res);
+});
+
+router.post('/unified/video', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+  req.params.type = 'video';
+  return handleAnalysis(req, res);
+});
+
+router.post('/unified/audio', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+  req.params.type = 'audio';
+  return handleAnalysis(req, res);
+});
 
 /**
  * 📊 Get job status (PRODUCTION MODE only)
  */
-router.get('/tasks/:id', authenticateToken, async (req: Request, res: Response) => {
+// Shared handler for task/job status
+const getTaskStatusHandler = async (req: AuthenticatedRequest, res: Response) => {
   const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
   const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const userId = (req as any).user?.id;
+  const userId = req.user?.id;
 
   try {
-    // In DEV mode, tasks are processed immediately, so return 404
     if (isDevelopmentMode()) {
       return res.status(404).json(
         createErrorResponse(
@@ -382,10 +385,8 @@ router.get('/tasks/:id', authenticateToken, async (req: Request, res: Response) 
       );
     }
 
-    // Get task from database
-    const task = await getTask(jobId);
+    const task = await getTask(jobId, userId);
 
-    // Ensure user can only access their own tasks
     if (task.user_id !== userId) {
       return res.status(403).json(
         createErrorResponse('Access denied', correlationId)
@@ -420,6 +421,66 @@ router.get('/tasks/:id', authenticateToken, async (req: Request, res: Response) 
       )
     );
   }
+};
+
+router.get('/tasks/:id', authenticateToken, getTaskStatusHandler);
+
+// Alias: GET /analysis/jobs/:id -> same as /analysis/tasks/:id
+router.get('/jobs/:id', authenticateToken, getTaskStatusHandler);
+
+// POST /analysis/jobs/:id/cancel - Cancel an analysis job
+router.post('/jobs/:id/cancel', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
+  const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const userId = req.user?.id;
+
+  try {
+    const task = await getTask(jobId, userId);
+
+    if (task.user_id !== userId) {
+      return res.status(403).json(
+        createErrorResponse('Access denied', correlationId)
+      );
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from('tasks')
+      .update({
+        result: { ...task.result, status: 'cancelled' },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', jobId)
+      .eq('user_id', userId);
+
+    if (updateError) {
+      logger.error('Failed to cancel job:', updateError);
+      return res.status(500).json(
+        createErrorResponse('Failed to cancel job', correlationId)
+      );
+    }
+
+    return res.status(200).json(
+      createSuccessResponse(
+        { id: jobId, status: 'cancelled' },
+        'Job cancelled successfully',
+        correlationId
+      )
+    );
+  } catch (error) {
+    logger.error(`❌ Job cancellation failed`, {
+      requestId: correlationId,
+      jobId,
+      error: (error as Error).message,
+    });
+
+    return res.status(500).json(
+      createErrorResponse(
+        'Failed to cancel job',
+        correlationId,
+        { error: (error as Error).message }
+      )
+    );
+  }
 });
 
 /**
@@ -434,23 +495,9 @@ router.get('/health', (req: Request, res: Response) => {
     executionMode: config.mode,
     features: {
       directExecution: config.directPython,
-      queueSystem: config.useQueue,
-      redisEnabled: config.useRedis,
+      queueSystem: false,
+      redisEnabled: false,
     },
-    timestamp: new Date().toISOString(),
-  });
-});
-
-/**
- * 🧪 Test endpoint for execution mode validation
- */
-router.get('/execution-mode', (req: Request, res: Response) => {
-  const config = getExecutionConfig();
-  
-  res.status(200).json({
-    success: true,
-    executionMode: config.mode,
-    configuration: config,
     timestamp: new Date().toISOString(),
   });
 });

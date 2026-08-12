@@ -3,7 +3,6 @@ import { validationResult } from 'express-validator';
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
-import * as bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import crypto from 'crypto';
@@ -299,19 +298,10 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
       });
     }
 
-    // Hash password
-    const saltRounds = 12;
-    const hashedPassword = await new Promise<string>((resolve, reject) => {
-      (bcrypt as typeof import('bcrypt')).hash(password, saltRounds, (err: Error | undefined, hash: string) => {
-        if (err) reject(err);
-        else resolve(hash);
-      });
-    });
-
     // Create user in Supabase
     const { data: user, error } = await supabase.auth.admin.createUser({
       email,
-      password: hashedPassword,
+      password,
       email_confirm: true,
       user_metadata: {
         username,
@@ -675,8 +665,17 @@ router.post('/forgot-password', authRateLimiter, async (req: Request, res: Respo
     const resetToken = uuidv4();
     const resetTokenExpiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
+    if (!process.env.TOKEN_HASH_SECRET) {
+      logger.error('TOKEN_HASH_SECRET is not configured');
+      return res.status(500).json({
+        success: false,
+        error: 'SERVER_MISCONFIGURED',
+        message: 'Password reset is not available'
+      });
+    }
+
     // Store reset token in database (you would typically email this)
-    const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    const tokenHash = crypto.createHmac('sha256', process.env.TOKEN_HASH_SECRET).update(resetToken).digest('hex');
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour from now
     
     await supabase
@@ -692,12 +691,7 @@ router.post('/forgot-password', authRateLimiter, async (req: Request, res: Respo
 
     res.json({
       success: true,
-      message: 'Password reset instructions have been sent to your email',
-      // In production, you would send an email here
-      data: {
-        reset_token: resetToken, // Only for development/testing
-        expires_at: resetTokenExpiry.toISOString()
-      }
+      message: 'Password reset instructions have been sent to your email'
     });
   } catch (error) {
     logger.error('Forgot password error:', error);
@@ -737,7 +731,15 @@ router.post('/reset-password', authRateLimiter, async (req: Request, res: Respon
     }
 
     // Verify reset token
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    if (!process.env.TOKEN_HASH_SECRET) {
+      return res.status(500).json({
+        success: false,
+        error: 'SERVER_MISCONFIGURED',
+        message: 'Password reset is not available'
+      });
+    }
+
+    const tokenHash = crypto.createHmac('sha256', process.env.TOKEN_HASH_SECRET).update(token).digest('hex');
     
     const { data: resetRecord, error: tokenError } = await supabase
       .from('password_reset_tokens')
@@ -778,18 +780,9 @@ router.post('/reset-password', authRateLimiter, async (req: Request, res: Respon
       });
     }
 
-    // Hash new password
-    const saltRounds = 12;
-    const hashedPassword = await new Promise<string>((resolve, reject) => {
-      (bcrypt as typeof import('bcrypt')).hash(password, saltRounds, (err: Error | undefined, hash: string) => {
-        if (err) reject(err);
-        else resolve(hash);
-      });
-    });
-
     // Update user password in Supabase auth
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
-      password: hashedPassword
+      password
     });
 
     if (updateError) {

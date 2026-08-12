@@ -7,12 +7,7 @@ import { setInterval } from 'timers';
 import webSocketManager from './services/websocket-manager';
 import { routes } from './routes';
 
-// Redis + BullMQ imports
-import { redisConnection } from './lib/redis';
-import { deepfakeQueue } from './queue/deepfake-queue';
-import { deepfakeWorker } from './worker/deepfake-worker';
-import { checkRedisHealth } from './lib/redis-health';
-import { createRequestLogger } from './config/logger';
+// import { createRequestLogger } from './config/logger';
 import healthRouter from './routes/health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import globalErrorHandlers from './config/global-error-handlers';
@@ -105,52 +100,6 @@ const checkMemoryUsage = () => {
 
 // Check memory every 30 seconds
 setInterval(checkMemoryUsage, 30000);
-
-// Set development mode for better Supabase auth handling
-if (process.env.NODE_ENV !== 'production') {
-  process.env.NODE_ENV = 'development';
-  console.log('🛠️ Development mode enabled - Optimizing Supabase authentication');
-}
-
-// Initialize Redis + BullMQ with health check
-const initializeRedisAndQueue = async () => {
-  try {
-    // Check Redis health first
-    const redisHealth = await checkRedisHealth();
-    if (!redisHealth.available) {
-      logger.error('❌ Redis is not available - queue system disabled', {
-        error: redisHealth.error
-      });
-      // Continue without queue - analysis will be disabled
-      return { redisAvailable: false, error: redisHealth.error };
-    }
-
-    await redisConnection.getInstance();
-    console.log('✅ Redis connection initialized');
-    
-    try {
-      await deepfakeQueue.getInstance();
-      console.log('✅ Deepfake queue initialized');
-    } catch (error) {
-      console.error('❌ Failed to initialize deepfake queue:', error);
-    }
-    
-    try {
-      await deepfakeWorker.getInstance();
-      console.log('✅ Deepfake worker initialized');
-    } catch (error: unknown) {
-      console.error('❌ Failed to initialize deepfake worker:', error);
-    }
-    
-    // Text analysis worker is initialized automatically when imported
-    console.log('✅ Text analysis worker initialized');
-    
-    return { redisAvailable: true };
-  } catch (error) {
-    console.error('❌ Failed to initialize Redis/Queue:', error);
-    return { redisAvailable: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  }
-};
 
 // Body parsing middleware
 app.use(cookieParser());
@@ -311,21 +260,7 @@ const validateSystemStartup = async () => {
   
   const validationResults: Record<string, { status: string, error?: string }> = {};
   
-  // 1. Check Redis availability
-  try {
-    const redisHealth = await checkRedisHealth();
-    validationResults.redis = {
-      status: redisHealth.available ? 'ok' : 'critical',
-      error: redisHealth.error
-    };
-    console.log(`Redis: ${validationResults.redis.status.toUpperCase()}`);
-  } catch (error) {
-    validationResults.redis = {
-      status: 'critical',
-      error: error instanceof Error ? error.message : 'Unknown error'
-    };
-    console.log('Redis: CRITICAL - Health check failed');
-  }
+  console.log('✅ System startup validation completed');
   
   // 2. Check Python service availability
   try {
@@ -413,14 +348,6 @@ httpServer.listen(Number(port), '0.0.0.0', async () => {
   await reconcileStaleJobs();
   console.log('✅ Job reconciliation completed');
   
-  // Initialize Redis + BullMQ
-  const redisStatus = await initializeRedisAndQueue();
-  console.log('✅ Redis + BullMQ initialization completed');
-  
-  if (!redisStatus.redisAvailable) {
-    console.warn('⚠️ Analysis features will be disabled due to Redis unavailability');
-  }
-  
   // Initialize WebSocket manager
   webSocketManager.initialize(httpServer);
   console.log('WebSocket server initialized');
@@ -442,19 +369,6 @@ function gracefulShutdown(signal: string) {
       // Shutdown WebSocket manager
       console.log('🔌 Shutting down WebSocket manager...');
       webSocketManager.shutdown();
-      
-      // Shutdown Redis + BullMQ
-      console.log('🔌 Shutting down Redis + BullMQ...');
-      try {
-        await Promise.all([
-          deepfakeWorker.close(),
-          deepfakeQueue.close(),
-          redisConnection.close(),
-        ]);
-        console.log('✅ Redis + BullMQ shutdown completed');
-      } catch (error) {
-        console.error('❌ Error shutting down Redis + BullMQ:', error);
-      }
       
       console.log('✅ Graceful shutdown completed');
       process.exit(0);

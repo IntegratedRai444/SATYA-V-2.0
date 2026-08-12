@@ -35,7 +35,7 @@ export const AIAnalysisContainer: React.FC<AIAnalysisContainerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pollingIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleFileSelect = useCallback((file: File) => {
     // Validate file size

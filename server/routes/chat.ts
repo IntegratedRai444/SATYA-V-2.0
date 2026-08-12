@@ -3,13 +3,8 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { getSupabaseClient } from '../lib/supabase';
 import { auditLogger } from '../middleware/audit-logger';
 import { AuthenticatedRequest } from '../types/auth';
-import { logger } from '../config';
+import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
-import * as path from 'path';
-import { config } from 'dotenv';
-
-// Load .env from parent directory
-config({ path: path.join(__dirname, '../.env') });
 
 // Get centralized Supabase client
 const supabase = getSupabaseClient();

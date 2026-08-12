@@ -100,11 +100,11 @@ const ENV_CONFIG: Record<keyof EnvConfig, {
 
 /**
  * Validates that all required environment variables are set and valid
- * @throws {Error} If any required environment variables are missing or invalid
+ * @returns {{ valid: boolean; errors: string[]; warnings: string[] }} Validation result
  */
-export function validateEnvironment(): void {
+export function validateEnvironment(): { valid: boolean; errors: string[]; warnings: string[] } {
   if (typeof window === 'undefined') {
-    return; // Skip in SSR/SSG
+    return { valid: true, errors: [], warnings: [] };
   }
 
   const errors: string[] = [];
@@ -166,8 +166,9 @@ export function validateEnvironment(): void {
     const errorMessage = `Environment configuration errors:\n  - ${errors.join('\n  - ')}`;
     console.error(errorMessage);
     showErrorToUser(errorMessage);
-    throw new Error('Invalid environment configuration');
   }
+
+  return { valid: errors.length === 0, errors, warnings };
 }
 
 /**

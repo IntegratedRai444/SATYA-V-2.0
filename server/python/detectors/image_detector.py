@@ -40,6 +40,14 @@ except ImportError as e:
     logger.warning(f"Transformers not available: {e}")
     TRANSFORMERS_AVAILABLE = False
 
+# Try to import safetensors for loading .safetensors model files
+try:
+    from safetensors.torch import load_file as load_safetensors
+    SAFETENSORS_AVAILABLE = True
+except ImportError:
+    SAFETENSORS_AVAILABLE = False
+    logger.warning("safetensors not available - .safetensors model files cannot be loaded")
+
 # Try to import torchvision for transforms
 try:
     import torchvision.transforms as transforms
@@ -245,19 +253,34 @@ def _get_prediction_reason(prediction: str, confidence: float, modality: str) ->
 def load_efficientnet_b7():
     """Load EfficientNet-B7 model for deepfake detection"""
     try:
-        # Fix path - models directory is at project root
         models_dir = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'models')
-        model_path = os.path.join(models_dir, 'dfdc_efficientnet_b7', 'model.pth')
         
-        if not os.path.exists(model_path):
-            logger.warning(f"EfficientNet-B7 model not found at {model_path}")
+        # Try safetensors first (actual file that exists), then pth fallback
+        safetensors_path = os.path.join(models_dir, 'dfdc_efficientnet_b7', 'model.safetensors')
+        pth_path = os.path.join(models_dir, 'dfdc_efficientnet_b7', 'model.pth')
+        
+        if os.path.exists(safetensors_path):
+            model_path = safetensors_path
+            logger.info(f"Loading EfficientNet-B7 from safetensors: {model_path}")
+            logger.info(f"Model file size: {os.path.getsize(model_path)} bytes")
+        elif os.path.exists(pth_path):
+            model_path = pth_path
+            logger.info(f"Loading EfficientNet-B7 from pth: {model_path}")
+            logger.info(f"Model file size: {os.path.getsize(model_path)} bytes")
+        else:
+            logger.warning(f"EfficientNet-B7 model not found at {safetensors_path} or {pth_path}")
             return None, False
         
-        logger.info(f"Loading EfficientNet-B7 from {model_path}")
-        logger.info(f"Model file size: {os.path.getsize(model_path)} bytes")
-        
         # Load model state dict
-        state_dict = torch.load(model_path, map_location='cpu')
+        if model_path.endswith('.safetensors') and SAFETENSORS_AVAILABLE:
+            logger.info("Loading weights from safetensors format")
+            state_dict = load_safetensors(model_path)
+        elif model_path.endswith('.safetensors') and not SAFETENSORS_AVAILABLE:
+            logger.error("Cannot load .safetensors file - safetensors package not installed")
+            return None, False
+        else:
+            logger.info("Loading weights from torch.load format")
+            state_dict = torch.load(model_path, map_location='cpu')
         
         # Create EfficientNet-B7 architecture
         try:

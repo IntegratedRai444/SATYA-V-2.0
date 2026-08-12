@@ -10,7 +10,7 @@ interface CleanupOptions {
 }
 
 class FileCleanupService {
-  private cleanupInterval: NodeJS.Timeout | null = null;
+  private cleanupInterval: ReturnType<typeof setInterval> | null = null;
   private isRunning = false;
 
   constructor() {

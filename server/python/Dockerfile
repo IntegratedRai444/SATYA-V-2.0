@@ -1,5 +1,8 @@
 # Use official Python runtime as a parent image
-FROM python:3.13-slim
+FROM python:3.13.2-slim
+
+# Create non-root user
+RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser
 
 # Set work directory
 WORKDIR /app
@@ -27,11 +30,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy project
 COPY . .
 
-# Create uploads directory
-RUN mkdir -p uploads/images uploads/videos uploads/audio
+# Create uploads directory and set ownership
+RUN mkdir -p uploads/images uploads/videos uploads/audio && \
+    chown -R appuser:appuser /app
+
+# Switch to non-root user
+USER appuser
 
 # Expose port
-EXPOSE 9999
+EXPOSE 8000
 
 # Run the application
-CMD ["uvicorn", "main_api:app", "--host", "0.0.0.0", "--port", "9999"]
+CMD ["uvicorn", "main_api:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -116,11 +116,6 @@ const envSchema = z.object({
   ENABLE_METRICS: z.coerce.boolean().default(true),
   METRICS_PORT: z.coerce.number().optional(),
   
-  // Redis Configuration
-  REDIS_HOST: z.string().default('localhost'),
-  REDIS_PORT: z.coerce.number().default(6379),
-  REDIS_PASSWORD: z.string().optional(),
-  
   // Development Configuration
   ENABLE_DEV_TOOLS: z.coerce.boolean().default(false),
   HOT_RELOAD: z.coerce.boolean().default(true),
@@ -205,9 +200,6 @@ function loadEnvironment(): Environment {
         PYTHON_SERVER_TIMEOUT: parseInt(process.env.PYTHON_SERVER_TIMEOUT || '900000'),
         JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '15m',
         REFRESH_TOKEN_EXPIRES_IN: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d',
-        REDIS_HOST: process.env.REDIS_HOST || 'localhost',
-        REDIS_PORT: parseInt(process.env.REDIS_PORT || '6379'),
-        REDIS_PASSWORD: process.env.REDIS_PASSWORD,
       } as Environment;
     }
     

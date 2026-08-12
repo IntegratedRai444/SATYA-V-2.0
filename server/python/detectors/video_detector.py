@@ -122,6 +122,34 @@ class VideoDetector:
             logger.error(f"Frame extraction failed: {e}")
             return []
 
+    def _analyze_frame(self, frame: np.ndarray) -> Dict[str, Any]:
+        """Analyze a single frame using the image detector"""
+        try:
+            result = self.image_detector.analyze(frame)
+            
+            if result.get("success", True):
+                ml_analysis = result.get("ml_analysis", {})
+                return {
+                    'prediction': ml_analysis.get('prediction', 'inconclusive'),
+                    'confidence': ml_analysis.get('confidence', 0.0),
+                    'source': ml_analysis.get('source', 'fallback'),
+                    'processing_time': ml_analysis.get('processing_time', 0.0)
+                }
+            else:
+                return {
+                    'prediction': 'inconclusive',
+                    'confidence': 0.0,
+                    'source': 'fallback',
+                    'error': 'Frame analysis failed'
+                }
+        except Exception as e:
+            return {
+                'prediction': 'inconclusive',
+                'confidence': 0.0,
+                'source': 'fallback',
+                'error': str(e)
+            }
+
     def _analyze_frames_batch(self, frames: List[np.ndarray]) -> List[Dict[str, Any]]:
         """Analyze multiple frames in batches for better performance"""
         if not frames:
@@ -137,27 +165,10 @@ class VideoDetector:
             for j, frame in enumerate(batch_frames):
                 frame_num = i + j
                 try:
-                    # Convert frame to bytes for image detector
-                    _, buffer = cv2.imencode('.jpg', frame)
-                    frame_bytes = buffer.tobytes()
-                    
-                    # Analyze with real ML models only
-                    result = self.image_detector.analyze(frame_bytes)
-                    
-                    if result.get("success", True):
-                        ml_analysis = result.get("ml_analysis", {})
-                        frame_result = {
-                            'frame_number': frame_num,
-                            'prediction': ml_analysis.get('prediction', 'inconclusive'),
-                            'confidence': ml_analysis.get('confidence', 0.0),
-                            'source': ml_analysis.get('source', 'fallback'),
-                            'processing_time': ml_analysis.get('processing_time', 0.0)
-                        }
-                        results.append(frame_result)
-                        logger.debug(f"Frame {frame_num}: {frame_result['prediction']} ({frame_result['confidence']:.3f})")
-                    else:
-                        logger.warning(f"Frame {frame_num} analysis failed")
-                        
+                    result = self._analyze_frame(frame)
+                    result['frame_number'] = frame_num
+                    results.append(result)
+                    logger.debug(f"Frame {frame_num}: {result['prediction']} ({result['confidence']:.3f})")
                 except Exception as e:
                     logger.error(f"Frame {frame_num} processing error: {e}")
                     results.append({

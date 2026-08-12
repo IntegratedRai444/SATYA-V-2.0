@@ -101,11 +101,39 @@ export default function AudioAnalysis() {
         options: { includeDetails: true } 
       });
       
-      if (!response?.jobId) {
-        throw new Error('No jobId returned from backend');
+      const apiResult = response?.data?.result;
+      
+      if (apiResult) {
+        const confidence = apiResult.metrics?.confidence || apiResult.confidence || 0;
+        const analysisResult: AnalysisResult = {
+          result: {
+            isAuthentic: !apiResult.details?.isDeepfake || true,
+            confidence: confidence,
+            details: {
+              isDeepfake: apiResult.details?.isDeepfake || false,
+              modelInfo: apiResult.details?.modelInfo || {},
+              analysisType: 'audio',
+              features: {}
+            },
+            metrics: {
+              processingTime: apiResult.metrics?.processingTime || 0,
+              modelVersion: apiResult.metrics?.modelVersion || 'unknown'
+            }
+          },
+          id: response?.data?.jobId || response?.jobId || `audio_${Date.now()}`,
+          type: 'audio',
+          status: 'completed',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        setAnalysisState({
+          status: 'success',
+          result: analysisResult,
+          error: null
+        });
+      } else {
+        setJobId(response?.data?.jobId || response?.jobId);
       }
-
-      setJobId(response.jobId);
     } catch (err) {
       if (import.meta.env.DEV) {
         console.error('Audio analysis failed:', err);

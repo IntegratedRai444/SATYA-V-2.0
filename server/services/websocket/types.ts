@@ -24,7 +24,7 @@ export interface AuthenticatedWebSocket extends WebSocket {
   connectedAt?: number;
   messageQueue?: Array<WebSocketMessage & { retryCount: number }>;
   maxQueueSize?: number;
-  flushTimeout?: NodeJS.Timeout;
+  flushTimeout?: ReturnType<typeof setTimeout>;
 }
 
 import { WebSocketAuthenticatedRequest } from '../../types/auth';

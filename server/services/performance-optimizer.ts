@@ -36,7 +36,7 @@ interface OptimizationAction {
 
 class PerformanceOptimizer extends EventEmitter {
   private metricsHistory: PerformanceMetrics[] = [];
-  private monitoringInterval: NodeJS.Timeout | null = null;
+  private monitoringInterval: ReturnType<typeof setTimeout> | null = null;
   private optimizationThresholds = {
     memoryUsage: 85, // 85%
     diskUsage: 90,   // 90%
@@ -313,9 +313,8 @@ class PerformanceOptimizer extends EventEmitter {
    */
   private async getActiveConnections(): Promise<number> {
     try {
-      const { webSocketService } = await import('./websocket/WebSocketManager');
-      const stats = webSocketService.getManager().getStats();
-      return stats.totalConnections;
+      const { default: webSocketManager } = await import('./websocket-manager');
+      return webSocketManager.getConnectedClientsCount();
     } catch (error) {
       logger.error('Error getting active connections:', { error });
       return 0;

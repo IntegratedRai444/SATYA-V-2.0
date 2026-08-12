@@ -3,7 +3,7 @@ version: '3.8'
 services:
   # Nginx reverse proxy
   nginx:
-    image: nginx:alpine
+    image: nginx:1.26-alpine
     container_name: satyaai-nginx
     ports:
       - "80:80"
@@ -18,6 +18,11 @@ services:
     networks:
       - satyaai-network
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
 
   # Node.js backend
   nodejs:
@@ -28,7 +33,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=5001
-      - PYTHON_PORT=5001
+      - PYTHON_PORT=8000
       - DATABASE_URL=${DATABASE_URL}
       - JWT_SECRET=${JWT_SECRET}
       - SESSION_SECRET=${SESSION_SECRET}
@@ -43,6 +48,17 @@ services:
     restart: unless-stopped
     expose:
       - "5001"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
 
   # Python ML server
   python:
@@ -60,6 +76,8 @@ services:
       - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-change-this-in-production}
     volumes:
       - ./uploads:/app/uploads
       - ./models:/app/models
@@ -68,10 +86,21 @@ services:
     restart: unless-stopped
     expose:
       - "8000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
 
   # Prometheus monitoring
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:2.53.0
     container_name: satyaai-prometheus
     ports:
       - '9090:9090'
@@ -86,10 +115,15 @@ services:
     networks:
       - satyaai-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
 
   # Grafana dashboard
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.2.0
     container_name: satyaai-grafana
     ports:
       - '3001:3000'
@@ -101,25 +135,18 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/dashboards/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
     networks:
       - satyaai-network
     restart: unless-stopped
     depends_on:
       - prometheus
-
-  # Redis for caching
-  redis:
-    image: redis:7-alpine
-    container_name: satyaai-redis
-    ports:
-      - '6379:6379'
-    volumes:
-      - redis-data:/data
-    command: redis-server --appendonly yes
-    networks:
-      - satyaai-network
-    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
 
 networks:
   satyaai-network:
@@ -128,4 +155,3 @@ networks:
 volumes:
   prometheus-data:
   grafana-data:
-  redis-data:

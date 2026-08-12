@@ -131,7 +131,7 @@ router.delete('/:jobId',
         .eq('id', jobId)
         .eq('user_id', userId)
         .eq('type', 'analysis')
-        .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
+        .is('deleted_at', null)
         .single();
 
       if (checkError || !job) {
@@ -163,6 +163,49 @@ router.delete('/:jobId',
       });
     } catch (error) {
       logger.error('History delete route error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error'
+      });
+    }
+  }
+);
+
+// DELETE /api/v2/history - Bulk delete all analysis jobs for user
+router.delete('/',
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.user?.id;
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          error: 'User not authenticated'
+        });
+      }
+
+      // Soft delete all analysis jobs for user
+      const { error: deleteError } = await supabaseAdmin
+        .from(ANALYSIS_TABLE)
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('type', 'analysis')
+        .is('deleted_at', null);
+
+      if (deleteError) {
+        logger.error('Failed to clear analysis history:', deleteError);
+        return res.status(500).json({
+          success: false,
+          error: 'Failed to clear analysis history'
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Analysis history cleared successfully'
+      });
+    } catch (error) {
+      logger.error('History bulk delete route error:', error);
       res.status(500).json({
         success: false,
         error: 'Internal server error'

@@ -42,13 +42,8 @@ export const buildApiUrl = (endpoint: string, baseUrl: string = API_CONFIG.BASE_
   return `${cleanBaseUrl}/${cleanEndpoint}`;
 };
 
-export const buildWebSocketUrl = (token?: string): string => {
-  const wsUrl = API_CONFIG.WS_URL;
-  if (token) {
-    const separator = wsUrl.includes('?') ? '&' : '?';
-    return `${wsUrl}${separator}token=${encodeURIComponent(token)}`;
-  }
-  return wsUrl;
+export const buildWebSocketUrl = (): string => {
+  return API_CONFIG.WS_URL;
 };
 
 // Common Endpoints

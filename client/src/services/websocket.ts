@@ -152,8 +152,8 @@ class WebSocketService {
         return false;
       }
 
-      // Construct WebSocket URL with token
-      const wsUrl = this.getWebSocketUrl(authToken);
+      // Construct WebSocket URL without token (token sent via auth message)
+      const wsUrl = this.getWebSocketUrl();
       
       logger.info('Attempting WebSocket connection...', { 
         url: this.sanitizeUrl(wsUrl),
@@ -180,6 +180,12 @@ class WebSocketService {
           this.reconnectAttempts = 0;
           this.setupHeartbeat();
           this.flushMessageQueue();
+          
+          // Send auth message with token
+          if (authToken) {
+            this.send({ type: 'auth', token: authToken });
+          }
+          
           this.emit('connected');
           resolve(true);
         };
@@ -204,24 +210,14 @@ class WebSocketService {
     }
   }
 
-  private getWebSocketUrl(token: string): string {
+  private getWebSocketUrl(): string {
     try {
-      // Use centralized WebSocket URL configuration
       const baseUrl = API_CONFIG.WS_URL;
-      
-      // Parse base URL
       const url = new URL(baseUrl);
       
-      // Handle localhost correctly
       if (url.hostname === 'localhost') {
         url.hostname = '127.0.0.1';
       }
-      
-      // Add token as query parameter
-      url.searchParams.set('token', token);
-      
-      // Add timestamp to prevent caching
-      url.searchParams.set('t', Date.now().toString());
       
       const finalUrl = url.toString();
       logger.debug('Constructed WebSocket URL', { 

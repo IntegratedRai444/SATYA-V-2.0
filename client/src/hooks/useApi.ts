@@ -89,8 +89,8 @@ export const useImageAnalysis = () => {
   
   const analyzeImage = useMutation({
     mutationFn: async ({ file, options }: { file: File; options?: Record<string, unknown> }) => {
-      const jobId = await analysisService.analyzeImage(file, options);
-      return { jobId }; // Return object with jobId
+      const response = await analysisService.analyzeImage(file, options);
+      return response;
     },
     onSuccess: () => {
       // Invalidate history and stats queries
@@ -112,8 +112,8 @@ export const useAudioAnalysis = () => {
   
   const analyzeAudio = useMutation({
     mutationFn: async ({ file, options }: { file: File; options?: Record<string, unknown> }) => {
-      const jobId = await analysisService.analyzeAudio(file, options);
-      return { jobId }; // Return object with jobId
+      const response = await analysisService.analyzeAudio(file, options);
+      return response;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
@@ -134,8 +134,8 @@ export const useVideoAnalysis = () => {
   
   const analyzeVideo = useMutation({
     mutationFn: async ({ file, options }: { file: File; options?: Record<string, unknown> }) => {
-      const jobId = await analysisService.analyzeVideo(file, options);
-      return { jobId }; // Return object with jobId
+      const response = await analysisService.analyzeVideo(file, options);
+      return response;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
@@ -159,12 +159,11 @@ export const useTextAnalysis = () => {
     mutationFn: async ({ text }: { text: string }) => {
       const response = await apiClient.post('/analysis/text', { text });
       
-      // Extract jobId from response like other analysis methods
-      if (!response?.data?.success || !response?.data?.data?.jobId) {
-        throw new Error('Failed to start text analysis');
+      if (!response?.data?.success) {
+        throw new Error(response?.data?.error || 'Failed to start text analysis');
       }
       
-      return { jobId: response.data.data.jobId };
+      return response.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });

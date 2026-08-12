@@ -58,7 +58,7 @@ export class CircuitBreaker extends EventEmitter {
     successes: 0,
     stateChanges: 0
   };
-  private halfOpenTimer: NodeJS.Timeout | null = null;
+  private halfOpenTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly defaultOptions: Required<Omit<CircuitBreakerOptions, 'onStateChange'>> = {
     failureThreshold: 5,
     successThreshold: 3,
@@ -214,7 +214,7 @@ export class CircuitBreaker extends EventEmitter {
     promise: () => Promise<T>,
     timeoutMs: number
   ): Promise<T> {
-    let timeout: NodeJS.Timeout;
+    let timeout: ReturnType<typeof setTimeout>;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
         reject(this.createError(

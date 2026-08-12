@@ -45,23 +45,20 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
 
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectCountRef = useRef(0);
-    const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const messageHandlersRef = useRef<Set<(message: WebSocketMessage) => void>>(new Set());
     const isMountedRef = useRef(true);
     const connectionAttemptedRef = useRef(false);
 
     // Get WebSocket URL with authentication
-    const getWebSocketUrl = useCallback(async () => {
-        if (url) return url;
+    const getWebSocketUrlAndToken = useCallback(async () => {
+        if (url) return { wsUrl: url, token: null as string | null };
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const configured = import.meta.env.VITE_WS_URL;
         
         try {
             const token = await getAccessToken();
-            if (!token) {
-                throw new Error('No authentication token available');
-            }
 
             if (configured) {
                 const hasProtocol = /^wss?:\/\//i.test(configured);
@@ -69,11 +66,10 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
                 const wsUrl = new URL(baseUrl);
                 const path = wsUrl.pathname && wsUrl.pathname !== '/' ? wsUrl.pathname : '/api/v2/dashboard/ws';
                 wsUrl.pathname = path;
-                wsUrl.searchParams.set('token', token);
-                return wsUrl.toString();
+                return { wsUrl: wsUrl.toString(), token };
             }
 
-            return `${protocol}//localhost:5001/api/v2/dashboard/ws?token=${encodeURIComponent(token)}`;
+            return { wsUrl: `${protocol}//localhost:5001/api/v2/dashboard/ws`, token };
         } catch (error: unknown) {
             logger.error('Failed to get WebSocket URL:', error instanceof Error ? error : new Error(String(error)));
             throw error instanceof Error ? error : new Error(String(error));
@@ -110,7 +106,7 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
             setConnectionStatus('connecting');
             setConnectionError(null);
 
-            const wsUrl = await getWebSocketUrl();
+            const { wsUrl, token } = await getWebSocketUrlAndToken();
             const ws = new WebSocket(wsUrl);
             wsRef.current = ws;
 
@@ -122,6 +118,11 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
                 reconnectCountRef.current = 0;
                 onConnected?.();
                 logger.info('WebSocket connected');
+
+                // Send auth message if token is available
+                if (token) {
+                    ws.send(JSON.stringify({ type: 'auth', token }));
+                }
             };
 
             ws.onmessage = handleMessage;
@@ -166,7 +167,7 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
             onError?.(error instanceof Error ? error : new Error(errorMessage));
             logger.error('WebSocket connection failed:', error instanceof Error ? error : new Error(String(error)));
         }
-    }, [getWebSocketUrl, handleMessage, onConnected, onDisconnected, onError, reconnectAttempts, reconnectInterval]);
+    }, [getWebSocketUrlAndToken, handleMessage, onConnected, onDisconnected, onError, reconnectAttempts, reconnectInterval]);
 
     // Disconnect WebSocket
     const disconnect = useCallback(() => {

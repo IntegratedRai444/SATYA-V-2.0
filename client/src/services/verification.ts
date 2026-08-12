@@ -1,5 +1,4 @@
 import apiClient from '../lib/api';
-import logger from '../lib/logger';
 
 /**
  * Check if user is properly authenticated
@@ -36,13 +35,8 @@ export const testAuthFlow = async () => {
 
 /**
  * Fetch backend routes for verification
+ * @deprecated Backend routes endpoint removed - returns empty array
  */
 export const fetchBackendRoutes = async (): Promise<unknown[]> => {
-    try {
-        const response = await apiClient.get<{ data?: unknown[] }>('/health/wiring');
-        return response.data?.data || [];
-    } catch (error) {
-        logger.error('Failed to fetch backend routes', error as Error);
-        return [];
-    }
+    return [];
 };

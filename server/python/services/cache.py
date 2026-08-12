@@ -25,11 +25,12 @@ class CacheManager:
     """
 
     def __init__(
-        self, redis_url: str = "redis://localhost:6379/0", default_ttl: int = 3600
+        self, redis_url: str = "redis://localhost:6379/0", default_ttl: int = 3600, redis_password: str = None
     ):
         """Initialize cache manager"""
         self.redis_url = redis_url
         self.default_ttl = default_ttl
+        self.redis_password = redis_password
         self.redis_client = None
         
         if not REDIS_AVAILABLE:
@@ -37,6 +38,11 @@ class CacheManager:
             return
             
         try:
+            # Add password to URL if provided separately
+            if self.redis_password and not self.redis_url.startswith('rediss://'):
+                if '@' not in self.redis_url:
+                    self.redis_url = self.redis_url.replace('://', f'://:{self.redis_password}@')
+            
             self.redis_client = redis.from_url(redis_url, decode_responses=True)
             # Test connection
             self.redis_client.ping()

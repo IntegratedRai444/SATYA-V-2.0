@@ -34,6 +34,7 @@ class WebSocketManager {
   private reconnectTimeout: number | null = null;
   private messageQueue: any[] = [];
   private eventListeners: Map<string, EventCallback[]> = new Map();
+  private pendingAuthToken: string | null = null;
   
   // Execution mode specific settings
   private get maxReconnectAttempts() {
@@ -70,7 +71,7 @@ class WebSocketManager {
   }
 
   /**
-   * Connect to WebSocket with auth token
+   * Connect to WebSocket
    */
   public async connect(): Promise<void> {
     if (this.state.isConnecting || this.state.isConnected) {
@@ -82,18 +83,15 @@ class WebSocketManager {
       this.state.isConnecting = true;
       this.state.connectionAttempts++;
       
-      console.log(`🔌 Connecting to WebSocket (attempt ${this.state.connectionAttempts}/${this.maxReconnectAttempts})`);
+      console.log(`Connecting to WebSocket (attempt ${this.state.connectionAttempts}/${this.maxReconnectAttempts})`);
 
       // Get auth token
       const session = await getSession();
       const token = session?.access_token;
-      
-      if (!token) {
-        throw new Error('No auth token available');
-      }
+      this.pendingAuthToken = token || null;
 
-      // Create WebSocket connection
-      const wsUrl = this.getWebSocketUrl(token);
+      // Create WebSocket connection without token in URL
+      const wsUrl = this.getWebSocketUrl();
       this.ws = new WebSocket(wsUrl);
 
       // Connection timeout
@@ -106,11 +104,17 @@ class WebSocketManager {
 
       this.ws.onopen = () => {
         clearTimeout(connectionTimeout);
-        console.log('✅ WebSocket connected successfully');
+        console.log('WebSocket connected successfully');
         this.state.isConnected = true;
         this.state.isConnecting = false;
         this.state.connectionAttempts = 0;
         this.state.lastError = null;
+        
+        // Send auth message if token is available
+        if (this.pendingAuthToken) {
+          this.ws!.send(JSON.stringify({ type: 'auth', token: this.pendingAuthToken }));
+          this.pendingAuthToken = null;
+        }
         
         // Send queued messages
         this.flushMessageQueue();
@@ -286,13 +290,11 @@ class WebSocketManager {
   }
 
   /**
-   * Get WebSocket URL with auth token
+   * Get WebSocket URL
    */
-  private getWebSocketUrl(token: string): string {
+  private getWebSocketUrl(): string {
     const baseUrl = API_CONFIG.WS_URL;
     const url = new URL(baseUrl);
-    
-    url.searchParams.set('token', token);
     
     return url.toString();
   }

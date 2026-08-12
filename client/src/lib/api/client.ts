@@ -47,9 +47,6 @@ const createApiClient = (): AxiosInstance => {
   const client = axios.create({
     baseURL,
     timeout: DEFAULT_TIMEOUTS.default,
-    headers: {
-      'Content-Type': 'application/json',
-    },
   });
 
   // Request interceptor for authentication

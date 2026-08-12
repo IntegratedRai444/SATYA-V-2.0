@@ -3,7 +3,7 @@ import * as os from 'os';
 import { setInterval, clearInterval, setImmediate } from 'timers';
 import pythonBridge from './python-http-bridge';
 import { fileProcessor } from './file-processor';
-import { webSocketService } from './websocket/WebSocketManager';
+import webSocketManager from './websocket-manager';
 import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import checkDiskSpace from 'check-disk-space';
@@ -220,25 +220,26 @@ class HealthMonitor extends EventEmitter {
    */
   private async checkWebSocket(): Promise<HealthMetrics['websocket']> {
     try {
-      const stats = webSocketService.getManager().getStats();
-      const status: 'healthy' | 'degraded' | 'unhealthy' = stats.totalConnections > 0 ? 'healthy' : 'degraded';
-      
+      const stats = webSocketManager.getConnectionStats();
+      const connectionCount = webSocketManager.getConnectedClientsCount();
+      const status: 'healthy' | 'degraded' | 'unhealthy' = connectionCount > 0 || webSocketManager.isHealthy() ? 'healthy' : 'degraded';
+
       logger.info('websocket', status, {
-        connectionCount: stats.totalConnections,
-        connectedUsers: stats.connectedUsers,
-        channels: stats.channels || 0
+        connectionCount,
+        connectedUsers: (stats as any)?.connectedUsers || 0,
+        channels: (stats as any)?.channels || 0
       });
-      
+
       return {
         status,
-        connectionCount: stats.totalConnections,
-        connectedUsers: stats.connectedUsers
+        connectionCount,
+        connectedUsers: (stats as any)?.connectedUsers || 0
       };
     } catch (error: unknown) {
       logger.info('websocket', 'unhealthy', {
         error: error instanceof Error ? error.message : 'Unknown error'
       });
-      
+
       return {
         status: 'unhealthy',
         connectionCount: 0,

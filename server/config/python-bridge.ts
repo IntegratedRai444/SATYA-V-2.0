@@ -5,8 +5,8 @@ import { logger } from './logger';
 const axiosInstance = require('axios');
 
 // Node.js globals for TypeScript
-declare const setInterval: (callback: () => void, ms: number) => NodeJS.Timeout;
-declare const clearInterval: (intervalId: NodeJS.Timeout) => void;
+declare const setInterval: (callback: () => void, ms: number) => ReturnType<typeof globalThis.setInterval>;
+declare const clearInterval: (intervalId: ReturnType<typeof globalThis.setInterval>) => void;
 declare const NodeJS: {
   Timeout: unknown;
 };

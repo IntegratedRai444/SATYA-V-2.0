@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { logger } from '../config/logger';
+import { authenticateToken } from '../middleware/auth.middleware';
 
 const router = Router();
 
@@ -58,7 +59,7 @@ const availableModels = [
 ];
 
 // GET /api/v2/models - Get available analysis models
-router.get('/', async (req: Request, res: Response) => {
+router.get('/', authenticateToken, async (req: Request, res: Response) => {
   try {
     // Validate authentication
     if (!req.user || !req.user.id) {

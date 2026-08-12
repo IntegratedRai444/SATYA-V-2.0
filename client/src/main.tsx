@@ -9,9 +9,7 @@ if ((import.meta as any).env?.PROD) {
 
 // Add global error handlers to prevent crashes
 if (typeof window !== 'undefined') {
-  // Handle unhandled promise rejections
   window.addEventListener('unhandledrejection', (event) => {
-    // Suppress common errors that don't affect functionality
     const message = event.reason?.message || event.reason?.toString() || '';
     if (
       message.includes('AbortError') ||
@@ -25,17 +23,15 @@ if (typeof window !== 'undefined') {
       message.includes('interactionCount') ||
       message.includes('getFirstHiddenTime')
     ) {
-      event.preventDefault(); // Prevent error from showing in console
+      event.preventDefault();
       return;
     }
-    
-    // Log other errors but don't crash
+
     if ((import.meta as any).env?.DEV) {
       console.warn('Unhandled promise rejection (suppressed):', event.reason);
     }
   });
 
-  // Handle uncaught errors
   window.addEventListener('error', (event) => {
     const message = event.message || '';
     if (
@@ -55,13 +51,12 @@ if (typeof window !== 'undefined') {
 }
 
 // Run environment validation with error handling
-try {
-  validateEnvironment();
-} catch (error) {
+const envValidation = validateEnvironment();
+if (!envValidation.valid) {
+  const errorMessage = envValidation.errors.join('\n  - ');
   if ((import.meta as any).env?.DEV) {
-    console.error('Environment validation failed:', error);
+    console.error('Environment validation failed:', errorMessage);
   }
-  // Continue anyway for development
 }
 
 import { StrictMode } from 'react';
@@ -70,12 +65,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
 import * as Sentry from '@sentry/react';
 import { AppProvider } from '@/contexts/AppContext';
+import { AuthProvider } from '@/contexts/AuthContext';
 import { NotificationProvider } from '@/contexts/NotificationContext';
 import { RealtimeProvider } from '@/contexts/RealtimeContext';
 import { BatchProcessingProvider } from '@/contexts/BatchProcessingContext';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { RouterProvider } from 'react-router-dom';
+import { Toaster } from '@/components/ui/toaster';
 import { router } from './utils/router';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { PerformanceMonitor } from './utils/performanceOptimizer';
 import { initSentry } from './lib/sentry';
 import './index.css';
@@ -94,14 +92,27 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
-      staleTime: 5 * 60 * 1000, // 5 minutes
-      gcTime: 10 * 60 * 1000, // 10 minutes (renamed from cacheTime)
+      staleTime: 5 * 60 * 1000,
+      gcTime: 10 * 60 * 1000,
     },
     mutations: {
       retry: 1,
     },
   },
 });
+
+// Analytics wrapper component
+const AnalyticsWrapper = ({ children }: { children: React.ReactNode }) => {
+  const location = window.location;
+
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      console.log('Page view:', location.pathname);
+    }
+  }, [location.pathname]);
+
+  return <>{children}</>;
+};
 
 // Get the root element
 const container = document.getElementById('root');
@@ -112,38 +123,34 @@ if (!container) {
 
 const root = createRoot(container);
 
-// Create a fallback component for errors - moved to ErrorFallback.tsx
-
 // Create error boundary
 const SentryErrorBoundary = Sentry.ErrorBoundary || (({ children }: { children: React.ReactNode }) => <>{children}</>);
 
 // Render the app with all context providers
 // Provider order: outer to inner (general to specific)
-// 1. HelmetProvider - Document head management
-// 2. QueryClientProvider - React Query for data fetching
-// 3. ThemeProvider - Theme management (FIXED: use dark theme)
-// 4. AuthProvider - Authentication state
-// 5. AppProvider - Global app state (notifications, preferences)
-// 6. RealtimeProvider - Real-time updates and WebSocket management
-// 7. BatchProcessingProvider - Batch processing state
-// 8. Router - Application routing
 root.render(
   <StrictMode>
     <SentryErrorBoundary fallback={FallbackComponent}>
       <HelmetProvider>
         <QueryClientProvider client={queryClient}>
           <SimpleThemeProvider>
-            <NotificationProvider>
-              <AppProvider>
-                {/* 6. RealtimeProvider - Real-time updates and WebSocket management */}
-                <RealtimeProvider>
-                  <BatchProcessingProvider>
-                    <RouterProvider router={router}>
-                    </RouterProvider>
-                  </BatchProcessingProvider>
-                </RealtimeProvider>
-              </AppProvider>
-            </NotificationProvider>
+            <TooltipProvider>
+              <AuthProvider>
+                <AppProvider>
+                  <NotificationProvider>
+                    <RealtimeProvider>
+                      <BatchProcessingProvider>
+                        <AnalyticsWrapper>
+                          <RouterProvider router={router}>
+                            <Toaster />
+                          </RouterProvider>
+                        </AnalyticsWrapper>
+                      </BatchProcessingProvider>
+                    </RealtimeProvider>
+                  </NotificationProvider>
+                </AppProvider>
+              </AuthProvider>
+            </TooltipProvider>
           </SimpleThemeProvider>
         </QueryClientProvider>
       </HelmetProvider>
@@ -154,13 +161,8 @@ root.render(
 // Mark app initialization complete
 PerformanceMonitor.mark('app-init-end');
 
-// End performance monitoring
 performance.measure('app-initialization', 'app-init-start', 'app-init-end');
 
-// Log memory usage in development
 if ((import.meta as any).env?.DEV) {
-  setTimeout(() => {
-    // MemoryMonitor.logMemoryUsage('Initial Load');
-    // logger.debug('Performance Metrics', PerformanceMonitor.getMetrics());
-  }, 2000);
+  setTimeout(() => {}, 2000);
 }

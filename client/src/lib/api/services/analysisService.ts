@@ -173,7 +173,7 @@ export class AnalysisService extends BaseService {
   async analyzeImage(
     file: File,
     options: AnalysisOptions = {}
-  ): Promise<string> {
+  ): Promise<any> {
     // Check rate limits if userId is provided
     if (options.metadata?.userId) {
       if (this.isRateLimited(options.metadata.userId as string)) {
@@ -189,12 +189,12 @@ export class AnalysisService extends BaseService {
     }
 
     try {
-      const response = await this.post<JobStartResponse>('unified/image', formData, {
+      const response = await this.post<any>('unified/image', formData, {
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
 
-      return response.jobId;
+      return response;
     } catch (error) {
       console.error('Image analysis failed:', error);
       
@@ -264,17 +264,17 @@ export class AnalysisService extends BaseService {
   async analyzeVideo(
     file: File,
     options: AnalysisOptions = {}
-  ): Promise<string> {
+  ): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
 
     try {
-      const response = await this.post<JobStartResponse>('unified/video', formData, {
+      const response = await this.post<any>('unified/video', formData, {
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
 
-      return response.jobId;
+      return response;
     } catch (error) {
       console.error('Video analysis error:', error);
       throw new Error('Failed to start video analysis');
@@ -284,17 +284,17 @@ export class AnalysisService extends BaseService {
   async analyzeAudio(
     file: File,
     options: AnalysisOptions = {}
-  ): Promise<string> {
+  ): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
 
     try {
-      const response = await this.post<JobStartResponse>('unified/audio', formData, {
+      const response = await this.post<any>('unified/audio', formData, {
         signal: options.signal,
         timeout: 900000, // 15 minutes - MATCH BACKEND TIMEOUT
       });
 
-      return response.jobId;
+      return response;
     } catch (error) {
       console.error('Audio analysis error:', error);
       throw new Error('Failed to start audio analysis');

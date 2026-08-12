@@ -37,8 +37,23 @@ const TextAnalysis: React.FC = () => {
       setError('');
       setResult(null);
       
-      const jobResult = await analyzeText({ text });
-      setJobId(jobResult.jobId);
+      const response = await analyzeText({ text });
+      const apiResult = response?.data?.result;
+      
+      if (apiResult) {
+        const confidence = apiResult.metrics?.confidence || apiResult.confidence || 0;
+        const isAiGenerated = apiResult.details?.isDeepfake || apiResult.prediction === 'AI-GENERATED';
+        
+        setResult({
+          success: true,
+          is_ai_generated: isAiGenerated,
+          confidence: confidence,
+          explanation: `Analysis completed using ${apiResult.details?.modelInfo?.name || 'Text Analysis Model'}. ${apiResult.details?.key_findings?.length ? `Key indicators: ${apiResult.details.key_findings.join(', ')}` : ''}`,
+          model_name: apiResult.metrics?.modelVersion || 'Text Analysis Model'
+        });
+      } else {
+        setJobId(response?.data?.jobId || response?.jobId);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Analysis failed');
     }

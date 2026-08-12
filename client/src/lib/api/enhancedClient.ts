@@ -81,7 +81,7 @@ class EnhancedApiClient {
     this.setupCacheCleanup();
   }
 
-  private cacheCleanupInterval: NodeJS.Timeout | null = null;
+  private cacheCleanupInterval: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Set up periodic cache cleanup
@@ -165,22 +165,6 @@ class EnhancedApiClient {
     config?: EnhancedRequestConfig
   ): AxiosPromise<T> {
     return this.request<T>({ ...config, method: 'PUT', url: '/user/profile', data });
-  }
-
-  /**
-   * Change user password
-   */
-  public changePassword<T = unknown>(
-    currentPassword: string,
-    newPassword: string,
-    config?: EnhancedRequestConfig
-  ): AxiosPromise<T> {
-    return this.request<T>({ 
-      ...config, 
-      method: 'POST', 
-      url: '/auth/change-password',
-      data: { currentPassword, newPassword }
-    });
   }
 
   /**

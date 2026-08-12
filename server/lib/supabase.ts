@@ -157,22 +157,24 @@ export async function updateTask(taskId: string, updates: {
     updated_at: new Date().toISOString()
   };
 
+  if (updates.status) {
+    updateData.status = updates.status;
+  }
+
   if (updates.result !== undefined) {
-    // Validate result structure
     if (updates.result && typeof updates.result === 'object') {
       const requiredFields = ['status'];
       const missingFields = requiredFields.filter(field => !(field in updates.result!));
-      
+
       if (missingFields.length > 0) {
         throw new Error(`Missing required fields in result: ${missingFields.join(', ')}`);
       }
-      
-      // Set confidence_score based on result
+
       if ('confidence_score' in updates.result && typeof updates.result.confidence_score === 'number') {
         updateData.confidence_score = updates.result.confidence_score;
       }
     }
-    
+
     updateData.result = updates.result;
   } else if (updates.status) {
     const currentTask = await getTask(taskId);
@@ -181,15 +183,15 @@ export async function updateTask(taskId: string, updates: {
       status: updates.status
     };
   }
-  
+
   if (updates.detection_details !== undefined) {
     updateData.detection_details = updates.detection_details;
   }
-  
+
   if (updates.error !== undefined) {
     updateData.error = updates.error;
-    // Auto-set status to failed if error is provided
     if (updates.error && !updates.status) {
+      updateData.status = 'failed';
       updateData.result = {
         ...(updateData.result as Record<string, unknown> || {}),
         status: 'failed',
@@ -232,20 +234,25 @@ export async function failTask(taskId: string, error: string | Error, metadata?:
 }
 
 /**
- * Get task by ID with RLS enforcement and soft delete filter
+ * Get task by ID with optional user ownership enforcement and soft delete filter
  */
-export async function getTask(taskId: string) {
+export async function getTask(taskId: string, userId?: string) {
   const supabase = getSupabaseClient();
-  
-  const { data, error } = await supabase
+
+  let query = supabase
     .from('tasks')
     .select('*')
     .eq('id', taskId)
-    .is('deleted_at', null) // CRITICAL: Soft delete filter
-    .single();
+    .is('deleted_at', null);
+
+  if (userId) {
+    query = query.eq('user_id', userId);
+  }
+
+  const { data, error } = await query.single();
 
   if (error) {
-    logger.error('Task fetch failed:', { taskId, error: error.message });
+    logger.error('Task fetch failed:', { taskId, userId, error: error.message });
     throw new Error(`Failed to fetch task: ${error.message}`);
   }
 

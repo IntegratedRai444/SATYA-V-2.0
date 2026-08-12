@@ -40,7 +40,6 @@ export const ERROR_CODES = {
   
   // Service Availability
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
-  REDIS_UNAVAILABLE: 'REDIS_UNAVAILABLE',
   ML_SERVICE_DOWN: 'ML_SERVICE_DOWN',
   ML_SERVICE_TIMEOUT: 'ML_SERVICE_TIMEOUT',
   ML_SERVICE_CONNECTION_REFUSED: 'ML_SERVICE_CONNECTION_REFUSED',
@@ -117,7 +116,6 @@ export const ERROR_MESSAGES = {
   [ERROR_CODES.MISSING_FILE]: 'No file provided',
   
   [ERROR_CODES.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',
-  [ERROR_CODES.REDIS_UNAVAILABLE]: 'Analysis service temporarily unavailable - queue system down',
   [ERROR_CODES.ML_SERVICE_DOWN]: 'ML service is currently down',
   [ERROR_CODES.ML_SERVICE_TIMEOUT]: 'ML service request timed out',
   [ERROR_CODES.ML_SERVICE_CONNECTION_REFUSED]: 'ML service is not running or not accessible',

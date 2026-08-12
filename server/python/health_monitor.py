@@ -104,8 +104,45 @@ class HealthMonitor:
             }
         }
         
-        # CRITICAL FIX: Skip model creation for debugging
-        logger.info("🔧 DEBUGGING: Skipping model health check to isolate device issue")
+        try:
+            # Check image model
+            from detectors.image_detector import HF_MODEL_LOADED, EFFICIENTNET_B7_LOADED
+            if HF_MODEL_LOADED or EFFICIENTNET_B7_LOADED:
+                model_status["models"]["image"] = {"status": "loaded", "model": "efficientnet_b7"}
+            else:
+                model_status["models"]["image"] = {"status": "not_loaded"}
+                model_status["status"] = "degraded"
+        except Exception as e:
+            logger.error(f"Image model health check failed: {e}")
+            model_status["models"]["image"] = {"status": "error", "error": str(e)}
+            model_status["status"] = "degraded"
+        
+        try:
+            # Check video detector
+            from detectors.video_detector import VideoDetector
+            video_detector = VideoDetector()
+            if video_detector.is_ready():
+                model_status["models"]["video"] = {"status": "loaded", "model": "frame_ensemble"}
+            else:
+                model_status["models"]["video"] = {"status": "not_ready"}
+        except Exception as e:
+            logger.error(f"Video model health check failed: {e}")
+            model_status["models"]["video"] = {"status": "error", "error": str(e)}
+            model_status["status"] = "degraded"
+        
+        try:
+            # Check audio model
+            from detectors.audio_detector import AudioDetector
+            audio_detector = AudioDetector()
+            if audio_detector.is_ready():
+                model_status["models"]["audio"] = {"status": "loaded", "model": "audio_classifier"}
+            else:
+                model_status["models"]["audio"] = {"status": "not_ready"}
+        except Exception as e:
+            logger.error(f"Audio model health check failed: {e}")
+            model_status["models"]["audio"] = {"status": "error", "error": str(e)}
+            model_status["status"] = "degraded"
+        
         return model_status
     
     def _check_memory(self) -> Dict[str, Any]:

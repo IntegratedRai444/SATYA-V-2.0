@@ -4,6 +4,7 @@ Creates all database tables and optionally seeds initial data
 """
 
 import sys
+import secrets
 from pathlib import Path
 
 # Add parent directory to path
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 def init_database():
     """Initialize database tables"""
     logger.info("=" * 60)
-    logger.info("🗄️  Database Initialization")
+    logger.info("Database Initialization")
     logger.info("=" * 60)
 
     try:
@@ -35,7 +36,7 @@ def init_database():
         db_manager.create_tables()
 
         logger.info("=" * 60)
-        logger.info("✅ Database initialization complete!")
+        logger.info("Database initialization complete!")
         logger.info("=" * 60)
 
         # Print table info
@@ -46,15 +47,15 @@ def init_database():
         return True
 
     except Exception as e:
-        logger.error(f"❌ Database initialization failed: {e}")
+        logger.error(f"Database initialization failed: {e}")
         return False
 
 
 def seed_test_data():
-    """Seed database with test data (optional)"""
-    logger.info("\n" + "=" * 60)
-    logger.info("🌱 Seeding Test Data")
-    logger.info("=" * 60)
+    """Seed database with test data (optional, requires explicit --seed flag)"""
+    logger.warning("=" * 60)
+    logger.warning("TEST DATA SEEDING - DO NOT USE IN PRODUCTION")
+    logger.warning("=" * 60)
 
     try:
         from passlib.context import CryptContext
@@ -63,25 +64,30 @@ def seed_test_data():
 
         db_manager = DatabaseManager()
 
+        # Generate a random test password
+        test_password = secrets.token_urlsafe(16)
+        hashed_password = pwd_context.hash(test_password)
+
         # Create test user
         test_user = db_manager.create_user(
             username="testuser",
             email="test@satyaai.com",
-            hashed_password=pwd_context.hash("testpassword123"),
+            hashed_password=hashed_password,
             full_name="Test User",
         )
 
         if test_user:
-            logger.info(f"✅ Test user created: {test_user.username}")
+            logger.info(f"Test user created: {test_user.username}")
+            logger.info(f"Test password (save this): {test_password}")
 
         logger.info("=" * 60)
-        logger.info("✅ Test data seeded successfully!")
+        logger.info("Test data seeded successfully!")
         logger.info("=" * 60)
 
         return True
 
     except Exception as e:
-        logger.error(f"❌ Failed to seed test data: {e}")
+        logger.error(f"Failed to seed test data: {e}")
         return False
 
 

@@ -34,20 +34,26 @@ services:
       - satyaai-network
     depends_on:
       - python-service
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
 
   python-service:
     build:
       context: ./server/python
       dockerfile: Dockerfile
     container_name: satyaai-python
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
     environment:
       - PYTHON_ENV=production
       - HOST=0.0.0.0
       - PORT=8000
       - DATABASE_URL=/app/database/db.sqlite
       - LOG_LEVEL=info
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-change-this-in-production}
     volumes:
       - ./models:/app/models
       - ./uploads:/app/uploads
@@ -61,9 +67,14 @@ services:
       start_period: 60s
     networks:
       - satyaai-network
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:2.53.0
     container_name: satyaai-prometheus
     ports:
       - '9090:9090'
@@ -73,14 +84,19 @@ services:
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.console.libraries=/usr/share/prometheus/console-libraries'
+      - '--web.console.templates=/etc/share/prometheus/consoles'
     restart: unless-stopped
     networks:
       - satyaai-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.2.0
     container_name: satyaai-grafana
     ports:
       - '3001:3000'
@@ -96,6 +112,11 @@ services:
       - prometheus
     networks:
       - satyaai-network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
 
 networks:
   satyaai-network:

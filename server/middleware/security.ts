@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction, RequestHandler, ErrorRequestHandl
 import { createHmac, timingSafeEqual } from 'crypto';
 import { logger } from '../config/logger';
 import { ApiKeyService } from '../services/apiKeyService';
-import { AuthUser } from './auth';
+import { AuthUser } from '../types/auth';
 import { rateLimit } from 'express-rate-limit';
 import helmet, { contentSecurityPolicy, crossOriginEmbedderPolicy, crossOriginOpenerPolicy, crossOriginResourcePolicy, dnsPrefetchControl, hsts, ieNoOpen, noSniff, originAgentCluster, referrerPolicy, xssFilter } from 'helmet';
 import xss from 'xss-clean';

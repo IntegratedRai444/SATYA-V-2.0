@@ -9,6 +9,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,8 +20,14 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-# Use a secure secret key for HMAC (in production, load from secure storage)
-PROOF_SECRET = b"satya-secure-proof-key-2025"
+# Use a secure secret key for HMAC (loaded from environment)
+PROOF_SECRET = os.environ.get('PROOF_SECRET', '').encode('utf-8')
+
+if not PROOF_SECRET:
+    raise RuntimeError(
+        'PROOF_SECRET environment variable is required for proof generation. '
+        'Set it to a strong random value.'
+    )
 
 
 @dataclass

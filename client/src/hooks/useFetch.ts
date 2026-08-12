@@ -52,7 +52,8 @@ export function useFetch<TData = any>(
 
     const retryCountRef = useRef(0);
     const lastFetchTimeRef = useRef<number>(0);
-    const refetchIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const refetchIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isMountedRef = useRef(true);
 
     const fetcherRef = useRef(fetcher);

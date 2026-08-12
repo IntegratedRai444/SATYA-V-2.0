@@ -24,6 +24,8 @@ interface AnalysisResult {
   analysis_date?: string;
   technical_details?: {
     processing_time_seconds?: number;
+    model_used?: string;
+    model_version?: string;
   };
   id?: string;
   proof?: {
@@ -116,11 +118,35 @@ export default function VideoAnalysis() {
         options: { includeDetails: true } 
       });
       
-      if (!response?.jobId) {
-        throw new Error('No jobId returned from backend');
+      const apiResult = response?.data?.result;
+      
+      if (apiResult) {
+        const confidence = apiResult.metrics?.confidence || apiResult.confidence || 0;
+        setAnalysisResult({
+          result: {
+            isAuthentic: !apiResult.details?.isDeepfake || true,
+            confidence: confidence,
+            details: {
+              isDeepfake: apiResult.details?.isDeepfake || false,
+              modelInfo: apiResult.details?.modelInfo || {},
+            },
+            metrics: {
+              processingTime: apiResult.metrics?.processingTime || 0,
+              modelVersion: apiResult.metrics?.modelVersion || 'unknown'
+            }
+          },
+          key_findings: apiResult.details?.key_findings || ['Video analysis completed successfully'],
+          case_id: `CASE_${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+          analysis_date: new Date().toISOString(),
+          technical_details: {
+            processing_time_seconds: apiResult.metrics?.processingTime || 0,
+            model_used: apiResult.details?.modelInfo?.name || 'SatyaAI',
+            model_version: apiResult.metrics?.modelVersion || 'unknown'
+          }
+        });
+      } else {
+        setJobId(response?.data?.jobId || response?.jobId);
       }
-
-      setJobId(response.jobId);
     } catch (err) {
       if (import.meta.env.DEV) {
         console.error('Video analysis failed:', err);

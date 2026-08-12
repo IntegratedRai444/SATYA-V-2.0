@@ -20,6 +20,7 @@ interface WebSocketClient extends WebSocket {
   userAgent?: string;
   connectedAt?: string;
   subscriptions?: string[];
+  authenticated?: boolean;
 }
 
 export class WebSocketManager {
@@ -194,15 +195,15 @@ export class WebSocketManager {
         return callback(false, 401, 'Server busy');
       }
 
-      // FIXED: Extract token using the same method as HTTP middleware
+      // Try to extract token from query param or Authorization header
       const token = this.getTokenFromRequest(req);
       
       if (!token) {
-        logger.warn('WebSocket connection rejected: No token provided', {
+        logger.info('WebSocket connection accepted without token - awaiting auth message', {
           origin: info.origin,
           ip: req.socket.remoteAddress
         });
-        return callback(false, 401, 'Authentication required');
+        return callback(true);
       }
 
       // Validate token with Supabase
@@ -258,6 +259,12 @@ export class WebSocketManager {
 
     logger.debug(`Message from ${ws.id}:`, logMessage);
 
+    // Require authentication for all non-auth messages
+    if (!ws.authenticated && message.type !== 'auth') {
+      this.sendError(ws, 'Authentication required. Send an auth message first.');
+      return;
+    }
+
     // Handle different message types
     try {
       switch (message.type) {
@@ -286,6 +293,14 @@ export class WebSocketManager {
           });
           break;
 
+        case 'auth':
+          this.handleAuth(ws, message);
+          break;
+
+        case 'SUBSCRIBE_JOB':
+          this.handleSubscribeJob(ws, message);
+          break;
+
         default:
           if (message.jobId) {
             await supabaseAdmin
@@ -310,6 +325,38 @@ export class WebSocketManager {
       }
     }
     return count;
+  }
+
+  private async handleAuth(ws: WebSocketClient, message: Record<string, unknown>) {
+    try {
+      const token = message.token as string | undefined;
+      
+      if (!token) {
+        this.sendError(ws, 'Token is required for authentication');
+        return;
+      }
+
+      const user = await validateSupabaseToken(token);
+      
+      if (!user) {
+        this.sendError(ws, 'Invalid authentication token');
+        return;
+      }
+
+      ws.userId = (user as { id: string }).id;
+      ws.authenticated = true;
+
+      this.send(ws, {
+        type: 'auth_success',
+        userId: ws.userId,
+        timestamp: Date.now()
+      });
+
+      logger.info(`WebSocket client ${ws.id} authenticated as user ${ws.userId}`);
+    } catch (error) {
+      logger.error(`WebSocket auth error for ${ws.id}:`, error);
+      this.sendError(ws, 'Authentication failed');
+    }
   }
 
   private handleSubscribe(ws: WebSocketClient, data: Record<string, unknown>) {
@@ -338,6 +385,33 @@ export class WebSocketManager {
       this.send(ws, {
         type: 'subscription_success',
         channel: data.channel,
+        subscriptionCount: ws.subscriptions.length
+      });
+    } catch (error) {
+      this.sendError(ws, error instanceof Error ? error.message : 'Unknown error');
+    }
+  }
+
+  private handleSubscribeJob(ws: WebSocketClient, message: Record<string, unknown>) {
+    try {
+      const jobId = (message.payload as Record<string, unknown>)?.jobId as string | undefined;
+      if (!jobId) {
+        return this.sendError(ws, 'jobId is required', 4003);
+      }
+
+      if (!ws.subscriptions) {
+        ws.subscriptions = [];
+      }
+
+      const channel = `job:${jobId}`;
+      if (!ws.subscriptions.includes(channel)) {
+        ws.subscriptions.push(channel);
+        logger.debug(`Client ${ws.id} subscribed to job: ${jobId}`);
+      }
+
+      this.send(ws, {
+        type: 'subscription_success',
+        channel,
         subscriptionCount: ws.subscriptions.length
       });
     } catch (error) {
@@ -469,6 +543,16 @@ export class WebSocketManager {
       status,
       progress: progress || 0,
       message: message || '',
+      timestamp: Date.now()
+    });
+  }
+
+  public sendJobCompleted(userId: string, jobId: string, result: Record<string, unknown>): void {
+    this.sendEventToUser(userId, {
+      type: 'JOB_COMPLETED',
+      jobId,
+      status: 'completed',
+      result,
       timestamp: Date.now()
     });
   }

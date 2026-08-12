@@ -17,7 +17,12 @@ class DatabaseManager:
     """Database connection manager for Python service"""
     
     def __init__(self):
-        self.database_url = os.getenv('SUPABASE_URL', os.getenv('DATABASE_URL', 'postgresql://user:pass@localhost/satya'))
+        self.database_url = os.getenv('SUPABASE_URL') or os.getenv('DATABASE_URL')
+        if not self.database_url:
+            raise RuntimeError(
+                'DATABASE_URL or SUPABASE_URL environment variable is required. '
+                'Cannot fall back to hardcoded credentials in production.'
+            )
         self.engine = None
         self.async_engine = None
         self.session_factory = None

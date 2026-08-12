@@ -15,12 +15,6 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z.string().default('1d'),
   
-  // Redis - CRITICAL
-  REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
-  REDIS_HOST: z.string().default('127.0.0.1'),
-  REDIS_PORT: z.string().default('6379'),
-  REDIS_PASSWORD: z.string().optional(),
-  
   // Python ML Service - CRITICAL
   PYTHON_SERVICE_URL: z.string().url().default('http://localhost:8000'),
   
@@ -64,11 +58,6 @@ export const validateEnvironment = (): EnvVars => {
         throw new Error('STRICT_MODE must be enabled in production');
       }
       
-      // Check for production Redis URL
-      if (!validatedVars.REDIS_URL || validatedVars.REDIS_URL.includes('localhost')) {
-        throw new Error('REDIS_URL must be a production Redis instance');
-      }
-      
       // Check for production Supabase URL
       if (!validatedVars.SUPABASE_URL || validatedVars.SUPABASE_URL.includes('localhost')) {
         throw new Error('SUPABASE_URL must be a production Supabase instance');
@@ -85,7 +74,6 @@ export const validateEnvironment = (): EnvVars => {
     logger.info('✅ Environment variables validated successfully', {
       node_env: validatedVars.NODE_ENV,
       strict_mode: validatedVars.STRICT_MODE,
-      redis_configured: !!validatedVars.REDIS_URL,
       supabase_configured: !!validatedVars.SUPABASE_URL,
       python_service: validatedVars.PYTHON_SERVICE_URL
     });

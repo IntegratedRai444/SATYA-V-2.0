@@ -2,7 +2,6 @@ import { Router, Request, Response } from 'express';
 import { testSupabaseConnection } from '../lib/supabase';
 import { pythonConfig } from '../config/python-config';
 import { getSupabaseClient } from '../lib/supabase';
-import { getRedisHealthStatus } from '../lib/redis-health';
 import axios from 'axios';
 import path from 'path';
 import fs from 'fs';
@@ -255,29 +254,6 @@ async function checkPythonService(): Promise<ComponentStatus> {
   }
 }
 
-async function checkRedis(): Promise<ComponentStatus> {
-  try {
-    const redisHealth = getRedisHealthStatus();
-    
-    if (redisHealth.available) {
-      return {
-        status: 'healthy',
-        latency: redisHealth.latency ? `${redisHealth.latency}ms` : undefined
-      };
-    } else {
-      return {
-        status: 'unhealthy',
-        error: redisHealth.error || 'Unknown Redis error'
-      };
-    }
-  } catch (error) {
-    return {
-      status: 'error',
-      error: (error as Error).message
-    };
-  }
-}
-
 // Ready check endpoint (more comprehensive than basic health)
 router.get('/health/ready', async (req: Request, res: Response) => {
   try {
@@ -324,41 +300,6 @@ router.get('/health/ready', async (req: Request, res: Response) => {
       status: 'not_ready',
       timestamp: new Date().toISOString(),
       error: (error as Error).message
-    });
-  }
-});
-
-// Queue metrics endpoint
-router.get('/health/queue', async (req: Request, res: Response) => {
-  try {
-    const redisHealth = getRedisHealthStatus();
-    
-    if (!redisHealth.available) {
-      return res.status(503).json({
-        status: 'unavailable',
-        error: 'Redis not available for queue metrics',
-        timestamp: new Date().toISOString()
-      });
-    }
-    
-    // Try to get queue metrics (simplified version)
-    const metrics = {
-      status: 'available',
-      timestamp: new Date().toISOString(),
-      redis_health: {
-        available: redisHealth.available,
-        latency: redisHealth.latency ? `${redisHealth.latency}ms` : undefined
-      },
-      note: 'Queue metrics available - detailed metrics require BullMQ inspection'
-    };
-    
-    res.json(metrics);
-    
-  } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      error: (error as Error).message,
-      timestamp: new Date().toISOString()
     });
   }
 });

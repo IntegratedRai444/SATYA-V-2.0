@@ -10,8 +10,14 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# Expected API key from environment
-INTERNAL_API_KEY = os.getenv('INTERNAL_API_KEY', 'python-service-api-key-set-in-env')
+# Expected API key from environment - REQUIRED, no default
+INTERNAL_API_KEY = os.getenv('INTERNAL_API_KEY')
+
+if not INTERNAL_API_KEY:
+    raise RuntimeError(
+        'INTERNAL_API_KEY environment variable is required for Python service authentication. '
+        'Set it to a strong random value matching the Node.js gateway configuration.'
+    )
 
 def get_current_user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
     """Validate Bearer token from Node gateway"""

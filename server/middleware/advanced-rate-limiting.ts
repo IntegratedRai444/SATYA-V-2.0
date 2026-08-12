@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
 import auditLogger from '../services/audit-logger';
+import { AuthenticatedRequest } from '../types/auth';
 
 interface RateLimitRule {
   windowMs: number;
@@ -24,8 +25,8 @@ interface RateLimitEntry {
 class AdvancedRateLimiter {
   private store: Map<string, RateLimitEntry> = new Map();
   private blockedIPs: Map<string, number> = new Map();
-  private cleanupInterval: NodeJS.Timeout;
-  private blockCleanupInterval: NodeJS.Timeout;
+  private cleanupInterval: ReturnType<typeof setInterval>;
+  private blockCleanupInterval: ReturnType<typeof setInterval>;
 
   constructor() {
     // Clean up expired rate limit entries every 5 minutes
@@ -98,14 +99,14 @@ class AdvancedRateLimiter {
     
     // Default key: IP + User ID (if authenticated) + path
     const ip = this.getIP(req);
-    const userId = (req as any).user?.user_id || 'anonymous';
+    const userId = req.user?.id || 'anonymous';
     const path = req.path;
     
     return `${ip}:${userId}:${path}`;
   }
 
   createMiddleware(rule: RateLimitRule) {
-    return async (req: Request, res: Response, next: NextFunction) => {
+    return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
       try {
         const ip = this.getIP(req);
         
@@ -176,7 +177,7 @@ class AdvancedRateLimiter {
             method: req.method,
             path: req.path,
             userAgent: req.get('User-Agent'),
-            userId: (req as any).user?.user_id,
+            userId: req.user?.id,
             count: entry.count,
             limit: rule.maxRequests,
             windowMs: rule.windowMs,
@@ -323,8 +324,8 @@ export const rateLimitRules = {
     message: 'Too many analysis requests. Please wait before trying again.',
     blockDuration: 5 * 60 * 1000, // 5 minutes block
     statusCode: 429,
-    keyGenerator: (req: Request) => {
-      const userId = (req as any).user?.user_id || 'anonymous';
+    keyGenerator: (req: AuthenticatedRequest) => {
+      const userId = req.user?.id || 'anonymous';
       return `analysis:${userId}`;
     }
   },
@@ -335,8 +336,8 @@ export const rateLimitRules = {
     message: 'Too many uploads. Please wait before trying again.',
     blockDuration: 15 * 60 * 1000, // 15 minutes block
     statusCode: 429,
-    keyGenerator: (req: Request) => {
-      const userId = (req as any).user?.user_id || 'anonymous';
+    keyGenerator: (req: AuthenticatedRequest) => {
+      const userId = req.user?.id || 'anonymous';
       return `upload:${userId}`;
     }
   },

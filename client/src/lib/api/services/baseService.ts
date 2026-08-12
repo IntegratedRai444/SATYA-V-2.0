@@ -267,7 +267,7 @@ export class BaseService {
           const headers = {
             ...options.headers,
             'X-Request-Id': options.id || uuidv4(),
-            'Content-Type': options.headers?.['Content-Type'] || 'application/json',
+            ...(data instanceof FormData ? {} : { 'Content-Type': options.headers?.['Content-Type'] || 'application/json' }),
           };
 
           // Add CSRF token for non-GET requests or when explicitly requested
@@ -315,7 +315,7 @@ export class BaseService {
           const headers = {
             ...options.headers,
             'X-Request-Id': options.id || uuidv4(),
-            'Content-Type': 'application/json',
+            ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
           };
 
           // Add CSRF token for non-GET requests or when explicitly requested

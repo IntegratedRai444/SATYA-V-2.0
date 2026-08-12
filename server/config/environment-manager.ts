@@ -60,10 +60,6 @@ export interface EnvironmentConfig {
     realTimeUpdates: boolean;
   };
   external: {
-    redis?: {
-      url: string;
-      password?: string;
-    };
     email?: {
       smtp: {
         host: string;
@@ -162,10 +158,6 @@ class EnvironmentManager {
         realTimeUpdates: process.env.FEATURE_REALTIME !== 'false'
       },
       external: {
-        redis: process.env.REDIS_URL ? {
-          url: process.env.REDIS_URL,
-          password: process.env.REDIS_PASSWORD
-        } : undefined,
         email: process.env.SMTP_HOST ? {
           smtp: {
             host: process.env.SMTP_HOST,
@@ -220,7 +212,6 @@ class EnvironmentManager {
       external: {
         ...base.external,
         ...override.external,
-        redis: override.external?.redis ? { ...base.external?.redis, ...override.external.redis } : base.external?.redis,
         email: override.external?.email ? { ...base.external?.email, ...override.external.email } : base.external?.email,
         webhook: override.external?.webhook ? { ...base.external?.webhook, ...override.external.webhook } : base.external?.webhook
       }
@@ -385,7 +376,6 @@ class EnvironmentManager {
         alertingEnabled: this.config.monitoring.alertingEnabled
       },
       external: {
-        redis: !!this.config.external.redis,
         email: !!this.config.external.email,
         webhook: !!this.config.external.webhook
       }

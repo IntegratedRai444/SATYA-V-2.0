@@ -120,45 +120,16 @@ function setupSessionManagement(client: ReturnType<typeof createClient<Database>
 // Create and export singleton Supabase client
 let supabaseClient: ReturnType<typeof createClient<Database>>;
 
-// Prevent multiple initialization in browser environment
-if (typeof window !== 'undefined' && window._supabaseInitialized) {
-  console.warn('⚠️ Supabase client already initialized, returning existing instance');
-}
-
 if (supabaseUrl && supabaseAnonKey) {
-  if (typeof window !== 'undefined' && window._supabaseInitialized) {
-    console.warn('⚠️ Supabase client already initialized, returning existing instance');
-    // Return existing instance if already initialized
-    supabaseClient = window._supabaseClientInstance!;
+  if (typeof window !== 'undefined' && window._supabaseInitialized && window._supabaseClientInstance) {
+    supabaseClient = window._supabaseClientInstance;
   } else {
-    // Add global error handlers for AbortError and IndexedDB errors
-    const originalConsoleError = console.error;
-    console.error = (...args) => {
-      const message = args[0];
-      // Suppress common Supabase errors that don't affect functionality
-      if (
-        typeof message === 'string' && (
-          message.includes('AbortError: signal is aborted without reason') ||
-          message.includes('IndexedDB init error') ||
-          message.includes('GoTrueClient') ||
-          message.includes('polyfill') ||
-          message.includes('wrappedSendMessageCallback') ||
-          message.includes('web-vitals') ||
-          message.includes('interactionCount') ||
-          message.includes('getFirstHiddenTime')
-        )
-      ) {
-        return; // Suppress these errors
-      }
-      originalConsoleError(...args);
-    };
-
     supabaseClient = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
-        autoRefreshToken: false, // 🔥 CRITICAL FIX: Disable auto-refresh to prevent infinite loops
+        autoRefreshToken: false,
         detectSessionInUrl: true,
-        debug: false, // Disable Supabase debug noise
+        debug: false,
       },
       global: {
         headers: {
@@ -166,27 +137,22 @@ if (supabaseUrl && supabaseAnonKey) {
           'x-client-version': '1.0.0',
         },
       },
-      // Disable Go-based auth client to prevent conflicts
       db: {
         schema: 'public',
       },
     });
-    
-    // Set up session management only for first instance
+
     setupSessionManagement(supabaseClient);
-    
-    // Mark as initialized
+
     if (typeof window !== 'undefined') {
       window._supabaseInitialized = true;
       window._supabaseClientInstance = supabaseClient;
     }
   }
 } else {
-  // FAIL FAST - No mock client allowed
   throw new Error('Supabase not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY environment variables.');
 }
 
-// Store in global scope
 if (typeof window !== 'undefined') {
   window._supabaseClientInstance = supabaseClient;
 }

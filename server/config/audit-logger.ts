@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from './logger';
+import { AuthenticatedRequest } from '../types/auth';
 
 const logAudit = (data: Record<string, any>) => {
   logger.info('AUDIT', data);
@@ -9,7 +10,7 @@ export const auditLogger = {
   log: logAudit,
   
   auditMiddleware: () => {
-    return (req: Request, res: Response, next: NextFunction) => {
+    return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
       const startTime = Date.now();
       
       res.on('finish', () => {
@@ -21,7 +22,7 @@ export const auditLogger = {
           responseTime: Date.now() - startTime,
           ip: req.ip,
           userAgent: req.get('user-agent'),
-          userId: (req as any).user?.id || 'anonymous',
+          userId: req.user?.id || 'anonymous',
         };
         
         logAudit(auditData);

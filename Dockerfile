@@ -1,7 +1,7 @@
 # Multi-stage Dockerfile for SatyaAI
 
 # Stage 1: Build frontend
-FROM node:18-alpine AS frontend-builder
+FROM node:20.11.0-alpine3.19 AS frontend-builder
 
 WORKDIR /app/client
 
@@ -9,7 +9,7 @@ WORKDIR /app/client
 COPY client/package*.json ./
 
 # Install client dependencies
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy client source
 COPY client/ ./
@@ -18,7 +18,7 @@ COPY client/ ./
 RUN npm run build
 
 # Stage 2: Build backend
-FROM node:18-alpine AS backend-builder
+FROM node:20.11.0-alpine3.19 AS backend-builder
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy server source
 COPY server/ ./server/
@@ -35,23 +35,15 @@ COPY tsconfig.json ./
 # Build server
 RUN npm run build
 
-# Stage 3: Python environment
-FROM python:3.11-slim AS python-env
-
-WORKDIR /app/python
-
-# Install Python dependencies
-COPY server/python/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy Python source
-COPY server/python/ ./
-
-# Stage 4: Production image
-FROM node:18-alpine
+# Stage 3: Production image
+FROM node:20.11.0-alpine3.19
 
 # Install Python
 RUN apk add --no-cache python3 py3-pip
+
+# Create non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S nodejs -u 1001
 
 WORKDIR /app
 
@@ -63,17 +55,17 @@ COPY --from=backend-builder /app/package.json ./
 # Copy frontend build
 COPY --from=frontend-builder /app/client/dist ./client/dist
 
-# Copy Python environment
-COPY --from=python-env /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
-COPY --from=python-env /app/python ./server/python
+# Create necessary directories and set ownership
+RUN mkdir -p /app/uploads /app/database /app/logs && \
+    chown -R nodejs:nodejs /app
 
-# Create necessary directories
-RUN mkdir -p /app/uploads /app/database /app/logs
+# Switch to non-root user
+USER nodejs
 
 # Set environment variables
 ENV NODE_ENV=production
 ENV PORT=5001
-ENV PYTHON_PORT=5001
+ENV PYTHON_PORT=8000
 
 # Expose ports
 EXPOSE 5001

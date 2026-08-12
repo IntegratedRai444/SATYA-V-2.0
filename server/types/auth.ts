@@ -10,6 +10,15 @@ export interface AuthenticatedUser {
   user_metadata?: Record<string, unknown>;
 }
 
+// Legacy AuthUser type (kept for compatibility with existing middleware)
+export type AuthUser = {
+  id: string;
+  email: string;
+  role: string;
+  email_verified: boolean;
+  user_metadata?: Record<string, unknown>;
+};
+
 // Type alias for convenience
 export type AuthenticatedRequest = Request & {
   user?: AuthenticatedUser;

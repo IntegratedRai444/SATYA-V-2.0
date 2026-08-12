@@ -776,7 +776,6 @@ async def lifespan(app: FastAPI):
                 redis_client = redis.Redis.from_url(
                     settings.REDIS_URL, 
                     decode_responses=True,
-                    ssl_cert_reqs=None,  # Disable cert verification for Upstash
                     socket_connect_timeout=5,
                     socket_timeout=5,
                     retry_on_timeout=True
