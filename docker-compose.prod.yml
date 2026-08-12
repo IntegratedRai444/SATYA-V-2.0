@@ -77,7 +77,6 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-change-this-in-production}
     volumes:
       - ./uploads:/app/uploads
       - ./models:/app/models
