@@ -86,7 +86,7 @@ try:
     logger.info("✅ MTCNN available for advanced face detection")
 except ImportError:
     MTCNN_AVAILABLE = False
-    logger.warning("ℹ️ facenet-pytorch not installed - falling back to Haar Cascade / direct face processing")
+    logger.info("ℹ️ facenet-pytorch optional engine not installed - using Haar Cascade / direct face processing")
 
 # Face detection class with MTCNN and Haar Cascade fallback
 class FaceDetector:

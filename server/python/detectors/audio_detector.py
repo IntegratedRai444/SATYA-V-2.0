@@ -49,7 +49,7 @@ try:
     LIBROSA_AVAILABLE = True
     logger.info("✅ Librosa available for acoustic spectral forensics")
 except ImportError as e:
-    logger.warning(f"Librosa not available: {e}")
+    logger.info("ℹ️ Librosa optional package not installed - using Scipy / Soundfile for audio decoding")
     LIBROSA_AVAILABLE = False
 
 

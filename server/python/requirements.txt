@@ -49,8 +49,8 @@ pydantic-settings>=2.5.0
 aiofiles>=23.0.0
 httpx>=0.24.0
 
-# Database & Caching
-sqlalchemy>=2.0.45
+# Database & Caching (In-memory state; Node bridge handles Supabase)
+
 
 # Authentication & Security
 python-jose[cryptography]>=3.3.0

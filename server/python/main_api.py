@@ -449,7 +449,7 @@ try:
     PROMETHEUS_AVAILABLE = True
 
 except ImportError:
-    logger.warning("Prometheus not available")
+    logger.info("ℹ️ Prometheus metrics disabled - using in-memory telemetry")
     PROMETHEUS_AVAILABLE = False
 
 
@@ -473,7 +473,7 @@ def validate_environment():
         mtcnn_ok = True
     except ImportError:
         mtcnn_ok = False
-        logger.warning("ℹ️ facenet_pytorch not installed - falling back to OpenCV Haar / Direct face detectors")
+        logger.info("ℹ️ Face detector: OpenCV Haar / Direct processing active")
     
     # 3. Check ML models
     image_ok = True
@@ -600,40 +600,14 @@ async def lifespan(app: FastAPI):
 
         
         # Initialize database
-
         if DB_AVAILABLE:
-
             try:
-
-                logger.info("📦 Initializing database...")
-
+                logger.info("📦 Initializing database service...")
                 from services.database import get_db_manager
-
-
                 db_manager = get_db_manager()
-
-
-                # Enhanced database connection test with retry logic
-
-                max_retries = 5
-                for attempt in range(max_retries):
-                    try:
-                        # Test connection with timeout
-                        connection_result = await asyncio.wait_for(
-                            db_manager.test_connection(), 
-                            timeout=30.0  # 30 second timeout
-                        )
-                        break  # Success, exit retry loop
-                    except Exception as e:
-                        logger.error(f"❌ Database initialization failed: {e}")
-                        if attempt == max_retries - 1:
-                            logger.error("❌ CRITICAL: Database required for production - aborting startup")
-                            raise Exception("Database initialization failed - required for production")
-                        continue
-
+                await db_manager.initialize()
             except Exception as e:
-                logger.error(f"❌ Database setup failed: {e}")
-                raise Exception("Database required for production - cannot continue")
+                logger.warning(f"⚠️ Database state manager note: {e}")
 
             
             # Load ML models (CRITICAL - must succeed for production)
