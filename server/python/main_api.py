@@ -5,6 +5,12 @@ import os
 import sys
 import time
 import asyncio
+
+# Ensure current directory is in sys.path
+_current_dir = os.path.dirname(os.path.abspath(__file__))
+if _current_dir not in sys.path:
+    sys.path.insert(0, _current_dir)
+
 import psutil
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -741,27 +747,6 @@ async def lifespan(app: FastAPI):
         # Startup validation
         logger.info("🔍 STARTUP VALIDATION STARTED")
         
-        # Check Redis connection
-        try:
-            from config import settings
-            import redis
-            
-            if not settings.REDIS_URL:
-                logger.warning("⚠️ REDIS_URL not configured - skipping Redis connection")
-            else:
-                # Configure TLS for Upstash Redis with timeout
-                redis_client = redis.Redis.from_url(
-                    settings.REDIS_URL, 
-                    decode_responses=True,
-                    socket_connect_timeout=5,
-                    socket_timeout=5,
-                    retry_on_timeout=True
-                )
-                redis_client.ping()
-                logger.info("✅ Redis connected with TLS")
-        except Exception as e:
-            logger.error(f"❌ Redis connection failed: {e}")
-        
         # Check database connection
         try:
             from config import settings
@@ -909,19 +894,11 @@ async def preflight_handler(request: Request, full_path: str):
 # Add rate limiting middleware if available
 
 if MIDDLEWARE_AVAILABLE:
-
     try:
-
         from middleware.rate_limiter import RateLimitMiddleware
-        from config import settings
-        
-        # Pass Redis URL from settings to rate limiter
-        app.add_middleware(RateLimitMiddleware, redis_url=settings.REDIS_URL)
-
-        logger.info("✅ Rate limiting middleware enabled")
-
+        app.add_middleware(RateLimitMiddleware)
+        logger.info("✅ Rate limiting middleware enabled (in-memory)")
     except Exception as e:
-
         logger.error(f"Failed to add rate limiting middleware: {e}")
 
 
