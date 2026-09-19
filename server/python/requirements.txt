@@ -91,7 +91,7 @@ gradio>=3.40.0
 # NLP Processing (optional)
 nltk>=3.8.0
 textblob>=0.17.1
-spacy>=3.6.0
+spacy>=3.8.16
 regex>=2023.0.0
 ftfy>=6.1.0
 
