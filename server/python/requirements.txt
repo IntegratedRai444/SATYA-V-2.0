@@ -45,7 +45,7 @@ fastapi>=0.120.0
 uvicorn[standard]>=0.35.0
 python-multipart>=0.0.21
 pydantic>=2.10.0
-pydantic-settings>=2.5.0
+pydantic-settings>=2.15.0
 aiofiles>=23.0.0
 httpx>=0.24.0
 
