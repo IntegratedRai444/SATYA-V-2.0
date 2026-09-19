@@ -303,8 +303,24 @@ async def analyze_video_real(request: VideoAnalysisRequest):
         
         logger.info(f"🔍 PRODUCTION: Starting real video analysis for job: {job_id}")
         
-        # PRODUCTION: Save video bytes to temp file for detector
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.mp4') as temp_video:
+        # Determine appropriate file extension from filename or mime type
+        orig_name = getattr(request.file, 'name', '') or ''
+        orig_ext = os.path.splitext(orig_name)[1].lower()
+        if not orig_ext or len(orig_ext) > 6:
+            mime = getattr(request.file, 'type', '').lower()
+            if 'webm' in mime:
+                orig_ext = '.webm'
+            elif 'quicktime' in mime or 'mov' in mime:
+                orig_ext = '.mov'
+            elif 'avi' in mime or 'x-msvideo' in mime:
+                orig_ext = '.avi'
+            elif 'mkv' in mime:
+                orig_ext = '.mkv'
+            else:
+                orig_ext = '.mp4'
+
+        # PRODUCTION: Save video bytes to temp file with matching extension for detector
+        with tempfile.NamedTemporaryFile(delete=False, suffix=orig_ext) as temp_video:
             temp_video.write(content)
             temp_video_path = temp_video.name
         
