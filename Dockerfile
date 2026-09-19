@@ -1,7 +1,7 @@
 # Multi-stage Dockerfile for SatyaAI
 
 # Stage 1: Build frontend
-FROM node:20.11.0-alpine3.19 AS frontend-builder
+FROM node:23.3.0-alpine3.19 AS frontend-builder
 
 WORKDIR /app/client
 
@@ -18,7 +18,7 @@ COPY client/ ./
 RUN npm run build
 
 # Stage 2: Build backend
-FROM node:20.11.0-alpine3.19 AS backend-builder
+FROM node:23.3.0-alpine3.19 AS backend-builder
 
 WORKDIR /app
 
@@ -35,7 +35,7 @@ COPY server/ ./server/
 RUN npm run build:server
 
 # Stage 3: Production image
-FROM node:20.11.0-alpine3.19
+FROM node:23.3.0-alpine3.19
 
 WORKDIR /app
 
