@@ -108,7 +108,7 @@ jobs:
     steps:
       - name: Deploy via SSH
         if: ${{ secrets.PRODUCTION_HOST != '' && secrets.SSH_PRIVATE_KEY != '' }}
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.PRODUCTION_HOST }}
           username: ${{ secrets.PRODUCTION_USERNAME || 'deploy' }}
