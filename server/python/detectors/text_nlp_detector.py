@@ -151,8 +151,27 @@ class TextNLPDetector:
             },
         }
 
+# Module-level model cache to prevent redundant reloading
+_GLOBAL_AI_TOKENIZER = None
+_GLOBAL_AI_MODEL = None
+_GLOBAL_SENTIMENT_ANALYZER = None
+_GLOBAL_NER_PIPELINE = None
+_GLOBAL_NLP_LOADED = False
+
     def _load_nlp_models(self):
-        """Load NLP transformer models with explicit model definitions"""
+        """Load NLP transformer models with singleton caching"""
+        global _GLOBAL_AI_TOKENIZER, _GLOBAL_AI_MODEL, _GLOBAL_SENTIMENT_ANALYZER, _GLOBAL_NER_PIPELINE, _GLOBAL_NLP_LOADED
+        
+        # If already loaded in memory, reuse cached instances instantly
+        if _GLOBAL_NLP_LOADED and _GLOBAL_AI_MODEL is not None:
+            self.tokenizer = _GLOBAL_AI_TOKENIZER
+            self.model = _GLOBAL_AI_MODEL
+            self.sentiment_analyzer = _GLOBAL_SENTIMENT_ANALYZER
+            self.ner_pipeline = _GLOBAL_NER_PIPELINE
+            self.models_loaded = True
+            logger.info("✅ Text NLP detector reused cached transformer models")
+            return True
+
         if not TRANSFORMERS_AVAILABLE:
             logger.error("❌ Transformers not available - NLP detection disabled")
             self.models_loaded = False
@@ -168,6 +187,8 @@ class TextNLPDetector:
                 self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
                 self.model.eval()
                 self.models_loaded = True
+                _GLOBAL_AI_TOKENIZER = self.tokenizer
+                _GLOBAL_AI_MODEL = self.model
                 logger.info(f"✅ AI text detector loaded: {model_name}")
             except Exception as e:
                 logger.error(f"❌ Failed to load AI text detector '{model_name}': {e}")
@@ -183,6 +204,7 @@ class TextNLPDetector:
                         model=sent_model,
                         device=0 if self.device == "cuda" else -1
                     )
+                    _GLOBAL_SENTIMENT_ANALYZER = self.sentiment_analyzer
                     logger.info(f"✅ Sentiment analyzer loaded: {sent_model}")
                 except Exception as e:
                     logger.warning(f"⚠️ Sentiment analyzer not loaded: {e}")
@@ -198,20 +220,17 @@ class TextNLPDetector:
                         device=-1,
                         aggregation_strategy="simple",
                     )
+                    _GLOBAL_NER_PIPELINE = self.ner_pipeline
                     logger.info(f"✅ NER pipeline loaded: {ner_model}")
                 except Exception as e:
                     logger.warning(f"⚠️ NER pipeline not loaded: {e}")
                     self.ner_pipeline = None
 
+            _GLOBAL_NLP_LOADED = True
             return True
 
         except Exception as e:
             logger.error(f"❌ Failed to initialize NLP models: {e}")
-            self.models_loaded = False
-            return False
-
-        except Exception as e:
-            logger.error(f"❌ Failed to load NLP models: {e}")
             self.models_loaded = False
             return False
     

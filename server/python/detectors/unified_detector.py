@@ -38,53 +38,24 @@ class UnifiedDetector:
         self._initialize_detectors()
     
     def _initialize_detectors(self):
-        """Initialize all detectors"""
+        """Initialize all detectors via DetectorSingleton"""
         try:
             logger.info("Initializing unified detector system...")
             
-            # Initialize image detector with error handling
-            try:
-                self.image_detector = ImageDetector()
-                self.image_ok = self.image_detector.is_ready()
-                logger.info(f"Image detector initialized: {self.image_ok}")
-            except Exception as e:
-                logger.error(f"Failed to initialize image detector: {e}")
-                self.image_detector = None
-                self.image_ok = False
+            from services.detector_singleton import get_detector_singleton
+            singleton = get_detector_singleton()
+
+            self.image_detector = singleton.get_detector('image')
+            self.image_ok = self.image_detector is not None and getattr(self.image_detector, 'is_ready', lambda: True)()
             
-            # Initialize video detector (uses image detector) with error handling
-            try:
-                if self.image_detector:
-                    self.video_detector = VideoDetector(self.image_detector)
-                else:
-                    self.video_detector = VideoDetector()
-                self.video_ok = self.video_detector.is_ready()
-                logger.info(f"Video detector initialized: {self.video_ok}")
-            except Exception as e:
-                logger.error(f"Failed to initialize video detector: {e}")
-                self.video_detector = None
-                self.video_ok = False
-            
-            # Initialize audio detector with error handling
-            try:
-                self.audio_detector = AudioDetector()
-                self.audio_ok = self.audio_detector.is_ready()
-                logger.info(f"Audio detector initialized: {self.audio_ok}")
-            except Exception as e:
-                logger.error(f"Failed to initialize audio detector: {e}")
-                self.audio_detector = None
-                self.audio_ok = False
-            
-            # Initialize text detector with error handling
-            try:
-                from detectors.text_nlp_detector import TextNLPDetector
-                self.text_detector = TextNLPDetector()
-                self.text_ok = self.text_detector.is_ready()
-                logger.info(f"Text detector initialized: {self.text_ok}")
-            except Exception as e:
-                logger.error(f"Failed to initialize text detector: {e}")
-                self.text_detector = None
-                self.text_ok = False
+            self.video_detector = singleton.get_detector('video')
+            self.video_ok = self.video_detector is not None and getattr(self.video_detector, 'is_ready', lambda: True)()
+
+            self.audio_detector = singleton.get_detector('audio')
+            self.audio_ok = self.audio_detector is not None and getattr(self.audio_detector, 'is_ready', lambda: True)()
+
+            self.text_detector = singleton.get_detector('text')
+            self.text_ok = self.text_detector is not None and getattr(self.text_detector, 'is_ready', lambda: True)()
             
             # Check loaded state
             self.loaded = any([self.image_ok, self.video_ok, self.audio_ok, self.text_ok])

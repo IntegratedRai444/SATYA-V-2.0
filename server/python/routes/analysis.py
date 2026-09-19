@@ -85,49 +85,21 @@ audio_detector = None
 text_detector = None
 
 def initialize_detectors():
-    """Initialize ML detectors with fallback support for local/offline execution."""
+    """Initialize ML detectors with singleton support for instant startup."""
     global image_detector, video_detector, audio_detector, text_detector
     
     try:
         from services.detector_singleton import get_detector_singleton
         detector_singleton = get_detector_singleton()
-        logger.info("✅ Detector singleton ready")
+        
+        image_detector = detector_singleton.get_detector('image')
+        video_detector = detector_singleton.get_detector('video')
+        audio_detector = detector_singleton.get_detector('audio')
+        text_detector = detector_singleton.get_detector('text')
+        
+        logger.info("🚀 ML detectors initialized via DetectorSingleton")
     except Exception as e:
-        logger.warning(f"⚠️ Detector singleton warning: {e}")
-    
-    try:
-        # Import and initialize image detector
-        from detectors.image_detector import ImageDetector
-        image_detector = ImageDetector()
-        logger.info("✅ Image detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Image detector initialization warning: {e}")
-    
-    try:
-        # Import and initialize video detector
-        from detectors.video_detector import VideoDetector
-        video_detector = VideoDetector()
-        logger.info("✅ Video detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Video detector initialization warning: {e}")
-    
-    try:
-        # Import and initialize audio detector
-        from detectors.audio_detector import AudioDetector
-        audio_detector = AudioDetector()
-        logger.info("✅ Audio detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Audio detector initialization warning: {e}")
-    
-    try:
-        # Import and initialize text detector
-        from detectors.text_nlp_detector import TextNLPDetector
-        text_detector = TextNLPDetector()
-        logger.info("✅ Text detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Text detector initialization warning: {e}")
-    
-    logger.info("🚀 ML detectors initialized")
+        logger.error(f"⚠️ Detector singleton initialization warning: {e}")
 
 
 @router.post("/unified/image")
