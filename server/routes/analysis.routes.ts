@@ -167,8 +167,8 @@ async function executeDirectPythonAnalysis(
         type: file.mimetype,
         content: fileBuffer.toString('base64'),
       },
-      optimize_for_speed: true, // DEV mode optimization
-      max_resolution: isDevelopmentMode() ? 512 : undefined, // Limit resolution in DEV
+      optimize_for_speed: true,
+      max_resolution: undefined, // Preserve native resolution for forensic texture fidelity
       request_id: correlationId,
     };
 

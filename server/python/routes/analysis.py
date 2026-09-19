@@ -264,6 +264,13 @@ async def analyze_image_real(request: ImageAnalysisRequest):
                 error_code="REAL_ANALYSIS_FAILED",
                 details={"job_id": job_id, "request_id": request_id}
             )
+        finally:
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
 
 @router.post("/unified/video")
