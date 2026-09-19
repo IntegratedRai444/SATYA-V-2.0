@@ -22,11 +22,19 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 import logging
 import secrets
+from pathlib import Path
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
+# Ensure environment variables are loaded
+_base_dir = Path(__file__).resolve().parent.parent
+load_dotenv(_base_dir / ".env")
+load_dotenv(_base_dir.parent / ".env")
+load_dotenv(_base_dir.parent.parent / ".env")
+
 # Use a secure secret key for HMAC (loaded from environment or generated for session)
-_env_secret = os.environ.get('PROOF_SECRET', '')
+_env_secret = os.environ.get('PROOF_SECRET') or os.environ.get('SECRET_KEY') or os.environ.get('INTERNAL_API_KEY', '')
 if _env_secret:
     PROOF_SECRET = _env_secret.encode('utf-8')
 else:

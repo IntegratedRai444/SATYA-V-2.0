@@ -96,6 +96,54 @@ class DetectorSingleton:
         
         return detector
     
+    @property
+    def image_detector(self):
+        return self.get_detector('image')
+
+    @image_detector.setter
+    def image_detector(self, value):
+        if value is not None:
+            self._detectors['image'] = value
+
+    @property
+    def video_detector(self):
+        return self.get_detector('video')
+
+    @video_detector.setter
+    def video_detector(self, value):
+        if value is not None:
+            self._detectors['video'] = value
+
+    @property
+    def audio_detector(self):
+        return self.get_detector('audio')
+
+    @audio_detector.setter
+    def audio_detector(self, value):
+        if value is not None:
+            self._detectors['audio'] = value
+
+    @property
+    def text_detector(self):
+        return self.get_detector('text')
+
+    @text_detector.setter
+    def text_detector(self, value):
+        if value is not None:
+            self._detectors['text'] = value
+
+    async def initialize_image_detector(self, config=None):
+        return self.get_detector('image', config)
+
+    async def initialize_video_detector(self, config=None):
+        return self.get_detector('video', config)
+
+    async def initialize_audio_detector(self, config=None):
+        return self.get_detector('audio', config)
+
+    async def initialize_text_detector(self, config=None):
+        return self.get_detector('text', config)
+
     def _load_detector_lazy(self, detector_type: str, config: Optional[Dict[str, Any]] = None):
         """
         Load a detector on-demand

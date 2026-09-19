@@ -477,29 +477,24 @@ def validate_environment():
     
     # 3. Check ML models
     image_ok = True
-    audio_ok = True
-    text_ok = True
-    
+    # 3. Check ML models via DetectorSingleton
     try:
-        from detectors.image_detector import ImageDetector
-        image_detector = ImageDetector()
-        logger.info("✅ Image detector initialized")
+        from services.detector_singleton import get_detector_singleton
+        singleton = get_detector_singleton()
+        
+        image_detector = singleton.get_detector('image')
+        if image_detector:
+            logger.info("✅ Image detector initialized")
+            
+        audio_detector = singleton.get_detector('audio')
+        if audio_detector:
+            logger.info("✅ Audio detector initialized")
+            
+        text_detector = singleton.get_detector('text')
+        if text_detector:
+            logger.info("✅ Text detector initialized")
     except Exception as e:
-        logger.warning(f"⚠️ Image detector warning: {e}")
-    
-    try:
-        from detectors.audio_detector import AudioDetector
-        audio_detector = AudioDetector()
-        logger.info("✅ Audio detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Audio detector warning: {e}")
-    
-    try:
-        from detectors.text_nlp_detector import TextNLPDetector
-        text_detector = TextNLPDetector()
-        logger.info("✅ Text detector initialized")
-    except Exception as e:
-        logger.warning(f"⚠️ Text detector warning: {e}")
+        logger.warning(f"⚠️ Detector readiness note: {e}")
     
     logger.info("✅ STARTUP VALIDATION COMPLETE - SATYA AI READY - All ML models loaded and verified working")
     logger.info("✅ System ready for production - NO FAKE LOGS")
