@@ -39,23 +39,48 @@ const analyzeFile = async ({
   options?: AnalysisOptions;
 }): Promise<AnalysisResult> => {
   try {
-    let jobId: string;
+    let response: any;
     
     switch (type) {
       case 'image': {
-        jobId = await analysisService.analyzeImage(file, options);
+        response = await analysisService.analyzeImage(file, options);
         break;
       }
       case 'video': {
-        jobId = await analysisService.analyzeVideo(file, options);
+        response = await analysisService.analyzeVideo(file, options);
         break;
       }
       case 'audio': {
-        jobId = await analysisService.analyzeAudio(file, options);
+        response = await analysisService.analyzeAudio(file, options);
         break;
       }
       default:
         throw new Error(`Unsupported file type: ${type}`);
+    }
+
+    const directResult = response?.data?.result || response?.result;
+    const jobId = response?.data?.jobId || response?.jobId || (typeof response === 'string' ? response : undefined);
+
+    if (directResult) {
+      const details = directResult?.details || directResult?.data?.details || {};
+      const metrics = directResult?.metrics || directResult?.data?.metrics || {};
+      const isFake = details.isDeepfake ?? (directResult.prediction === 'FAKE' || directResult.prediction === 'likely_fake');
+      const confidence = metrics.confidence ?? directResult.confidence ?? 0.5;
+
+      return {
+        success: true,
+        async: false,
+        jobId,
+        result: {
+          isAuthentic: !isFake,
+          confidence: confidence,
+          details: details,
+          metrics: {
+            processingTime: metrics.processingTime || details.processing_time_seconds || 0,
+            modelVersion: metrics.modelVersion || '2.0.0-REAL-ML'
+          }
+        }
+      };
     }
 
     return {

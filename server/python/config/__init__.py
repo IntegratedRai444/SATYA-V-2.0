@@ -109,10 +109,6 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     TEST_DATABASE_URL: Optional[str] = None
 
-    # Redis
-    REDIS_URL: Optional[str] = None  # No default - must be set in .env
-    REDIS_PASSWORD: Optional[str] = None
-
     # Supabase
     SUPABASE_URL: Optional[str] = None
     SUPABASE_ANON_KEY: Optional[str] = None

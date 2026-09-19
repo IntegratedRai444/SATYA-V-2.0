@@ -7,12 +7,11 @@ import { setInterval } from 'timers';
 import webSocketManager from './services/websocket-manager';
 import { routes } from './routes';
 
-// import { createRequestLogger } from './config/logger';
 import healthRouter from './routes/health';
 import { reconcileStaleJobs, cleanupRunningJobs } from './startup/reconcileJobs';
 import globalErrorHandlers from './config/global-error-handlers';
 import { sanitizeInput } from './middleware/validation';
-import { logger } from './config/logger';
+import { logger, createRequestLogger } from './config/logger';
 import axios from 'axios';
 import { getSupabaseClient } from './lib/supabase';
 
@@ -211,13 +210,15 @@ app.use((req, res, next) => {
   next();
 });
 
-// Basic health endpoint
+// Basic health endpoints
 app.get('/health', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString()
   });
 });
+app.use('/api/health', healthRouter);
+app.use('/api/v2/health', healthRouter);
 
 // API routes are handled by the router
 app.use('/api/v2', routes);

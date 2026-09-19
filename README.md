@@ -110,7 +110,7 @@ SATYA AI is an advanced deepfake detection platform that leverages cutting-edge 
 - **Containerization**: Docker + Docker Compose
 - **Process Management**: PM2
 - **Monitoring**: Prometheus + Grafana
-- **Logging**: Winston + Sentry
+- **Logging**: Winston
 - **Load Testing**: K6, Artillery
 
 ## 🚀 Getting Started
@@ -120,7 +120,6 @@ SATYA AI is an advanced deepfake detection platform that leverages cutting-edge 
 - Node.js 18+ (LTS recommended)
 - Python 3.10+ (with pip)
 - PostgreSQL 14+ (with PostGIS extension)
-- Redis 6+ (for caching and real-time features)
 - Docker & Docker Compose (for containerized deployment)
 - Supabase account (for authentication and database)
 

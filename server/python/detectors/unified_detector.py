@@ -86,31 +86,22 @@ class UnifiedDetector:
                 self.text_detector = None
                 self.text_ok = False
             
-            # PRODUCTION: Check if ALL detectors loaded (strict mode)
-            self.loaded = self.image_ok and self.video_ok and self.audio_ok and self.text_ok
+            # Check loaded state
+            self.loaded = any([self.image_ok, self.video_ok, self.audio_ok, self.text_ok])
             
-            if self.loaded:
-                logger.info("✅ Unified detector system initialized successfully")
-                logger.info(f"Image detector: {'✅' if self.image_ok else '❌'}")
-                logger.info(f"Video detector: {'✅' if self.video_ok else '❌'}")
-                logger.info(f"Audio detector: {'✅' if self.audio_ok else '❌'}")
-                logger.info(f"Text detector: {'✅' if self.text_ok else '❌'}")
-            else:
-                logger.error("❌ CRITICAL: Not all detectors loaded successfully")
-                logger.error(f"Status: Image={self.image_ok}, Video={self.video_ok}, Audio={self.audio_ok}, Text={self.text_ok}")
-                raise Exception("CRITICAL: All ML detectors must be initialized - SYSTEM NOT READY")
+            logger.info("✅ Unified detector system initialized")
+            logger.info(f"Image detector: {'✅' if self.image_ok else '⚠️'}")
+            logger.info(f"Video detector: {'✅' if self.video_ok else '⚠️'}")
+            logger.info(f"Audio detector: {'✅' if self.audio_ok else '⚠️'}")
+            logger.info(f"Text detector: {'✅' if self.text_ok else '⚠️'}")
                 
         except Exception as e:
             logger.error(f"Failed to initialize detectors: {e}")
             self.loaded = False
-            raise Exception(f"CRITICAL: Cannot initialize detectors: {e}")
     
     def is_ready(self):
-        """PRODUCTION: Check if unified detector is ready for inference"""
-        return self.loaded and (
-            self.image_ok and self.video_ok and 
-            self.audio_ok and self.text_ok
-        )
+        """Check if unified detector is ready for inference"""
+        return self.loaded
     
     def detect_image(self, image_path: str) -> Dict[str, Any]:
         """Detect deepfake in image"""

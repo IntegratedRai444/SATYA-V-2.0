@@ -7,7 +7,7 @@
 
 import { Router, Request, Response } from 'express';
 import multer, { FileFilterCallback } from 'multer';
-import { insertTask, getTask } from '../lib/supabase';
+import { insertTask, getTask, updateTask, getSupabaseClient } from '../lib/supabase';
 import { pythonBridge } from '../services/python-http-bridge';
 import { randomUUID } from 'crypto';
 import { authenticateToken } from '../middleware/auth.middleware';
@@ -15,6 +15,7 @@ import { requestIdMiddleware } from '../middleware/request-id';
 import { analysisRateLimit } from '../middleware/rate-limiter';
 import { logger } from '../config/logger';
 import { getExecutionConfig, isDevelopmentMode, isProductionMode } from '../config/execution-mode';
+import { AuthenticatedRequest } from '../types/auth';
 
 // Type definitions
 type AnalysisModality = 'image' | 'video' | 'audio' | 'text';
@@ -124,16 +125,39 @@ const createSuccessResponse = (data: any, message: string, requestId: string) =>
 async function executeDirectPythonAnalysis(
   type: AnalysisModality,
   file: FileWithBuffer,
-  correlationId: string
+  correlationId: string,
+  userId?: string
 ): Promise<any> {
   const startTime = Date.now();
+  let taskId: string | null = null;
   
   try {
-    logger.info(`🚀 DEV MODE: Direct Python execution for ${type}`, {
+    logger.info(`🚀 Direct Python execution for ${type}`, {
       requestId: correlationId,
       fileName: file.originalname,
       fileSize: file.size,
+      userId,
     });
+
+    if (userId) {
+      try {
+        const task = await insertTask(userId, {
+          type: 'analysis',
+          modality: type,
+          file_name: file.originalname,
+          file_type: file.mimetype,
+          file_size: file.size,
+          metadata: {
+            originalName: file.originalname,
+            requestId: correlationId,
+            executionMode: isDevelopmentMode() ? 'development' : 'production'
+          }
+        });
+        taskId = task?.id || null;
+      } catch (dbErr) {
+        logger.warn('Failed to pre-insert task for history in direct mode:', dbErr);
+      }
+    }
 
     // Prepare optimized request for DEV mode
     const fileBuffer = fs.readFileSync(file.path);
@@ -149,23 +173,53 @@ async function executeDirectPythonAnalysis(
     };
 
     // Call Python service directly
-    const pythonResponse = await pythonBridge.post(`/api/v2/analysis/unified/${type}`, pythonRequest);
+    const pythonResponse = await pythonBridge.post<Record<string, any>>(`/api/v2/analysis/unified/${type}`, pythonRequest);
     
     // Cleanup temp file
     fs.promises.unlink(file.path).catch(() => {});
+
+    if (taskId) {
+      try {
+        await updateTask(taskId, {
+          status: 'processing'
+        });
+        await updateTask(taskId, {
+          status: 'completed',
+          result: pythonResponse,
+          detection_details: pythonResponse?.details || null
+        });
+      } catch (dbErr) {
+        logger.warn('Failed to update task result for history in direct mode:', dbErr);
+      }
+    }
     
     const executionTime = Date.now() - startTime;
-    logger.info(`✅ DEV MODE: Python execution completed in ${executionTime}ms`, {
+    logger.info(`✅ Direct Python execution completed in ${executionTime}ms`, {
       requestId: correlationId,
       executionTime,
+      taskId,
     });
 
-    return pythonResponse;
+    return {
+      ...(pythonResponse || {}),
+      jobId: taskId || pythonResponse?.jobId
+    };
   } catch (error) {
+    if (taskId) {
+      try {
+        await updateTask(taskId, {
+          status: 'failed',
+          error: (error as Error).message
+        });
+      } catch (dbErr) {
+        logger.warn('Failed to mark task as failed in database:', dbErr);
+      }
+    }
     const executionTime = Date.now() - startTime;
-    logger.error(`❌ DEV MODE: Python execution failed after ${executionTime}ms`, {
+    logger.error(`❌ Direct Python execution failed after ${executionTime}ms`, {
       requestId: correlationId,
       error: (error as Error).message,
+      details: (error as any)?.details,
       executionTime,
     });
     throw error;
@@ -238,20 +292,56 @@ router.post('/text', authenticateToken, async (req: Request, res: Response) => {
       );
     }
 
+    let taskId: string | null = null;
+    if (userId) {
+      try {
+        const task = await insertTask(userId, {
+          type: 'analysis',
+          modality: 'text',
+          file_name: text.length > 40 ? text.slice(0, 40) + '...' : text,
+          file_type: 'text/plain',
+          file_size: Buffer.byteLength(text, 'utf8'),
+          metadata: {
+            requestId: correlationId,
+            textSnippet: text.slice(0, 100)
+          }
+        });
+        taskId = task?.id || null;
+      } catch (dbErr) {
+        logger.warn('Failed to pre-insert text task for history:', dbErr);
+      }
+    }
+
     const pythonRequest = {
       text,
       request_id: correlationId,
       user_id: userId,
     };
 
-    const pythonResponse = await pythonBridge.post('/api/v2/analysis/unified/text', pythonRequest);
+    const pythonResponse = await pythonBridge.post<Record<string, any>>('/api/v2/analysis/unified/text', pythonRequest);
+
+    if (taskId) {
+      try {
+        await updateTask(taskId, {
+          status: 'processing'
+        });
+        await updateTask(taskId, {
+          status: 'completed',
+          result: pythonResponse,
+          detection_details: pythonResponse?.details || null
+        });
+      } catch (dbErr) {
+        logger.warn('Failed to update text task result in database:', dbErr);
+      }
+    }
 
     return res.status(200).json(
       createSuccessResponse(
         {
           status: 'completed',
           result: pythonResponse,
-          executionMode: 'development',
+          jobId: taskId,
+          executionMode: isDevelopmentMode() ? 'development' : 'production',
         },
         'Text analysis completed successfully',
         correlationId
@@ -316,10 +406,11 @@ const handleAnalysis = async (req: Request, res: Response) => {
 
     if (isDevelopmentMode()) {
       try {
-        const result = await executeDirectPythonAnalysis(type, file, correlationId);
+        const result = await executeDirectPythonAnalysis(type, file, correlationId, userId);
         return res.status(200).json(createSuccessResponse({
           status: 'completed',
           result,
+          jobId: result?.jobId,
           executionMode: 'development',
           processingTime: Date.now(),
         }, 'Analysis completed successfully', correlationId));
@@ -443,10 +534,11 @@ router.post('/jobs/:id/cancel', authenticateToken, async (req: AuthenticatedRequ
       );
     }
 
-    const { error: updateError } = await supabaseAdmin
+    const supabase = getSupabaseClient();
+    const { error: updateError } = await supabase
       .from('tasks')
       .update({
-        result: { ...task.result, status: 'cancelled' },
+        result: { ...(task.result || {}), status: 'cancelled' },
         updated_at: new Date().toISOString(),
       })
       .eq('id', jobId)

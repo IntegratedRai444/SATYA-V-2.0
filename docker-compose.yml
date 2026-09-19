@@ -12,8 +12,12 @@ services:
       - NODE_ENV=production
       - PORT=5001
       - PYTHON_PORT=8000
-      - PYTHON_URL=http://satyaai-app:8000
-      - DATABASE_URL=/app/database/db.sqlite
+      - PYTHON_API_URL=http://python-service:8000
+      - PYTHON_URL=http://python-service:8000
+      - DATABASE_URL=${DATABASE_URL}
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - JWT_SECRET=${JWT_SECRET:-change-this-secret-in-production}
       - SESSION_SECRET=${SESSION_SECRET:-change-this-secret-in-production}
       - MAX_FILE_SIZE=100MB

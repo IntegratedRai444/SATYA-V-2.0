@@ -11,7 +11,8 @@ import {
   Grid,
   TrendingUp,
   Clock,
-  Zap
+  Zap,
+  Bot
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useMediaQuery } from '@/hooks/use-media-query';
@@ -156,6 +157,28 @@ const Sidebar = ({ isExpanded, onToggle }: SidebarProps) => {
               >
                 <FileText className="w-5 h-5" />
                 <span className="text-[15px] font-medium">Text Analysis</span>
+              </Link>
+
+              {/* AI Assistant - Satya Sentinel */}
+              <Link
+                to="/assistant"
+                className={clsx(
+                  "w-full flex items-center gap-4 px-4 py-3.5 rounded-lg transition-all duration-150",
+                  "focus:outline-none focus:ring-2 focus:ring-[#00a8ff] focus:ring-offset-2 focus:ring-offset-[#0f1419]",
+                  isActive('/assistant') || isActive('/ai-assistant')
+                    ? "bg-[#00a8ff]/10 text-[#00a8ff] border-l-3 border-[#00a8ff]"
+                    : "text-gray-400 hover:bg-[#1a2a3a] hover:text-white"
+                )}
+                aria-current={isActive('/assistant') ? 'page' : undefined}
+                aria-label="AI Assistant - Satya Sentinel"
+              >
+                <Bot className="w-5 h-5" />
+                <div className="flex items-center justify-between flex-1">
+                  <span className="text-[15px] font-medium">AI Assistant</span>
+                  <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    Live
+                  </span>
+                </div>
               </Link>
 
               {/* Batch Analysis - DISABLED */}

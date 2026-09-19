@@ -308,8 +308,11 @@ class VideoDetector:
             
             final_result = {
                 'prediction': aggregated_result['prediction'],
+                'label': aggregated_result['prediction'],
                 'confidence': aggregated_result['confidence'],
                 'source': aggregated_result['source'],
+                'frames_analyzed': len(frame_results),
+                'explanation': f"Video frame-by-frame deepfake analysis completed ({aggregated_result['prediction']}) across {len(frame_results)} frames",
                 'details': aggregated_result['details'],
                 'processing_time': processing_time,
                 'timestamp': datetime.utcnow().isoformat(),

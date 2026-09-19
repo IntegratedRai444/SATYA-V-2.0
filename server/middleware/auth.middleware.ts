@@ -1,5 +1,5 @@
 import { Request as ExpressRequest, Response, NextFunction } from 'express';
-import { getSupabaseClient } from '../lib/supabase';
+import { getSupabaseClient, ensureUserExists } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
 import slowDown from 'express-slow-down';
@@ -82,6 +82,12 @@ export const validateSupabaseToken = async (token: string): Promise<Authenticate
       return null;
     }
     
+    ensureUserExists(
+      user.id,
+      user.email,
+      (user.user_metadata?.full_name || user.user_metadata?.name) as string | undefined
+    ).catch(() => {});
+
     return convertToAuthenticatedUser(user);
   } catch (error) {
     logger.error('Supabase token validation error:', error);

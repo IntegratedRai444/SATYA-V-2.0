@@ -170,10 +170,28 @@ async function logEnhancedAuditEntry(
     });
     
     const supabase = getSupabaseClient();
-    // Insert audit log into database
+    // Insert audit log into database matching schema.sql definition
     const { error } = await supabase
       .from('audit_logs')
-      .insert(auditEntry);
+      .insert({
+        id: auditEntry.id,
+        user_id: auditEntry.userId || null,
+        action: auditEntry.action,
+        resource_type: auditEntry.resource || 'API',
+        ip_address: auditEntry.ip,
+        user_agent: auditEntry.userAgent,
+        details: {
+          method: auditEntry.method,
+          url: auditEntry.url,
+          statusCode: auditEntry.statusCode,
+          riskLevel: auditEntry.riskLevel,
+          responseTime: auditEntry.responseTime,
+          requestData: auditEntry.requestData,
+          responseData: auditEntry.responseData,
+          metadata: auditEntry.metadata
+        },
+        created_at: auditEntry.timestamp
+      });
     
     if (error) {
       logger.error('Failed to log audit entry:', error);

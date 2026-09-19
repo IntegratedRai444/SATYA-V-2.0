@@ -6,12 +6,16 @@ import { Zap, MessageCircle } from 'lucide-react';
 const AIAssistant: React.FC = () => {
   const location = useLocation();
   
-  // Initialize state from navigation state
-  const initialQuickPrompt = location.state && (location.state as { quickPrompt?: string }).quickPrompt 
-    ? (location.state as { quickPrompt?: string }).quickPrompt 
-    : null;
-  
-  const [initialPrompt] = useState<string | null>(initialQuickPrompt || null);
+  // Dynamic prompt from navigation state
+  const quickPrompt = (location.state as { quickPrompt?: string } | null)?.quickPrompt || null;
+  const [initialPrompt, setInitialPrompt] = useState<string | null>(quickPrompt);
+
+  // Sync if location state changes
+  React.useEffect(() => {
+    if (quickPrompt) {
+      setInitialPrompt(quickPrompt);
+    }
+  }, [quickPrompt]);
 
   return (
     <div className="flex flex-col h-full bg-[#0a0a0a]">

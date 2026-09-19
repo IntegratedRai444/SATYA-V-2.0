@@ -19,9 +19,8 @@ class PerformanceMonitor {
       const startTime = performance.now();
       
       // Override res.end to capture response time
-      const self = this;
       const originalEnd = res.end;
-      res.end = function(this: any, ...args: any[]): Response<any, Record<string, any>> {
+      res.end = (...args: any[]): Response<any, Record<string, any>> => {
         const endTime = performance.now();
         const responseTime = endTime - startTime;
         
@@ -35,18 +34,18 @@ class PerformanceMonitor {
         };
         
         // Add to metrics array
-        if (self.metrics.length >= self.maxMetrics) {
-          self.metrics.shift(); // Remove oldest metric
+        if (this.metrics.length >= this.maxMetrics) {
+          this.metrics.shift(); // Remove oldest metric
         }
-        self.metrics.push(metric);
+        this.metrics.push(metric);
         
         // Log slow requests
-        if (responseTime > self.slowRequestThreshold) {
+        if (responseTime > this.slowRequestThreshold) {
           console.warn(`🐌 Slow request: ${req.method} ${req.url} - ${responseTime.toFixed(2)}ms`);
         }
         
         // Call original end
-        return originalEnd.apply(this || res, args as any);
+        return originalEnd.apply(res, args as any);
       };
       
       next();

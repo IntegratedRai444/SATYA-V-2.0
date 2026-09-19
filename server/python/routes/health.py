@@ -80,7 +80,7 @@ async def detailed_health_check(request: Request):
         cache_manager = get_cache_manager()
         services['cache'] = {
             'status': 'available',
-            'type': 'redis' if cache_manager.redis_client else 'memory'
+            'type': 'memory'
         }
     except Exception as e:
         services['cache'] = {

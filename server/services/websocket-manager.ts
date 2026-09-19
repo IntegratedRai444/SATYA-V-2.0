@@ -259,8 +259,8 @@ export class WebSocketManager {
 
     logger.debug(`Message from ${ws.id}:`, logMessage);
 
-    // Require authentication for all non-auth messages
-    if (!ws.authenticated && message.type !== 'auth') {
+    // Require authentication for all non-auth and non-ping messages
+    if (!ws.authenticated && message.type !== 'auth' && message.type !== 'ping') {
       this.sendError(ws, 'Authentication required. Send an auth message first.');
       return;
     }

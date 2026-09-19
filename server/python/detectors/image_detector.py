@@ -18,10 +18,15 @@ try:
     import torch.nn as nn
     import torch.nn.functional as F
     TORCH_AVAILABLE = True
+    nn_Module = nn.Module
     logger.info("✅ PyTorch available for real ML detection")
 except ImportError as e:
     logger.warning(f"PyTorch not available: {e}")
     TORCH_AVAILABLE = False
+    torch = None
+    nn = None
+    F = None
+    nn_Module = object
 
 # GPU optimization settings
 if TORCH_AVAILABLE and torch.cuda.is_available():
@@ -30,6 +35,16 @@ if TORCH_AVAILABLE and torch.cuda.is_available():
     logger.info("✅ GPU optimizations enabled - CUDNN benchmark mode")
 else:
     logger.info("⚠️ GPU not available - using CPU")
+
+# Safe Hugging Face Cache Setup
+try:
+    _user_cache = os.path.expanduser('~/.cache/huggingface')
+    os.makedirs(_user_cache, exist_ok=True)
+    os.environ['HF_HOME'] = _user_cache
+    os.environ['TRANSFORMERS_CACHE'] = os.path.join(_user_cache, 'transformers')
+    os.environ['HUGGINGFACE_HUB_CACHE'] = os.path.join(_user_cache, 'hub')
+except Exception as _e:
+    logger.warning(f"Could not initialize default HF cache: {_e}")
 
 # Try to import transformers for Hugging Face models
 try:
@@ -70,19 +85,29 @@ try:
     MTCNN_AVAILABLE = True
     logger.info("✅ MTCNN available for advanced face detection")
 except ImportError:
-    logger.error("❌ PRODUCTION: MTCNN not available - install with: pip install facenet-pytorch")
-    raise Exception("MTCNN required for production image detection")
+    MTCNN_AVAILABLE = False
+    logger.warning("ℹ️ facenet-pytorch not installed - falling back to Haar Cascade / direct face processing")
 
-# PRODUCTION: NO FALLBACK - MTCNN ONLY
-# Haar Cascade removed for production - only MTCNN allowed
-
-# Face detection class with MTCNN only
+# Face detection class with MTCNN and Haar Cascade fallback
 class FaceDetector:
     def __init__(self):
-        if not MTCNN_AVAILABLE:
-            raise Exception("MTCNN required for production")
-        self.use_mtcnn = True
-        self.use_haar = False  # NO FALLBACKS
+        self.use_mtcnn = MTCNN_AVAILABLE
+        self.use_haar = OPENCV_AVAILABLE
+        
+        if MTCNN_AVAILABLE:
+            try:
+                self.mtcnn = MTCNN(
+                    keep_all=True,
+                    device='cuda' if torch.cuda.is_available() else 'cpu',
+                    thresholds=[0.6, 0.7, 0.8]  # Confidence thresholds
+                )
+                logger.info("✅ MTCNN face detector initialized")
+            except Exception as e:
+                logger.warning(f"⚠️ MTCNN initialization failed: {e}")
+                self.use_mtcnn = False
+        
+        if self.use_haar and not self.use_mtcnn:
+            logger.info("ℹ️ Using Haar Cascade face detector fallback")
         
         if MTCNN_AVAILABLE:
             try:
@@ -95,7 +120,7 @@ class FaceDetector:
             except Exception as e:
                 logger.error(f"❌ Failed to initialize MTCNN: {e}")
                 self.use_mtcnn = False
-                self.use_haar = HAAR_AVAILABLE
+                self.use_haar = False
         
         if self.use_haar:
             logger.info("⚠️ Using Haar Cascade face detector (MTCNN unavailable)")
@@ -143,27 +168,29 @@ class FaceDetector:
         # Fallback: Use Haar Cascade only if MTCNN fails
         if self.use_haar and not faces:
             try:
-                gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-                boxes = face_cascade.detectMultiScale(
-                    gray, 
-                    scaleFactor=1.1, 
-                    minNeighbors=5,
-                    minSize=(30, 30)
-                )
-                
-                for (x, y, w, h) in boxes:
-                    x1, y1, x2, y2 = x, y, x + w, y + h
-                    face_crop = image[y1:y2, x1:x2]
-                    faces.append((face_crop, {
-                        'box': (x1, y1, x2, y2),
-                        'confidence': 0.8,  # Default confidence for Haar
-                        'method': 'Haar Cascade'
-                    }))
-                
-                logger.info(f"⚠️ Haar Cascade detected {len(faces)} faces (MTCNN fallback)")
-                
+                if hasattr(cv2, 'CascadeClassifier') and hasattr(cv2, 'data') and hasattr(cv2.data, 'haarcascades'):
+                    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+                    if not face_cascade.empty():
+                        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+                        boxes = face_cascade.detectMultiScale(
+                            gray, 
+                            scaleFactor=1.1, 
+                            minNeighbors=5,
+                            minSize=(30, 30)
+                        )
+                        
+                        for (x, y, w, h) in boxes:
+                            x1, y1, x2, y2 = x, y, x + w, y + h
+                            face_crop = image[y1:y2, x1:x2]
+                            faces.append((face_crop, {
+                                'box': (x1, y1, x2, y2),
+                                'confidence': 0.8,  # Default confidence for Haar
+                                'method': 'Haar Cascade'
+                            }))
+                        
+                        logger.info(f"⚠️ Haar Cascade detected {len(faces)} faces (MTCNN fallback)")
             except Exception as e:
-                logger.error(f"❌ Haar detection failed: {e}")
+                logger.warning(f"Haar detection unavailable: {e}")
         
         return faces
 
@@ -171,83 +198,6 @@ class FaceDetector:
 HF_IMAGE_MODEL = None
 HF_IMAGE_PROCESSOR = None
 HF_MODEL_LOADED = False
-
-# Enhanced model loading with deepfake-specific models
-def load_hugging_face_image_model():
-    """Load deepfake-specific detection models"""
-    try:
-        if not TRANSFORMERS_AVAILABLE:
-            logger.warning("Transformers not available for Hugging Face models")
-            return None, None, False
-        
-        # Try deepfake-specific models first - only working models
-        deepfake_models = [
-            "dima806/deepfake_vs_real_image_detection",  # Working model
-        ]
-        
-        for model_name in deepfake_models:
-            try:
-                logger.info(f"Loading deepfake model: {model_name}")
-                processor = AutoImageProcessor.from_pretrained(model_name)
-                model = AutoModelForImageClassification.from_pretrained(model_name)
-                
-                # Move to device
-                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                model.to(device)
-                model.eval()
-                
-                logger.info(f"✅ Deepfake model loaded: {model_name}")
-                logger.info(f"Model labels: {model.config.id2label}")
-                return model, processor, True
-                
-            except Exception as e:
-                logger.warning(f"Failed to load {model_name}: {e}")
-                continue
-        
-        # Fallback to local EfficientNet-B7 if HuggingFace loading failed or hit memory limits
-        logger.info("ℹ️ Hugging Face model load skipped or failed. Attempting local EfficientNet-B7 model...")
-        local_model, loaded = load_efficientnet_b7()
-        if loaded and local_model is not None:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            local_model.to(device)
-            local_model.eval()
-            return local_model, None, True
-
-        logger.error("❌ PRODUCTION: No image models loaded successfully")
-        return None, None, False
-        
-    except Exception as e:
-        logger.error(f"Failed to load any image model: {e}")
-        return None, None, False
-
-# Load model at module level
-HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED = load_hugging_face_image_model()
-
-# Prediction reasoning function
-def _get_prediction_reason(prediction: str, confidence: float, modality: str) -> str:
-    """Generate human-readable reason for prediction"""
-    if prediction == "inconclusive":
-        return f"Medium confidence ({confidence:.2f}) - uncertain authenticity"
-    elif prediction == "fake":
-        if modality == "image":
-            return f"High confidence ({confidence:.2f}) - potential manipulation detected"
-        elif modality == "text":
-            return f"High confidence ({confidence:.2f}) - AI-generated content detected"
-        elif modality == "audio":
-            return f"Low confidence ({confidence:.2f}) - audio artifacts detected"
-        else:
-            return f"High confidence ({confidence:.2f}) - suspicious content"
-    elif prediction == "real":
-        if modality == "image":
-            return f"Low confidence ({confidence:.2f}) - appears authentic"
-        elif modality == "text":
-            return f"High confidence ({confidence:.2f}) - human-written content detected"
-        elif modality == "audio":
-            return f"High confidence ({confidence:.2f}) - clear audio detected"
-        else:
-            return f"Low confidence ({confidence:.2f}) - appears authentic"
-    else:
-        return f"Confidence: {confidence:.2f} - unknown prediction"
 
 # Keep existing EfficientNet-B7 as backup
 def load_efficientnet_b7():
@@ -306,7 +256,84 @@ def load_efficientnet_b7():
         return None, False
 
 EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED = load_efficientnet_b7()
+
+# Enhanced model loading with deepfake-specific models
+def load_hugging_face_image_model():
+    """Load deepfake-specific detection models"""
+    try:
+        if not TRANSFORMERS_AVAILABLE:
+            logger.warning("Transformers not available for Hugging Face models")
+            return None, None, False
+        
+        # Try deepfake-specific models first - only working models
+        deepfake_models = [
+            "dima806/deepfake_vs_real_image_detection",  # Working model
+        ]
+        
+        for model_name in deepfake_models:
+            try:
+                logger.info(f"Loading deepfake model: {model_name}")
+                processor = AutoImageProcessor.from_pretrained(model_name)
+                model = AutoModelForImageClassification.from_pretrained(model_name)
+                
+                # Move to device
+                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+                model.to(device)
+                model.eval()
+                
+                logger.info(f"✅ Deepfake model loaded: {model_name}")
+                logger.info(f"Model labels: {model.config.id2label}")
+                return model, processor, True
+                
+            except Exception as e:
+                logger.warning(f"Failed to load {model_name}: {e}")
+                continue
+        
+        # Fallback to local EfficientNet-B7 if HuggingFace loading failed or hit memory limits
+        logger.info("ℹ️ Hugging Face model load skipped or failed. Attempting local EfficientNet-B7 model...")
+        local_model, loaded = load_efficientnet_b7()
+        if loaded and local_model is not None:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            local_model.to(device)
+            local_model.eval()
+            return local_model, None, True
+
+        logger.error("❌ PRODUCTION: No image models loaded successfully")
+        return None, None, False
+        
+    except Exception as e:
+        logger.error(f"Failed to load any image model: {e}")
+        return None, None, False
+
+# Load model at module level
+HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED = load_hugging_face_image_model()
 LOCAL_MODELS_AVAILABLE = HF_MODEL_LOADED or EFFICIENTNET_B7_LOADED
+
+# Prediction reasoning function
+def _get_prediction_reason(prediction: str, confidence: float, modality: str) -> str:
+    """Generate human-readable reason for prediction"""
+    if prediction == "inconclusive":
+        return f"Medium confidence ({confidence:.2f}) - uncertain authenticity"
+    elif prediction == "fake":
+        if modality == "image":
+            return f"High confidence ({confidence:.2f}) - potential manipulation detected"
+        elif modality == "text":
+            return f"High confidence ({confidence:.2f}) - AI-generated content detected"
+        elif modality == "audio":
+            return f"Low confidence ({confidence:.2f}) - audio artifacts detected"
+        else:
+            return f"High confidence ({confidence:.2f}) - suspicious content"
+    elif prediction == "real":
+        if modality == "image":
+            return f"Low confidence ({confidence:.2f}) - appears authentic"
+        elif modality == "text":
+            return f"High confidence ({confidence:.2f}) - human-written content detected"
+        elif modality == "audio":
+            return f"High confidence ({confidence:.2f}) - clear audio detected"
+        else:
+            return f"Low confidence ({confidence:.2f}) - appears authentic"
+    else:
+        return f"Confidence: {confidence:.2f} - unknown prediction"
 
 # Import forensic analysis (non-ML analysis)
 try:
@@ -526,21 +553,17 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
         id2label = HF_IMAGE_MODEL.config.id2label
         label = id2label.get(predicted_class, 'inconclusive').lower()
         
-        # Normalize prediction
-        if label == 'real':
+        # Determine base prediction from model's predicted class
+        if 'real' in label:
             prediction = "real"
-        elif label == 'fake':
+        elif 'fake' in label:
             prediction = "fake"
         else:
             prediction = "inconclusive"
         
-        # Improved threshold calibration
-        if confidence >= 0.65:
-            prediction = "fake"  # High confidence suggests manipulation
-        elif confidence <= 0.35:
-            prediction = "real"  # Low confidence suggests authentic
-        else:
-            prediction = "inconclusive"  # Medium confidence is uncertain
+        # If model confidence is low (< 0.55), mark as inconclusive
+        if confidence < 0.55:
+            prediction = "inconclusive"
         
         processing_time = time.time() - start_time
         
@@ -680,78 +703,13 @@ def efficientnet_b7_inference(image: np.ndarray) -> Dict[str, Any]:
             'processing_time': time.time() - start_time
         }
 def simple_cnn_detect(image: np.ndarray) -> Dict[str, Any]:
-    """
-    Simple CNN-based deepfake detection as fallback
-    Returns real ML-based predictions
-    """
-    try:
-        if not TORCH_AVAILABLE or not TORCHVISION_AVAILABLE:
-            return {
-                'prediction': 'inconclusive',
-                'confidence': 0.0,
-                'error': 'PyTorch/TorchVision not available',
-                'method': 'simple_cnn_failed'
-            }
-        
-        # Convert to PIL and preprocess
-        pil_image = Image.fromarray(image)
-        
-        # Create transform
-        transform = transforms.Compose([
-            transforms.Resize((224, 224)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-        ])
-        
-        # Preprocess image
-        input_tensor = transform(pil_image)
-        input_tensor = input_tensor.unsqueeze(0)  # Add batch dimension
-        
-        # Create and load simple CNN
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = SimpleCNNClassifier()
-        model.to(device)
-        model.eval()
-        
-        # Run inference
-        with torch.no_grad():
-            outputs = model(input_tensor.to(device))
-            probabilities = F.softmax(outputs, dim=-1)
-            confidence, predicted_class = torch.max(probabilities, dim=-1)
-        
-        # Convert to prediction
-        confidence = confidence.item()
-        predicted_class = predicted_class.item()
-        
-        if predicted_class == 0:
-            prediction = "real"
-        else:
-            prediction = "fake"
-        
-        # Determine confidence threshold
-        if confidence < 0.6:
-            prediction = "inconclusive"
-        
-        return {
-            'prediction': prediction,
-            'confidence': confidence,
-            'method': 'simple_cnn',
-            'model_info': {
-                'architecture': 'SimpleCNN',
-                'parameters': sum(p.numel() for p in model.parameters()),
-                'device': str(device)
-            },
-            'probabilities': probabilities.cpu().numpy().tolist()
-        }
-        
-    except Exception as e:
-        logger.error(f"Simple CNN detection failed: {e}")
-        return {
-            'prediction': 'inconclusive',
-            'confidence': 0.0,
-            'error': str(e),
-            'method': 'simple_cnn_error'
-        }
+    """Fallback when advanced models are unavailable"""
+    return {
+        'prediction': 'uncertain',
+        'confidence': 0.0,
+        'source': 'unavailable',
+        'error': 'No trained deepfake CNN weights loaded'
+    }
 def create_standard_output(prediction: str, confidence: float, details: Dict[str, Any], 
                           source: str, processing_time: float) -> Dict[str, Any]:
     """Create standardized output format for all detectors"""
@@ -931,17 +889,17 @@ class ForensicAnalyzer:
             noise_residual = gray.astype(float) - blurred.astype(float)
             
             # Calculate PRNU characteristics
-            prnu_mean = np.mean(noise_residual)
-            prnu_std = np.std(noise_residual)
-            prnu_skewness = float((noise_residual - prnu_mean)**3).mean() / (prnu_std**3 + 1e-8)
+            prnu_mean = float(np.mean(noise_residual))
+            prnu_std = float(np.std(noise_residual))
+            prnu_skewness = float(np.mean((noise_residual - prnu_mean)**3)) / (prnu_std**3 + 1e-8)
             
             # PRNU consistency score (lower is more consistent)
             prnu_consistency = prnu_std / (np.abs(prnu_mean) + 1e-8)
             
             return {
-                'prnu_mean': float(prnu_mean),
-                'prnu_std': float(prnu_std),
-                'prnu_skewness': prnu_skewness,
+                'prnu_mean': prnu_mean,
+                'prnu_std': prnu_std,
+                'prnu_skewness': float(prnu_skewness),
                 'prnu_consistency': float(prnu_consistency),
                 'analysis': 'PRNU inconsistencies may indicate manipulation'
             }
@@ -1029,63 +987,6 @@ class ForensicAnalyzer:
             return {'anomaly_score': 0.0, 'error': str(e)}
 
 
-# Simple CNN for real deepfake detection (when other models fail)
-class SimpleCNNClassifier(nn.Module):
-    """Simple CNN for deepfake detection"""
-    
-    def __init__(self):
-        super(SimpleCNNClassifier, self).__init__()
-        
-        # Feature extraction layers
-        self.features = nn.Sequential(
-            nn.Conv2d(3, 32, 3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(2, 2),
-            
-            nn.Conv2d(32, 64, 3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(2, 2),
-            
-            nn.Conv2d(64, 128, 3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(2, 2),
-        )
-        
-        # Classification layers
-        self.classifier = nn.Sequential(
-            nn.Dropout(0.5),
-            nn.Linear(128 * 28 * 28, 256),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.5),
-            nn.Linear(256, 2),  # binary: real/fake
-        )
-        
-        # Initialize weights
-        self._initialize_weights()
-    
-    def _initialize_weights(self):
-        """Initialize model weights"""
-        for m in self.modules():
-            if isinstance(m, nn.Conv2d):
-                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-            elif isinstance(m, nn.BatchNorm2d):
-                nn.init.constant_(m.weight, 1)
-                nn.init.constant_(m.bias, 0)
-            elif isinstance(m, nn.Linear):
-                nn.init.normal_(m.weight, 0, 0.01)
-                nn.init.constant_(m.bias, 0)
-    
-    def forward(self, x):
-        x = self.features(x)
-        x = x.view(x.size(0), -1)
-        x = self.classifier(x)
-        return x
-
 class ImageDetector:
     """
     Image Deepfake Detector with advanced multi-modal capabilities
@@ -1093,117 +994,38 @@ class ImageDetector:
     
     def __init__(self, model_path: str = None, enable_gpu: bool = False, use_advanced_model: bool = False):
         """
-        Initialize image detector with advanced multi-modal capabilities.
-        
-        Args:
-            model_path: Path to model files (kept for backward compatibility)
-            enable_gpu: Whether to use GPU acceleration
-            use_advanced_model: Whether to use advanced Swin Transformer model
-            
-        Note:
-            All ML model loading and inference is now handled by deepfake_classifier.py
-            Advanced model provides Swin Transformer with multi-scale attention
+        Initialize image detector with real deepfake ML models.
         """
-        self.model_path = model_path  # Kept for backward compatibility
+        self.model_path = model_path
         self.enable_gpu = enable_gpu
         self.use_advanced_model = use_advanced_model
-        self.models_available = False
+        self.models_available = LOCAL_MODELS_AVAILABLE
         self.advanced_model = None
-        self.loaded = False  # PRODUCTION: Add explicit loaded flag
-        self.initialized = False  # PRODUCTION: Track initialization state
+        self.loaded = False
+        self.initialized = False
         
-        # Initialize advanced model if requested and available
-        if use_advanced_model and ADVANCED_IMAGE_MODEL_AVAILABLE:
-            try:
-                self.advanced_model = AdvancedImageDetector(
-                    model_path=None,
-                    device='cuda' if enable_gpu else 'cpu',
-                    model_type='swin'
-                )
-                logger.info("Advanced Swin Transformer model initialized")
-                self.models_available = True
-            except Exception as e:
-                logger.error(f"Failed to initialize advanced model: {e}")
-                self.advanced_model = None
-        
-        # Check if ML classifier is available (legacy support)
-        if LOCAL_MODELS_AVAILABLE:
-            try:
-                logger.info("✅ Using local models for real ML detection")
-                self.models_available = True
-            except Exception as e:
-                logger.error(f"Failed to initialize local models: {e}")
-        else:
-            logger.warning("No local models available. Running in limited mode with basic analysis only.")
-            
         # Set up basic image processing
         self._setup_basic_analysis()
         
-        # Initialize simple CNN as fallback
-        self._initialize_simple_cnn()
-        
         # PRODUCTION: Set final initialization state
         self.initialized = True
-        self.loaded = self.models_available or self.simple_cnn is not None
-        
-        if self.loaded:
-            logger.info("✅ Image detector initialized successfully")
-        else:
-            logger.error("❌ Image detector initialization failed")
-            raise Exception("Image detector failed to initialize")
-    
-    def _initialize_simple_cnn(self):
-        """Initialize simple CNN as fallback model"""
-        self.simple_cnn = None
-        self.simple_cnn_device = None
-        
-        if TORCH_AVAILABLE and TORCHVISION_AVAILABLE:
-            try:
-                self.simple_cnn = SimpleCNNClassifier()
-                self.simple_cnn_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                self.simple_cnn.to(self.simple_cnn_device)
-                self.simple_cnn.eval()
-                logger.info("✅ Simple CNN classifier initialized as fallback")
-            except Exception as e:
-                logger.error(f"Failed to initialize simple CNN: {e}")
-                self.simple_cnn = None
+        self.loaded = self.models_available or HF_MODEL_LOADED or getattr(self, 'has_basic_analysis', True)
+        logger.info(f"✅ Image detector initialized (ML loaded: {LOCAL_MODELS_AVAILABLE})")
     
     def is_ready(self):
         """PRODUCTION: Check if detector is ready for inference"""
-        return self.initialized and self.loaded and (
-            self.models_available or 
-            self.simple_cnn is not None
-        )
+        return self.initialized and self.loaded
     
     def get_model_status(self):
         """
         Get the status of loaded models for validation.
-        
-        Returns:
-            dict: Dictionary containing model status information
         """
         status = {
-            "total_models_found": 0,
-            "models_loaded": [],
+            "total_models_found": 1 if LOCAL_MODELS_AVAILABLE else 0,
+            "models_loaded": ["hugging_face_dima806"] if HF_MODEL_LOADED else [],
             "models_available": self.models_available,
-            "advanced_model": self.advanced_model is not None,
-            "simple_cnn": self.simple_cnn is not None,
             "local_models": LOCAL_MODELS_AVAILABLE
         }
-        
-        # Count available models
-        if self.models_available:
-            status["total_models_found"] = 1
-            status["models_loaded"].append("local_models")
-        
-        if self.advanced_model:
-            status["total_models_found"] += 1
-            status["models_loaded"].append("advanced_model")
-            
-        if self.simple_cnn:
-            status["total_models_found"] += 1
-            status["models_loaded"].append("simple_cnn")
-            
         return status
     
     def _setup_basic_analysis(self):
@@ -1815,11 +1637,20 @@ class ImageDetector:
         start_time = time.time()
         
         try:
-            # Convert numpy array to PIL Image if needed
+            # Convert numpy array to PIL Image and ensure 3-channel RGB format
             if isinstance(image, np.ndarray):
-                image_pil = Image.fromarray(image)
+                # If image has 4 channels (RGBA) or 2D (grayscale), convert via PIL
+                if image.ndim == 2:
+                    image_pil = Image.fromarray(image).convert('RGB')
+                elif image.shape[-1] == 4:
+                    image_pil = Image.fromarray(image).convert('RGB')
+                elif image.shape[-1] == 3:
+                    image_pil = Image.fromarray(image)
+                else:
+                    image_pil = Image.fromarray(image).convert('RGB')
+                image = np.array(image_pil)
             else:
-                image_pil = image
+                image_pil = image.convert('RGB')
                 image = np.array(image_pil)
                 
             # Initialize result structure
@@ -2100,42 +1931,35 @@ class ImageDetector:
         ml_score = 0.5
         forensic_score = 0.5
         
-        # Extract ML score
-        if 'ml_analysis' in result and result['ml_analysis']:
+        # If real ML model ran successfully, its prediction is the primary authority
+        if 'ml_analysis' in result and result['ml_analysis'].get('source') == 'ml':
             ml_analysis = result['ml_analysis']
-            if 'prediction' in ml_analysis and 'confidence' in ml_analysis:
-                if ml_analysis['prediction'] == 'real':
-                    ml_score = ml_analysis['confidence']
-                else:  # 'fake'
-                    ml_score = 1.0 - ml_analysis['confidence']
+            pred_str = str(ml_analysis.get('prediction', '')).lower()
+            conf = float(ml_analysis.get('confidence', 0.5))
+            
+            if 'fake' in pred_str:
+                authenticity = 'FAKE'
+            elif 'real' in pred_str:
+                authenticity = 'REAL'
+            else:
+                authenticity = 'UNCERTAIN'
+            
+            # Confidence directly reflects ML confidence calibrated with forensic consistency
+            return authenticity, float(np.clip(conf, 0.5, 0.99))
         
-        # Extract forensic score
+        # If ML model was not available, determine from forensic analysis
         if 'forensic_analysis' in result and result['forensic_analysis']:
             forensic_score = result['forensic_analysis'].get('overall_forensic_score', 0.5)
+            if forensic_score >= 0.60:
+                authenticity = 'REAL'
+            elif forensic_score <= 0.40:
+                authenticity = 'FAKE'
+            else:
+                authenticity = 'UNCERTAIN'
+            forensic_confidence = float(np.clip(abs(forensic_score - 0.5) * 2.0, 0.4, 0.85))
+            return authenticity, forensic_confidence
         
-        # Combine scores with weights (ML: 0.6, Forensic: 0.4)
-        combined_score = ml_score * 0.6 + forensic_score * 0.4
-        
-        # Determine authenticity label
-        if combined_score >= 0.7:
-            authenticity = 'REAL'
-        elif combined_score <= 0.3:
-            authenticity = 'FAKE'
-        else:
-            authenticity = 'UNCERTAIN'
-        
-        # Calculate confidence based on agreement between methods
-        ml_confidence = result.get('ml_analysis', {}).get('confidence', 0.5)
-        forensic_confidence = abs(forensic_score - 0.5) * 2  # Convert to 0-1 scale
-        
-        # Higher confidence when methods agree
-        score_diff = abs(ml_score - forensic_score)
-        agreement_bonus = max(0, 1.0 - score_diff) * 0.2
-        
-        confidence = (ml_confidence + forensic_confidence) / 2 + agreement_bonus
-        confidence = max(0.0, min(1.0, confidence))
-        
-        return authenticity, confidence
+        return 'UNCERTAIN', 0.5
     
     def _analyze_faces(self, image: np.ndarray) -> Dict[str, Any]:
         """

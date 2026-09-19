@@ -390,36 +390,56 @@ class PythonHttpBridge {
       throw error;
     }
     
-    // Never assume response.data.success exists - check safely
-    if (response.data.success === true || (response.data as { status?: string }).status === 'success') {
-      if (response.data.data !== undefined) return response.data.data as T;
-      return response.data as unknown as T;
+    const responseData = response.data as any;
+
+    // Check if explicitly marked as error
+    if (responseData.status === 'error' || responseData.success === false) {
+      const error = new Error(
+        responseData.error?.message || 
+        responseData.message || 
+        (typeof responseData.error === 'string' ? responseData.error : undefined) ||
+        'Request failed'
+      ) as Error & {
+        code?: number | string;
+        details?: Record<string, unknown>;
+        isTimeout?: boolean;
+      };
+      
+      error.code = responseData.error?.code || responseData.code || (response.status >= 400 ? response.status : 500);
+      error.details = responseData.error?.details || responseData.details || {};
+      
+      if (response.status === 408 || 
+          String(responseData.error?.code) === 'TIMEOUT' || 
+          responseData.error?.code === 408 ||
+          String(responseData.code) === 'TIMEOUT') {
+        error.isTimeout = true;
+      }
+      
+      throw error;
     }
     
-    // Fail gracefully with structured error - use proper type guards
-    const responseData = response.data as ApiResponse<T> & ErrorResponseData;
-    
+    // For HTTP 2xx successful responses
+    if (response.status >= 200 && response.status < 300) {
+      if (responseData.data !== undefined && responseData.success === true) {
+        return responseData.data as T;
+      }
+      return responseData as T;
+    }
+
+    // Fail with structured error for non-2xx statuses
     const error = new Error(
       responseData.error?.message || 
       responseData.message || 
-      'Request failed'
+      (typeof responseData.error === 'string' ? responseData.error : undefined) ||
+      `Request failed with status ${response.status}`
     ) as Error & {
       code?: number | string;
       details?: Record<string, unknown>;
       isTimeout?: boolean;
     };
     
-    error.code = responseData.error?.code || responseData.code || 500;
+    error.code = responseData.error?.code || responseData.code || response.status || 500;
     error.details = responseData.error?.details || responseData.details || {};
-    
-    // Mark as timeout if it's a timeout error
-    if (response.status === 408 || 
-        String(responseData.error?.code) === 'TIMEOUT' || 
-        responseData.error?.code === 408 ||
-        String(responseData.code) === 'TIMEOUT') {
-      error.isTimeout = true;
-    }
-    
     throw error;
   }
 

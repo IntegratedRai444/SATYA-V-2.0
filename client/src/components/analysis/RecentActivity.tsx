@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Image, Video, Mic, FileText, Clock, ArrowRight, Activity } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { getAccessToken } from '@/lib/auth/getAccessToken';
 
 interface AnalysisResult {
   id: string;
@@ -150,38 +151,56 @@ const RecentActivity: React.FC<RecentActivityProps> = ({ loading = false }) => {
     // Fetch real recent activity from API
     const fetchRecentActivity = async () => {
       try {
+        const token = await getAccessToken();
+        if (!token) {
+          setRecentResults([]);
+          return;
+        }
+
         const response = await fetch(`${import.meta.env.VITE_API_URL}/dashboard/recent-activity`, {
           headers: {
-            'Authorization': `Bearer ${localStorage.getItem('satyaai_auth_token')}`,
+            'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
           }
         });
 
         if (response.ok) {
           const data = await response.json();
-          if (data.success && data.data.recentScans) {
+          const scansList = data?.data?.recentScans || (Array.isArray(data?.data) ? data.data : []);
+          if (Array.isArray(scansList)) {
             // Map API response to component format
-            const mappedResults: AnalysisResult[] = data.data.recentScans.map((scan: {
+            const mappedResults: AnalysisResult[] = scansList.map((scan: {
               id: string;
-              filename: string;
-              confidenceScore: number;
-              result: string;
-              createdAt: string;
+              filename?: string;
+              file_name?: string;
+              confidenceScore?: number;
+              confidence_score?: number;
+              result?: string;
+              createdAt?: string;
+              created_at?: string;
               type?: string;
-              processingTime?: number;
+              modality?: string;
+              processingTime?: string;
               reportCode?: string;
-            }) => ({
-              id: scan.id.toString(),
-              filename: scan.filename,
-              confidenceScore: Math.round(scan.confidenceScore * 100),
-              status: scan.result === 'authentic' ? 'Authentic' : 
-                      scan.result === 'deepfake' ? 'Deepfake' : 'Suspicious',
-              timestamp: new Date(scan.createdAt),
-              type: scan.type || 'image',
-              processingTime: scan.processingTime,
-              reportCode: scan.reportCode // Include Case ID
-            }));
+              report_code?: string;
+            }) => {
+              const rawConf = scan.confidenceScore !== undefined ? scan.confidenceScore : (scan.confidence_score || 0);
+              const confPercent = rawConf <= 1.0 ? Math.round(rawConf * 100) : Math.round(rawConf);
+              return {
+                id: (scan.id || '').toString(),
+                filename: scan.filename || scan.file_name || 'Unknown',
+                confidenceScore: confPercent,
+                status: (scan.result === 'authentic' ? 'Authentic' : 
+                        scan.result === 'deepfake' ? 'Deepfake' : 'Suspicious') as 'Authentic' | 'Deepfake' | 'Suspicious',
+                timestamp: new Date(scan.createdAt || scan.created_at || Date.now()),
+                type: (scan.type || scan.modality || 'image') as 'image' | 'video' | 'audio',
+                processingTime: scan.processingTime,
+                reportCode: scan.reportCode || scan.report_code
+              };
+            });
             setRecentResults(mappedResults);
+          } else {
+            setRecentResults([]);
           }
         } else {
           // If API fails, show empty state

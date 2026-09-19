@@ -1165,13 +1165,39 @@ class SentinelAgent:
             raise ValueError("No metadata provided for analysis")
 
         try:
+            # Perform real forensic inspection of metadata
+            inconsistencies: List[str] = []
+            meta_str = json.dumps(request.metadata).lower() if isinstance(request.metadata, dict) else str(request.metadata).lower()
+            
+            # 1. Check for AI generation and editing tool signatures
+            gen_signatures = ["midjourney", "stable diffusion", "dall-e", "comfyui", "novelai", "civitai", "automatic1111", "photoshop", "gimp", "deepfake"]
+            detected_signatures = [sig for sig in gen_signatures if sig in meta_str]
+            if detected_signatures:
+                inconsistencies.append(f"generative_tool_signature_detected: {', '.join(detected_signatures)}")
+            
+            # 2. Check for missing or stripped camera hardware EXIF tags
+            if isinstance(request.metadata, dict):
+                has_camera_tag = any(k.lower() in request.metadata for k in ["make", "model", "fnumber", "exposuretime", "isospeedratings"])
+                is_image_type = any("image" in str(v).lower() for v in request.metadata.values())
+                if is_image_type and not has_camera_tag:
+                    inconsistencies.append("missing_sensor_hardware_exif")
+                
+                # 3. Check for timestamp discrepancies if both created and modified dates exist
+                created = request.metadata.get("created_at") or request.metadata.get("DateTimeOriginal")
+                modified = request.metadata.get("updated_at") or request.metadata.get("DateTimeDigitized")
+                if created and modified and created != modified:
+                    inconsistencies.append("temporal_timestamp_divergence")
+
+            inconsistencies_found = len(inconsistencies) > 0
+            computed_confidence = 0.85 if inconsistencies_found else 0.20
+
             # Add evidence of the analysis attempt
             evidence_id = self.reasoning_engine.add_evidence(
                 evidence_type=EvidenceType.METADATA,
                 data={
                     "analysis": {
-                        "inconsistencies": ["timestamp_mismatch", "tool_artifacts"],
-                        "confidence": 0.9,
+                        "inconsistencies": inconsistencies,
+                        "confidence": computed_confidence,
                         "status": "analysis_complete",
                     },
                     "metadata": request.metadata,
@@ -1187,7 +1213,7 @@ class SentinelAgent:
             confidence = (
                 sum(c.confidence for c in conclusions) / len(conclusions)
                 if conclusions
-                else 0.0
+                else computed_confidence
             )
 
             return {
@@ -1196,8 +1222,9 @@ class SentinelAgent:
                 "confidence": confidence,
                 "metadata": {
                     "analysis_type": "metadata",
-                    "model_version": "1.0.0",
-                    "inconsistencies_found": True,  # Since we're using mock data
+                    "model_version": "2.0.0-FORENSICS",
+                    "inconsistencies_found": inconsistencies_found,
+                    "inconsistencies": inconsistencies,
                 },
             }
 

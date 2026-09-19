@@ -51,7 +51,6 @@ httpx>=0.24.0
 
 # Database & Caching
 sqlalchemy>=2.0.45
-redis>=6.2.0
 
 # Authentication & Security
 python-jose[cryptography]>=3.3.0

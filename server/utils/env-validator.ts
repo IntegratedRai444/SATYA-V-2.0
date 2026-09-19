@@ -18,9 +18,9 @@ const envSchema = z.object({
   // Python ML Service - CRITICAL
   PYTHON_SERVICE_URL: z.string().url().default('http://localhost:8000'),
   
-  // Model Paths - CRITICAL
-  MODEL_PATH: z.string().min(1, 'MODEL_PATH is required'),
-  MODEL_CONFIG_PATH: z.string().min(1, 'MODEL_CONFIG_PATH is required'),
+  // Model Paths - Node Gateway Fallbacks
+  MODEL_PATH: z.string().default('models'),
+  MODEL_CONFIG_PATH: z.string().default('models/config.json'),
   
   // Security
   CORS_ORIGIN: z.string().default('http://localhost:5175'),
@@ -109,6 +109,12 @@ export const validateEnvironment = (): EnvVars => {
 };
 
 // Export validated environment variables
-export const env = envSchema.parse(process.env);
+let validatedEnv: EnvVars;
+try {
+  validatedEnv = envSchema.parse(process.env);
+} catch {
+  validatedEnv = {} as EnvVars;
+}
 
+export const env = validatedEnv;
 export default env;

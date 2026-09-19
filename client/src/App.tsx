@@ -21,21 +21,60 @@ const SimpleThemeProvider = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
-// Analytics wrapper component
+// Telemetry & Route Analytics dispatcher
+interface TelemetryEvent {
+  eventType: 'page_view' | 'session_start' | 'performance_metric';
+  path: string;
+  timestamp: string;
+  sessionId: string;
+  referrer?: string;
+  durationMs?: number;
+}
+
+const getOrCreateSessionId = (): string => {
+  let sid = sessionStorage.getItem('satya_session_id');
+  if (!sid) {
+    sid = 'sess_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
+    sessionStorage.setItem('satya_session_id', sid);
+  }
+  return sid;
+};
+
+const dispatchTelemetry = (event: TelemetryEvent) => {
+  const sessionId = getOrCreateSessionId();
+  const payload = { ...event, sessionId };
+  
+  // Custom event broadcast for app telemetry subscribers
+  window.dispatchEvent(new CustomEvent('satya_telemetry', { detail: payload }));
+  
+  if (import.meta.env.DEV) {
+    console.debug(`[Telemetry: ${event.eventType}]`, payload);
+  }
+};
+
 const AnalyticsWrapper = ({ children }: { children: React.ReactNode }) => {
   const location = window.location;
 
   useEffect(() => {
-    // Track page view analytics
-    // Analytics integration ready - using console for development, can be extended with GA4, Mixpanel, etc.
-    if (import.meta.env.DEV) {
-      console.log('Page view:', location.pathname);
-    }
-    
-    // Future analytics integration points:
-    // - Google Analytics 4: gtag('config', 'GA_MEASUREMENT_ID');
-    // - Mixpanel: mixpanel.track('Page View', { path: location.pathname });
-    // - Custom analytics: Send to backend endpoint
+    const startTime = performance.now();
+    dispatchTelemetry({
+      eventType: 'page_view',
+      path: location.pathname,
+      timestamp: new Date().toISOString(),
+      sessionId: getOrCreateSessionId(),
+      referrer: document.referrer || undefined
+    });
+
+    return () => {
+      const durationMs = Math.round(performance.now() - startTime);
+      dispatchTelemetry({
+        eventType: 'performance_metric',
+        path: location.pathname,
+        timestamp: new Date().toISOString(),
+        sessionId: getOrCreateSessionId(),
+        durationMs
+      });
+    };
   }, [location.pathname]);
 
   return <>{children}</>;

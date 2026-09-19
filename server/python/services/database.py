@@ -1,17 +1,18 @@
-"""
-Database Service for Python ML Service
-Handles database operations and connection management
-"""
-
 import logging
 import os
-import asyncpg
-from sqlalchemy import create_engine, text
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
 from typing import Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
+
+try:
+    import asyncpg
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+    from sqlalchemy.orm import sessionmaker
+    SQLALCHEMY_AVAILABLE = True
+except ImportError:
+    SQLALCHEMY_AVAILABLE = False
+    logger.warning("⚠️ SQLAlchemy or asyncpg not installed - running database service in mock/memory mode")
 
 class DatabaseManager:
     """Database connection manager for Python service"""
@@ -19,16 +20,19 @@ class DatabaseManager:
     def __init__(self):
         self.database_url = os.getenv('SUPABASE_URL') or os.getenv('DATABASE_URL')
         if not self.database_url:
-            raise RuntimeError(
-                'DATABASE_URL or SUPABASE_URL environment variable is required. '
-                'Cannot fall back to hardcoded credentials in production.'
-            )
+            logger.warning('ℹ️ DATABASE_URL / SUPABASE_URL not configured - running in local detached mode')
         self.engine = None
         self.async_engine = None
         self.session_factory = None
         
     async def initialize(self):
         """Initialize database connections with enhanced timeout settings"""
+        if not SQLALCHEMY_AVAILABLE:
+            logger.info("ℹ️ Database manager skipped - SQLAlchemy not installed")
+            return False
+        if not self.database_url:
+            logger.info("ℹ️ Database manager skipped - No database URL configured")
+            return False
         try:
             # Create async engine with optimized settings
             self.async_engine = create_async_engine(

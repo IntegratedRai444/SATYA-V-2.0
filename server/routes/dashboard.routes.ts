@@ -255,7 +255,7 @@ router.get('/recent-activity', authenticateToken, dashboardRateLimit, async (req
     // Get recent analysis activities (last 10)
     const { data: activities, error: activitiesError } = await supabase
       .from(ANALYSIS_TABLE)
-      .select('id, type, result, created_at, file_name')
+      .select('id, type, modality, result, created_at, file_name, confidence_score, report_code')
       .eq('user_id', userId)
       .eq('type', 'analysis')
       .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
@@ -270,9 +270,27 @@ router.get('/recent-activity', authenticateToken, dashboardRateLimit, async (req
       });
     }
 
+    const formattedScans = (activities || []).map(task => {
+      const parsed = parseAnalysisResult(task.result);
+      return {
+        id: task.id,
+        filename: task.file_name || 'Unknown',
+        type: task.modality || task.type || 'image',
+        confidenceScore: task.confidence_score !== undefined && task.confidence_score !== null 
+          ? task.confidence_score 
+          : parsed.confidence,
+        result: parsed.prediction === 'fake' ? 'deepfake' : parsed.prediction === 'real' ? 'authentic' : 'suspicious',
+        createdAt: task.created_at,
+        reportCode: task.report_code
+      };
+    });
+
     res.json({
       success: true,
-      data: activities || []
+      data: {
+        recentScans: formattedScans,
+        activities: activities || []
+      }
     });
   } catch (error) {
     logger.error('[ERROR] Recent activity endpoint error:', error);

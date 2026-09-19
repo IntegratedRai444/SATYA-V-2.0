@@ -206,7 +206,7 @@ export const loadChunk = async (chunkName: string) => {
 /**
  * Preload a lazy component
  */
-export function preloadComponent<T extends ComponentType<unknown>>(
+export function preloadComponent<T extends ComponentType<any>>(
   LazyComponent: React.LazyExoticComponent<T>
 ): void {
   // @ts-expect-error - accessing internal preload method

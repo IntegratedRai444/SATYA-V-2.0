@@ -36,7 +36,10 @@ router.get('/',
         .select(`
           id,
           type,
+          modality,
           file_name,
+          report_code,
+          confidence_score,
           result,
           detection_details,
           metadata,
@@ -73,21 +76,32 @@ router.get('/',
           jobs: jobs?.map((job: {
             id: string;
             type: string;
+            modality: string;
             file_name: string;
-            result: string;
-            detection_details: string;
+            report_code: string;
+            confidence_score: number;
+            result: any;
+            detection_details: any;
             metadata: Record<string, unknown>;
             created_at: string;
             updated_at: string;
-          }) => ({
-            ...job,
-            modality: job.type,
-            filename: job.file_name,
-            confidence: parseAnalysisResult(job.result).confidence,
-            detectionDetails: job.detection_details,
-            metadata: job.metadata,
-            reportCode: job.file_name, // ADD THIS LINE
-          })) || [],
+          }) => {
+            const parsedResult = parseAnalysisResult(job.result);
+            const isDeepfake = (job.result?.details?.isDeepfake) ?? 
+              (job.result?.prediction === 'FAKE' || job.result?.prediction === 'likely_fake' || job.result?.prediction === 'AI-GENERATED' || parsedResult.is_deepfake || parsedResult.prediction === 'fake');
+            
+            return {
+              ...job,
+              modality: job.modality || job.type || 'image',
+              filename: job.file_name,
+              confidence: job.confidence_score || parsedResult.confidence || 0,
+              detectionDetails: job.detection_details,
+              metadata: job.metadata,
+              reportCode: job.report_code || `REP-${job.id.slice(0, 8).toUpperCase()}`,
+              is_deepfake: !!isDeepfake,
+              authenticity: isDeepfake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA',
+            };
+          }) || [],
           pagination: {
             page,
             limit,

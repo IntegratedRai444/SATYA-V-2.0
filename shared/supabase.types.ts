@@ -403,6 +403,41 @@ export interface Database {
           updated_at?: string
         }
       }
+      audit_logs: {
+        Row: {
+          id: string
+          user_id: string | null
+          action: string
+          resource_type: string
+          resource_id: string | null
+          ip_address: string | null
+          user_agent: string | null
+          details: Json | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string | null
+          action: string
+          resource_type: string
+          resource_id?: string | null
+          ip_address?: string | null
+          user_agent?: string | null
+          details?: Json | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string | null
+          action?: string
+          resource_type?: string
+          resource_id?: string | null
+          ip_address?: string | null
+          user_agent?: string | null
+          details?: Json | null
+          created_at?: string
+        }
+      }
     }
     Views: {
       active_users: {

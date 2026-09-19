@@ -23,30 +23,66 @@ export function useMediaAnalysis(type: MediaType) {
                 authenticated: true // Assuming user is authenticated if they can access this hook
             });
 
-            let jobId: string;
+            let response: any;
             switch (type) {
                 case 'image':
-                    jobId = await analysisService.analyzeImage(file);
+                    response = await analysisService.analyzeImage(file);
                     break;
                 case 'video':
-                    jobId = await analysisService.analyzeVideo(file);
+                    response = await analysisService.analyzeVideo(file);
                     break;
                 case 'audio':
-                    jobId = await analysisService.analyzeAudio(file);
+                    response = await analysisService.analyzeAudio(file);
                     break;
                 default:
                     throw new Error(`Unsupported media type: ${type}`);
             }
 
-            logger.info('Analysis started', { success: true, jobId });
+            // Check if analysis completed directly (sync/dev mode)
+            const directResult = response?.data?.result || response?.result;
+            const extractedJobId = response?.data?.jobId || response?.jobId || (typeof response === 'string' ? response : null);
 
-            // Poll for results
+            logger.info('Analysis response received', { success: true, hasDirectResult: !!directResult, jobId: extractedJobId });
+
+            if (directResult) {
+                // Map the direct result to the expected AnalysisResult structure
+                const details = directResult?.details || directResult?.data?.details || {};
+                const metrics = directResult?.metrics || directResult?.data?.metrics || {};
+                const isFake = details.isDeepfake ?? (directResult.prediction === 'FAKE' || directResult.prediction === 'likely_fake');
+                const confidence = metrics.confidence ?? directResult.confidence ?? 0.5;
+
+                const mappedResult: AnalysisResult = {
+                    id: extractedJobId || `DIRECT_${Date.now()}`,
+                    type,
+                    status: 'completed',
+                    result: {
+                        isAuthentic: !isFake,
+                        confidence: confidence,
+                        details: details,
+                        metrics: {
+                            processingTime: metrics.processingTime || details.processing_time_seconds || 0,
+                            modelVersion: metrics.modelVersion || '2.0.0-REAL-ML'
+                        }
+                    },
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                };
+
+                setAnalysisResult(mappedResult);
+                return;
+            }
+
+            if (!extractedJobId) {
+                throw new Error('Analysis request succeeded but no result or job ID was returned');
+            }
+
+            // Poll for results if asynchronous
             const pollForResults = async (): Promise<AnalysisResult> => {
                 const maxAttempts = 60; // 5 minutes with 5-second intervals
                 let attempts = 0;
                 
                 while (attempts < maxAttempts) {
-                    const result = await analysisService.getAnalysisResult(jobId);
+                    const result = await analysisService.getAnalysisResult(extractedJobId);
                     
                     if (result.status === 'completed') {
                         return result;
@@ -55,7 +91,7 @@ export function useMediaAnalysis(type: MediaType) {
                     }
                     
                     // Wait before next poll
-                    await new Promise(resolve => setTimeout(resolve, 5000));
+                    await new Promise(resolve => setTimeout(resolve, 3000));
                     attempts++;
                 }
                 
@@ -63,15 +99,7 @@ export function useMediaAnalysis(type: MediaType) {
             };
 
             const result = await pollForResults();
-
-            // Handle the response format from analysisService
-            if (result.status === 'completed' && result.result) {
-                setAnalysisResult(result);
-            } else if (result.status === 'failed') {
-                throw new Error(result.error || 'Analysis failed');
-            } else {
-                setAnalysisResult(result);
-            }
+            setAnalysisResult(result);
         } catch (error: unknown) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
             const response = error instanceof Error && 'response' in error ? (error as Error & { response?: { data?: unknown; status?: number } }).response : undefined;

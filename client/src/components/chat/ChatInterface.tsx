@@ -59,10 +59,14 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ initialPrompt }) => {
 
   // Handle initial prompt from navigation
   useEffect(() => {
-    if (initialPrompt && !isSending && messages.length === 0) {
+    if (initialPrompt && !isSending) {
       setInputValue(initialPrompt);
+      const input = document.querySelector('input[type="text"]') as HTMLInputElement;
+      if (input) {
+        input.focus();
+      }
     }
-  }, [initialPrompt, isSending, messages.length]);
+  }, [initialPrompt, isSending]);
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {

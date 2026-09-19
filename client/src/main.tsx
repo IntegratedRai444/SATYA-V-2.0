@@ -63,7 +63,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
-import * as Sentry from '@sentry/react';
 import { AppProvider } from '@/contexts/AppContext';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { NotificationProvider } from '@/contexts/NotificationContext';
@@ -75,13 +74,9 @@ import { Toaster } from '@/components/ui/toaster';
 import { router } from './utils/router';
 import React, { useEffect } from 'react';
 import { PerformanceMonitor } from './utils/performanceOptimizer';
-import { initSentry } from './lib/sentry';
 import './index.css';
 import { SimpleThemeProvider } from './components/ThemeProvider';
-import { FallbackComponent } from './components/ErrorFallback';
-
-// Initialize Sentry
-initSentry();
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
 // Start performance monitoring
 PerformanceMonitor.mark('app-init-start');
@@ -123,14 +118,11 @@ if (!container) {
 
 const root = createRoot(container);
 
-// Create error boundary
-const SentryErrorBoundary = Sentry.ErrorBoundary || (({ children }: { children: React.ReactNode }) => <>{children}</>);
-
 // Render the app with all context providers
 // Provider order: outer to inner (general to specific)
 root.render(
   <StrictMode>
-    <SentryErrorBoundary fallback={FallbackComponent}>
+    <ErrorBoundary level="app">
       <HelmetProvider>
         <QueryClientProvider client={queryClient}>
           <SimpleThemeProvider>
@@ -154,7 +146,7 @@ root.render(
           </SimpleThemeProvider>
         </QueryClientProvider>
       </HelmetProvider>
-    </SentryErrorBoundary>
+    </ErrorBoundary>
   </StrictMode>
 );
 

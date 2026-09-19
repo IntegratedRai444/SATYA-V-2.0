@@ -63,6 +63,7 @@ const SystemStatus = lazyWithRetry(() => import('@/pages/SystemStatus'));
 const ImageAnalysis = lazyWithRetry(() => import('@/pages/ImageAnalysis'));
 const VideoAnalysis = lazyWithRetry(() => import('@/pages/VideoAnalysis'));
 const AudioAnalysis = lazyWithRetry(() => import('@/pages/AudioAnalysis'));
+const AIAssistant = lazyWithRetry(() => import('@/pages/AIAssistant'));
 const DetectionGuide = lazyWithRetry(() => import('@/pages/DetectionGuide'));
 const WiringVerification = lazyWithRetry(() => import('@/pages/dev/WiringVerification'));
 
@@ -288,6 +289,20 @@ export const router = createBrowserRouter([
             </Suspense>
           </ErrorBoundary>
         ),
+      },
+      {
+        path: 'assistant',
+        element: (
+          <ErrorBoundary level="page">
+            <Suspense fallback={<LoadingState message="Loading AI Assistant..." />}>
+              <AIAssistant />
+            </Suspense>
+          </ErrorBoundary>
+        ),
+      },
+      {
+        path: 'ai-assistant',
+        element: <Navigate to="/assistant" replace />,
       },
     ],
   },

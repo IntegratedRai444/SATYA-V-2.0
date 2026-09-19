@@ -138,7 +138,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 // GET /api/v2/models/status - Proxy to Python backend
 router.get('/status', async (req: Request, res: Response) => {
   try {
-    const pythonUrl = process.env.PYTHON_API_URL || 'http://localhost:8000';
+    const pythonUrl = process.env.PYTHON_SERVICE_URL || process.env.PYTHON_SERVER_URL || process.env.PYTHON_URL || process.env.PYTHON_API_URL || 'http://localhost:8000';
     const response = await fetch(`${pythonUrl}/models/status`, {
       method: 'GET',
       headers: {

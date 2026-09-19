@@ -6,6 +6,8 @@ Centralized error handling with strict fail-loud policy
 import logging
 import traceback
 import sys
+import functools
+import inspect
 from typing import Dict, Any, Optional, Type
 from datetime import datetime
 from enum import Enum
@@ -310,29 +312,52 @@ def handle_errors(
     severity: ErrorSeverity = ErrorSeverity.HIGH,
     reraise: bool = True
 ):
-    """Decorator for automatic error handling"""
+    """Decorator for automatic error handling with async and signature preservation support"""
     def decorator(func):
-        def wrapper(*args, **kwargs):
-            try:
-                return func(*args, **kwargs)
-            except Exception as e:
-                context = {
-                    "function": func.__name__,
-                    "module": func.__module__,
-                    "args_count": len(args),
-                    "kwargs_keys": list(kwargs.keys()) if kwargs else []
-                }
-                
-                # Create appropriate error based on category
-                if category == ErrorCategory.MODEL_LOAD:
-                    handle_error(ModelLoadError(str(e), details=context), reraise=reraise)
-                elif category == ErrorCategory.INFERENCE:
-                    handle_error(InferenceError(str(e), details=context), reraise=reraise)
-                elif category == ErrorCategory.FILE_VALIDATION:
-                    handle_error(FileValidationError(str(e), details=context), reraise=reraise)
-                elif category == ErrorCategory.SECURITY:
-                    handle_error(SecurityError(str(e), details=context), reraise=reraise)
-                else:
-                    handle_error(e, context, reraise=reraise)
-        return wrapper
+        if inspect.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def async_wrapper(*args, **kwargs):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as e:
+                    context = {
+                        "function": func.__name__,
+                        "module": func.__module__,
+                        "args_count": len(args),
+                        "kwargs_keys": list(kwargs.keys()) if kwargs else []
+                    }
+                    if category == ErrorCategory.MODEL_LOAD:
+                        handle_error(ModelLoadError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.INFERENCE:
+                        handle_error(InferenceError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.FILE_VALIDATION:
+                        handle_error(FileValidationError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.SECURITY:
+                        handle_error(SecurityError(str(e), details=context), reraise=reraise)
+                    else:
+                        handle_error(e, context, reraise=reraise)
+            return async_wrapper
+        else:
+            @functools.wraps(func)
+            def wrapper(*args, **kwargs):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    context = {
+                        "function": func.__name__,
+                        "module": func.__module__,
+                        "args_count": len(args),
+                        "kwargs_keys": list(kwargs.keys()) if kwargs else []
+                    }
+                    if category == ErrorCategory.MODEL_LOAD:
+                        handle_error(ModelLoadError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.INFERENCE:
+                        handle_error(InferenceError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.FILE_VALIDATION:
+                        handle_error(FileValidationError(str(e), details=context), reraise=reraise)
+                    elif category == ErrorCategory.SECURITY:
+                        handle_error(SecurityError(str(e), details=context), reraise=reraise)
+                    else:
+                        handle_error(e, context, reraise=reraise)
+            return wrapper
     return decorator

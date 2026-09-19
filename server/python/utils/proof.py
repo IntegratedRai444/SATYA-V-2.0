@@ -20,14 +20,18 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-# Use a secure secret key for HMAC (loaded from environment)
-PROOF_SECRET = os.environ.get('PROOF_SECRET', '').encode('utf-8')
+import logging
+import secrets
 
-if not PROOF_SECRET:
-    raise RuntimeError(
-        'PROOF_SECRET environment variable is required for proof generation. '
-        'Set it to a strong random value.'
-    )
+logger = logging.getLogger(__name__)
+
+# Use a secure secret key for HMAC (loaded from environment or generated for session)
+_env_secret = os.environ.get('PROOF_SECRET', '')
+if _env_secret:
+    PROOF_SECRET = _env_secret.encode('utf-8')
+else:
+    logger.warning("⚠️ PROOF_SECRET environment variable not set. Using ephemeral session secret.")
+    PROOF_SECRET = secrets.token_bytes(32)
 
 
 @dataclass

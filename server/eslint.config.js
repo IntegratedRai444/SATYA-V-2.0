@@ -4,6 +4,9 @@ import parser from '@typescript-eslint/parser'
 
 export default [
   {
+    ignores: ['dist/**', 'node_modules/**', 'python/**', 'logs/**', 'uploads/**']
+  },
+  {
     files: ['**/*.ts'],
     languageOptions: {
       ecmaVersion: 2020,

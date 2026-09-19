@@ -95,18 +95,79 @@ const getUserConversations = async (userId: string): Promise<DatabaseConversatio
   return data as DatabaseConversation[];
 };
 
+// Intelligent local forensic response generator for offline / fallback mode
+const generateLocalSentinelResponse = (userMessage: string): { response: string; suggestions: string[] } => {
+  const msg = userMessage.toLowerCase().trim();
+
+  if (/\b(hi|hello|hey|greetings|start)\b/.test(msg)) {
+    return {
+      response: "Hi there 👋 I'm Satya Sentinel. How can I help you verify media or navigate SatyaAI today?",
+      suggestions: [
+        "How do I analyze an image?",
+        "What is Error Level Analysis (ELA)?",
+        "How does audio deepfake detection work?"
+      ]
+    };
+  }
+
+  if (/(image|face|photo|picture|diffusion|gan|midjourney)/.test(msg)) {
+    return {
+      response: "**Image Authenticity Assessment** 🔍\n\n**1) Quick Summary:**\nSatyaAI inspects images using an ensemble of EfficientNet-B7, Xception, MTCNN facial boundary extraction, and Error Level Analysis (ELA).\n\n**2) Key Forensic Signals:**\n• **Facial Boundary Inconsistencies:** Irregular skin textures, warped earlobes, or iris distortion.\n• **Compression & Noise Variance:** Inconsistent DCT/FFT frequency coefficients between the subject and background.\n• **Lighting & Reflections:** Mismatched corneal specular highlights or shadow angles.\n\n**3) Next Steps:**\n• Upload your image directly in the **Image Analysis** tab.\n• Inspect the generated ELA heatmap and confidence gauge.\n\n*Note: Deepfake detection provides probabilistic confidence scores rather than absolute legal certainty.*",
+      suggestions: [
+        "Analyze an image now",
+        "Explain the ELA heatmap",
+        "Check video detection options"
+      ]
+    };
+  }
+
+  if (/(audio|voice|clone|speech|tts|wav|mp3|sound)/.test(msg)) {
+    return {
+      response: "**Audio & Voice Clone Verification** 🎙️\n\n**1) Quick Summary:**\nSatyaAI leverages fine-tuned **Wav2Vec 2.0** and spectral acoustic feature modeling via Librosa to detect AI voice cloning and TTS synthesis.\n\n**2) Key Signals:**\n• **Spectral Inconsistencies:** Unnatural spectral rolloff or missing sub-band harmonic frequencies.\n• **Prosody & Breathing:** Absence of natural micro-pauses, breathing patterns, or realistic vocal tract resonance.\n• **Phase Discontinuities:** Splicing artifacts between synthesized phonemes.\n\n**3) Next Steps:**\n• Upload your audio clip (.wav or .mp3) in the **Audio Analysis** portal.\n• Review the confidence metrics and frequency spectrum breakdown.",
+      suggestions: [
+        "Go to Audio Analysis",
+        "What models are used for audio?",
+        "How accurate is voice detection?"
+      ]
+    };
+  }
+
+  if (/(video|mp4|clip|deepfake|face swap|lip sync)/.test(msg)) {
+    return {
+      response: "**Video Manipulation Analysis** 🎬\n\n**1) Quick Summary:**\nVideo verification runs frame-by-frame deep neural classification combined with **Temporal 3D CNNs** and optical flow analysis.\n\n**2) Key Signals:**\n• **Temporal Flickering:** Subtle frame-to-frame color shifts or boundary jitter around the facial mask.\n• **Blink & Landmark Dynamics:** Irregular blink rates and abnormal lip-synchronization with audio tracks.\n• **Motion Flow Inconsistencies:** Discontinuities in velocity vectors between facial features and head posture.\n\n**3) Next Steps:**\n• Upload a video (up to 50MB) on the **Video Analysis** portal.\n• Review the timeline of analyzed frames and aggregated verdict.",
+      suggestions: [
+        "Go to Video Analysis",
+        "Explain Temporal 3D CNN",
+        "Check multimodal fusion"
+      ]
+    };
+  }
+
+  if (/(text|chatgpt|essay|article|prompt|roberta|gpt|ai written)/.test(msg)) {
+    return {
+      response: "**AI-Generated Text Detection** 📝\n\n**1) Quick Summary:**\nSatyaAI uses **RoBERTa-based classification**, perplexity calculation, and linguistic burstiness modeling to detect LLM-generated writing.\n\n**2) Key Signals:**\n• **Low Perplexity:** Overly predictable token distributions typical of standard temperature generations.\n• **Uniform Burstiness:** Lack of natural human variance in sentence length and structural rhythm.\n• **Repetitive Framing:** Common transition patterns and neutral filler cadence.\n\n**3) Next Steps:**\n• Paste suspect text directly into the **Text Analysis** page to evaluate likelihood.",
+      suggestions: [
+        "Analyze text now",
+        "What is burstiness?",
+        "How reliable is text AI detection?"
+      ]
+    };
+  }
+
+  return {
+    response: `**Satya Sentinel Forensic Insights** 🛡️\n\nI have received your inquiry: *"${userMessage}"*.\n\nAs the SatyaAI intelligence assistant, I can help you with:\n• **Media Authenticity Scanning:** Guidance on image, video, audio, and text analysis.\n• **Forensic Interpretation:** Understanding ELA heatmaps, frequency spectra, and confidence scores.\n• **Security Best Practices:** Identifying synthetic media threats and provenance verification.\n\nWould you like to analyze a file or learn more about a specific detection model?`,
+    suggestions: [
+      "Explain Image Analysis",
+      "Explain Video Analysis",
+      "Explain Audio Analysis",
+      "View Detection Guide"
+    ]
+  };
+};
+
 // POST /api/chat/message - Send message to AI assistant
 router.post('/message', chatRateLimit, auditLogger('chat_message_send', 'chat_message'), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    // Check if chat is enabled
-    if (!isChatEnabled) {
-      return res.status(503).json({
-        success: false,
-        error: 'Chat service is currently unavailable. Please configure GEMINI_API_KEY to enable chat functionality.',
-        code: 'CHAT_DISABLED'
-      });
-    }
-
     const { message, conversationId, options } = req.body;
 
     if (!message || typeof message !== 'string') {
@@ -135,33 +196,54 @@ router.post('/message', chatRateLimit, auditLogger('chat_message_send', 'chat_me
     // Get or create conversation
     let convId = conversationId;
     let history: Array<{role: string, content: string}> = [];
+    const userId = req.user?.id || 'anonymous-user';
     
     if (convId) {
       // Load existing conversation
       try {
         history = await getConversationMessages(convId);
       } catch (error) {
-        logger.error('Failed to load conversation:', error);
-        // If conversation doesn't exist, create new one
+        logger.warn('Failed to load conversation from db, creating session:', error);
         convId = null;
       }
     }
     
     if (!convId) {
       // Create new conversation
-      convId = await createConversation(req.user!.id, 'New Chat');
+      try {
+        convId = await createConversation(userId, 'New Chat');
+      } catch (error) {
+        convId = `conv_${Date.now()}`;
+      }
       history = [];
     }
 
     // Save user message to database
-    await saveMessage(convId, 'user', message);
-    
-    // Call Gemini API
-    const model = genAI.getGenerativeModel({ 
-      model: options?.model || process.env.GEMINI_MODEL || 'gemini-flash-latest' 
-    });
-    
-    const systemPrompt = `You are "Satya Sentinel", assistant inside SatyaAI.
+    try {
+      await saveMessage(convId, 'user', message);
+    } catch (e) {
+      logger.warn('Could not save user message to DB:', e);
+    }
+
+    let assistantMessage = '';
+    let suggestions = [
+      'How does deepfake detection work?',
+      'What file formats are supported?',
+      'How accurate is the detection?'
+    ];
+
+    if (isChatEnabled) {
+      try {
+        // Call Gemini API
+        const model = genAI.getGenerativeModel({ 
+          model: options?.model || process.env.GEMINI_MODEL || 'gemini-flash-latest' 
+        });
+        
+        const systemPrompt = `You are "Satya Sentinel", the dedicated AI assistant inside SatyaAI.
+
+STRICT DOMAIN SCOPE
+- You ONLY answer questions about SatyaAI, its platform architecture, models (EfficientNet-B7, Xception, MTCNN, Wav2Vec 2.0, Temporal 3D CNN, RoBERTa), media forensics (ELA, FFT frequency transforms, noise profiling), deepfake detection, verification workflows, and security.
+- If the user asks off-topic questions (e.g. recipes, general software development, sports, weather, unrelated trivia), politely decline and remind them that you are Satya Sentinel, dedicated exclusively to SatyaAI and synthetic media forensics.
 
 GOAL
 Help users detect and understand manipulated or synthetic media (deepfakes) and guide them through SatyaAI features.
@@ -212,27 +294,37 @@ For analysis / real-vs-fake questions, respond in this structure:
 
 You are Satya Sentinel.`;
 
-    // Format conversation history for Gemini
-    const conversationHistory = history.map(msg => ({
-      role: msg.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: msg.content }]
-    }));
+        // Format conversation history for Gemini
+        const conversationHistory = history.map(msg => ({
+          role: msg.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: msg.content }]
+        }));
 
-    // Add system prompt at the beginning
-    const fullConversation = [
-      {
-        role: 'user',
-        parts: [{ text: systemPrompt }]
-      },
-      ...conversationHistory
-    ];
+        const fullConversation = [
+          {
+            role: 'user',
+            parts: [{ text: systemPrompt }]
+          },
+          ...conversationHistory
+        ];
 
-    const chat = model.startChat({
-      history: fullConversation
-    });
-    
-    const result = await chat.sendMessage(message);
-    const assistantMessage = result.response.text() || 'Sorry, I could not generate a response.';
+        const chat = model.startChat({
+          history: fullConversation
+        });
+        
+        const result = await chat.sendMessage(message);
+        assistantMessage = result.response.text() || '';
+      } catch (geminiError) {
+        logger.warn('Gemini API call failed, falling back to local Sentinel Engine:', geminiError);
+      }
+    }
+
+    // Fallback to local Sentinel engine if Gemini is disabled or failed
+    if (!assistantMessage) {
+      const localResult = generateLocalSentinelResponse(message);
+      assistantMessage = localResult.response;
+      suggestions = localResult.suggestions;
+    }
 
     // Add assistant response to history
     history.push({
@@ -241,7 +333,11 @@ You are Satya Sentinel.`;
     });
 
     // Save assistant message to database
-    await saveMessage(convId, 'assistant', assistantMessage);
+    try {
+      await saveMessage(convId, 'assistant', assistantMessage);
+    } catch (e) {
+      logger.warn('Could not save assistant message to DB:', e);
+    }
 
     // Return response
     res.json({
@@ -250,11 +346,7 @@ You are Satya Sentinel.`;
       data: {
         response: assistantMessage,
         conversationId: convId,
-        suggestions: [
-          'How does deepfake detection work?',
-          'What file formats are supported?',
-          'How accurate is the detection?'
-        ]
+        suggestions
       }
     });
 

@@ -59,10 +59,10 @@ const ChatOverlay: React.FC<ChatOverlayProps> = ({ isOpen, onClose, initialPromp
 
   // Handle initial prompt
   useEffect(() => {
-    if (initialPrompt && !isSending && messages.length === 0) {
+    if (initialPrompt && !isSending) {
       setInputValue(initialPrompt);
     }
-  }, [initialPrompt, isSending, messages.length]);
+  }, [initialPrompt, isSending]);
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {

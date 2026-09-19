@@ -49,6 +49,7 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
     const messageHandlersRef = useRef<Set<(message: WebSocketMessage) => void>>(new Set());
     const isMountedRef = useRef(true);
     const connectionAttemptedRef = useRef(false);
+    const connectRef = useRef<() => void>(() => {});
 
     // Get WebSocket URL with authentication
     const getWebSocketUrlAndToken = useCallback(async () => {
@@ -142,7 +143,7 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
                     reconnectTimeoutRef.current = setTimeout(() => {
                         if (isMountedRef.current) {
                             connectionAttemptedRef.current = false;
-                            connect();
+                            connectRef.current();
                         }
                     }, delay);
                     
@@ -168,6 +169,10 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
             logger.error('WebSocket connection failed:', error instanceof Error ? error : new Error(String(error)));
         }
     }, [getWebSocketUrlAndToken, handleMessage, onConnected, onDisconnected, onError, reconnectAttempts, reconnectInterval]);
+
+    useEffect(() => {
+        connectRef.current = connect;
+    }, [connect]);
 
     // Disconnect WebSocket
     const disconnect = useCallback(() => {

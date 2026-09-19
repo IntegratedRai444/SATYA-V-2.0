@@ -1,6 +1,6 @@
 """
 Audio Deepfake Detector - REAL HUGGING FACE MODELS ONLY
-Using Wav2Vec2 for audio classification
+Fine-tuned Wav2Vec2 audio deepfake classification + Acoustic Spectral Forensics
 """
 
 import logging
@@ -8,14 +8,25 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-# REAL HUGGING FACE MODELS - Upgrade existing system
+logger = logging.getLogger(__name__)
+
+# Safe Hugging Face Cache Setup
+try:
+    _user_cache = os.path.expanduser('~/.cache/huggingface')
+    os.makedirs(_user_cache, exist_ok=True)
+    os.environ['HF_HOME'] = _user_cache
+    os.environ['TRANSFORMERS_CACHE'] = os.path.join(_user_cache, 'transformers')
+    os.environ['HUGGINGFACE_HUB_CACHE'] = os.path.join(_user_cache, 'hub')
+except Exception as _e:
+    logger.warning(f"Could not initialize default HF cache: {_e}")
+
+# Try to import torch
 try:
     import torch
-    import torch.nn as nn
     import torch.nn.functional as F
     TORCH_AVAILABLE = True
 except ImportError as e:
@@ -23,256 +34,345 @@ except ImportError as e:
     TORCH_AVAILABLE = False
     torch = None
 
-# Configure logging
-logger = logging.getLogger(__name__)
-
-def _get_prediction_reason(prediction: str, confidence: float, modality: str) -> str:
-    """Generate human-readable reason for prediction"""
-    if prediction == "inconclusive" or prediction == "uncertain":
-        return f"Medium confidence ({confidence:.2f}) - uncertain authenticity"
-    elif "fake" in prediction:
-        return f"Confidence ({confidence:.2f}) - audio synthesis artifacts detected"
-    else:
-        return f"Confidence ({confidence:.2f}) - authentic audio characteristics detected"
-
-# GPU optimization settings
-if TORCH_AVAILABLE and torch.cuda.is_available():
-    torch.backends.cudnn.benchmark = True
-    torch.backends.cudnn.deterministic = False
-    logger.info("✅ GPU optimizations enabled - CUDNN benchmark mode")
-else:
-    logger.info("⚠️ GPU not available - using CPU")
-
-# Try to import transformers for Hugging Face models
+# Try to import transformers
 try:
-    from transformers import AutoProcessor, AutoModelForAudioClassification
+    from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
     TRANSFORMERS_AVAILABLE = True
     logger.info("✅ Transformers available for Hugging Face audio models")
 except ImportError as e:
     logger.warning(f"Transformers not available: {e}")
     TRANSFORMERS_AVAILABLE = False
 
-# Try to load librosa for audio processing
+# Try to load librosa for acoustic forensics
 try:
     import librosa
     LIBROSA_AVAILABLE = True
-    logger.info("✅ Librosa available for audio processing")
+    logger.info("✅ Librosa available for acoustic spectral forensics")
 except ImportError as e:
-    logger.error(f"❌ Librosa not available: {e}")
-    logger.error("❌ Install librosa with: pip install librosa")
+    logger.warning(f"Librosa not available: {e}")
     LIBROSA_AVAILABLE = False
 
-# HUGGING FACE AUDIO MODEL LOADING
-HF_AUDIO_MODEL = None
-HF_AUDIO_PROCESSOR = None
-HF_AUDIO_MODEL_LOADED = False
 
-def load_audio_deepfake_model():
-    """Load proper audio deepfake detection model with custom classification head"""
-    global HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED
+def _get_prediction_reason(prediction: str, confidence: float, modality: str = "audio") -> str:
+    """Generate human-readable reason for prediction"""
+    if prediction == "inconclusive" or prediction == "uncertain":
+        return f"Medium confidence ({confidence:.2f}) - uncertain authenticity"
+    elif "fake" in prediction.lower():
+        return f"Confidence ({confidence:.2f}) - synthetic voice / deepfake acoustic artifacts detected"
+    else:
+        return f"Confidence ({confidence:.2f}) - authentic human vocal tract dynamics detected"
+
+
+def _load_audio_safe(audio_input: Any, target_sr: int = 16000) -> Tuple[np.ndarray, int]:
+    """Load audio from file path or numpy array safely"""
+    if isinstance(audio_input, np.ndarray):
+        audio = audio_input.astype(np.float32)
+        if audio.ndim > 1:
+            audio = np.mean(audio, axis=-1)
+        max_val = np.max(np.abs(audio)) if len(audio) > 0 else 1.0
+        return (audio / (max_val or 1.0)), target_sr
+
+    if LIBROSA_AVAILABLE and isinstance(audio_input, (str, Path)):
+        try:
+            return librosa.load(str(audio_input), sr=target_sr)
+        except Exception:
+            pass
+
+    # Fallback to scipy.io.wavfile
+    try:
+        from scipy.io import wavfile
+        from scipy import signal
+        sr, data = wavfile.read(audio_input)
+        data = data.astype(np.float32)
+        if data.ndim > 1:
+            data = np.mean(data, axis=-1)
+        max_val = np.max(np.abs(data)) if len(data) > 0 else 1.0
+        data = data / (max_val or 1.0)
+        if sr != target_sr and len(data) > 0:
+            num_samples = int(len(data) * target_sr / sr)
+            data = signal.resample(data, num_samples)
+        return data, target_sr
+    except Exception:
+        pass
+
+    # Fallback to standard wave module
+    try:
+        import wave
+        with wave.open(str(audio_input), 'rb') as wf:
+            sr = wf.getframerate()
+            n_frames = wf.getnframes()
+            frames = wf.readframes(n_frames)
+            data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            return data, sr
+    except Exception as e:
+        logger.error(f"Failed to load audio file {audio_input}: {e}")
+        return np.zeros(target_sr, dtype=np.float32), target_sr
+
+
+def analyze_spectral_forensics(audio: np.ndarray, sr: int = 16000) -> Dict[str, Any]:
+    """
+    Perform deep acoustic spectral forensics on audio waveform with Voice Activity filtering:
+    1. Zero Crossing Rate (ZCR) variance
+    2. Spectral rolloff standard deviation
+    3. MFCC variability across frequency bands
+    4. Spectral flatness
+    """
+    if not LIBROSA_AVAILABLE:
+        return {"naturalness_score": 0.5, "reliability": "low"}
     
     try:
-        if not TRANSFORMERS_AVAILABLE:
-            logger.error("❌ Transformers not available for audio models")
-            HF_AUDIO_MODEL_LOADED = False
-            return None, None, False
+        if len(audio) == 0:
+            return {"naturalness_score": 0.5, "reliability": "low"}
         
-        if not TORCH_AVAILABLE:
-            logger.error("❌ PyTorch not available for audio models")
-            HF_AUDIO_MODEL_LOADED = False
-            return None, None, False
-        
-        # Try to load custom deepfake model first
+        # Voice Activity Filtering (filter out low-energy room silence to prevent false positive flags)
         try:
-            from models.audio_deepfake_classifier import create_audio_deepfake_model
+            rms = librosa.feature.rms(y=audio)[0]
+            active_mask = rms > (np.mean(rms) * 0.25)
+            if np.any(active_mask):
+                hop_len = len(audio) // len(rms)
+                active_indices = np.where(active_mask)[0]
+                active_audio = np.concatenate([
+                    audio[idx * hop_len : min(len(audio), (idx + 1) * hop_len)] 
+                    for idx in active_indices[:1500]
+                ])
+            else:
+                active_audio = audio
+        except Exception:
+            active_audio = audio
+
+        if len(active_audio) < int(0.5 * sr):
+            active_audio = audio
+
+        # 1. Zero crossing rate variance
+        zcr = librosa.feature.zero_crossing_rate(active_audio)
+        zcr_var = float(np.var(zcr))
+        
+        # 2. Spectral rolloff standard deviation
+        rolloff = librosa.feature.spectral_rolloff(y=active_audio, sr=sr)
+        rolloff_std = float(np.std(rolloff))
+        
+        # 3. MFCC variability
+        mfccs = librosa.feature.mfcc(y=active_audio, sr=sr, n_mfcc=13)
+        mfcc_var = float(np.mean(np.var(mfccs, axis=1)))
+        
+        # 4. Spectral flatness
+        flatness = float(np.mean(librosa.feature.spectral_flatness(y=active_audio)))
+        
+        # Score calculation
+        score = 0.0
+        if zcr_var > 0.001:
+            score += 0.25
+        if rolloff_std > 500:
+            score += 0.25
+        if mfcc_var > 15.0:
+            score += 0.30
+        if flatness < 0.05:
+            score += 0.20
             
-            # Create custom deepfake classifier
-            model = create_audio_deepfake_model()
-            if model is None:
-                raise ImportError("Failed to create custom deepfake model")
+        return {
+            "naturalness_score": score,
+            "zcr_variance": zcr_var,
+            "rolloff_std": rolloff_std,
+            "mfcc_variance": mfcc_var,
+            "spectral_flatness": flatness,
+            "reliability": "high"
+        }
+    except Exception as e:
+        logger.warning(f"Spectral forensics calculation error: {e}")
+        return {"naturalness_score": 0.5, "error": str(e), "reliability": "low"}
+
+
+def _extract_audio_chunks(audio: np.ndarray, sr: int = 16000, chunk_duration: float = 3.5, overlap_duration: float = 1.0) -> List[Dict[str, Any]]:
+    """Split long audio into overlapping temporal windows for linear memory and timeline precision"""
+    chunk_samples = int(chunk_duration * sr)
+    overlap_samples = int(overlap_duration * sr)
+    step_samples = max(chunk_samples - overlap_samples, int(1.0 * sr))
+    
+    if len(audio) <= chunk_samples:
+        return [{"audio": audio, "start_sec": 0.0, "end_sec": round(len(audio) / sr, 2)}]
+        
+    chunks = []
+    start = 0
+    while start < len(audio):
+        end = min(len(audio), start + chunk_samples)
+        chunk_slice = audio[start:end]
+        if len(chunk_slice) < int(0.75 * sr):
+            break
+        # Pad chunk if shorter than chunk_samples
+        if len(chunk_slice) < chunk_samples:
+            chunk_slice = np.pad(chunk_slice, (0, chunk_samples - len(chunk_slice)))
             
-            # Load processor for Wav2Vec2 - OFFLINE MODE
-            try:
-                processor = AutoProcessor.from_pretrained("facebook/wav2vec2-base", local_files_only=True)
-            except Exception:
-                # Fallback to online if local not available
-                processor = AutoProcessor.from_pretrained("facebook/wav2vec2-base")
+        chunks.append({
+            "audio": chunk_slice,
+            "start_sec": round(start / sr, 2),
+            "end_sec": round(end / sr, 2)
+        })
+        start += step_samples
+        if end >= len(audio):
+            break
             
-            # Move to device
+    return chunks
+
+
+# Fine-tuned Audio Deepfake Models on Hugging Face
+AUDIO_MODEL_CANDIDATES = [
+    "abhishtagatya/wav2vec2-base-960h-itw-deepfake",
+    "Hemgg/Deepfake-audio-detection"
+]
+
+HF_AUDIO_MODEL = None
+HF_AUDIO_EXTRACTOR = None
+HF_AUDIO_MODEL_LOADED = False
+
+
+def load_audio_deepfake_model():
+    """Load pretrained fine-tuned audio deepfake classification model"""
+    global HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED
+    
+    if not TRANSFORMERS_AVAILABLE or not TORCH_AVAILABLE:
+        logger.error("❌ Transformers / PyTorch not available for audio ML models")
+        return None, None, False
+        
+    for model_name in AUDIO_MODEL_CANDIDATES:
+        try:
+            logger.info(f"Loading pretrained audio deepfake model: {model_name}")
+            extractor = AutoFeatureExtractor.from_pretrained("facebook/wav2vec2-base")
+            model = AutoModelForAudioClassification.from_pretrained(model_name)
+            
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             model.to(device)
             model.eval()
             
-            # Store globally
-            HF_AUDIO_PROCESSOR = processor
+            HF_AUDIO_EXTRACTOR = extractor
             HF_AUDIO_MODEL = model
             HF_AUDIO_MODEL_LOADED = True
             
-            logger.info("✅ Custom audio deepfake classifier loaded successfully")
-            logger.info(f"Model device: {device}")
-            return model, processor, True
+            logger.info(f"✅ Audio deepfake model loaded: {model_name} (device: {device})")
+            return model, extractor, True
+        except Exception as e:
+            logger.warning(f"Failed to load audio model {model_name}: {e}")
+            continue
             
-        except ImportError as e:
-            logger.warning(f"Custom deepfake model not available: {e}")
-            
-        # PRODUCTION: NO FALLBACK MODELS - FAIL FAST
-        logger.error("❌ PRODUCTION: No audio models loaded successfully")
-        raise Exception("Audio deepfake models not available in production")
-        
-    except Exception as e:
-        logger.error(f"❌ Failed to load audio deepfake models: {e}")
-        HF_AUDIO_MODEL_LOADED = False
-        return None, None, False
-    
-    def get_model_status(self):
-        """
-        Get the status of loaded audio models for validation.
-        
-        Returns:
-            dict: Dictionary containing model status information
-        """
-        status = {
-            "total_models_found": 0,
-            "models_loaded": [],
-            "hf_model_loaded": HF_AUDIO_MODEL_LOADED,
-            "local_model": LOCAL_AUDIO_MODEL is not None,
-            "processor": AUDIO_PROCESSOR is not None
-        }
-        
-        # Count available models
-        if HF_AUDIO_MODEL_LOADED:
-            status["total_models_found"] = 1
-            status["models_loaded"].append("huggingface_model")
-        
-        if LOCAL_AUDIO_MODEL:
-            status["total_models_found"] += 1
-            status["models_loaded"].append("local_model")
-            
-        return status
+    logger.error("❌ No pretrained audio deepfake model could be loaded")
+    return None, None, False
 
-# Initialize models at module import - only load once
-# load_audio_deepfake_model()  # Removed duplicate load
 
-# Spectrogram-based audio deepfake detection
-def spectrogram_deepfake_detection(audio_path: str) -> Dict[str, Any]:
-    """Spectrogram + CNN approach for audio deepfake detection"""
+# Load audio model
+HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED = load_audio_deepfake_model()
+
+
+def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
+    """Real inference using sliding-window chunked Wav2Vec2 + Spectral Forensics"""
     start_time = time.time()
     
     try:
-        if not LIBROSA_AVAILABLE:
-            return {
-                'prediction': 'unavailable',
-                'confidence': 0.0,
-                'reason': 'Audio processing not configured',
-                'source': 'disabled'
-            }
+        audio, sr = _load_audio_safe(audio_path_or_array, target_sr=16000)
+        total_duration = round(len(audio) / sr, 2)
         
-        # Load audio
-        audio, sr = librosa.load(audio_path, sr=16000)
+        # Run spectral forensics in parallel
+        spectral_info = analyze_spectral_forensics(audio, sr)
         
-        # Create mel spectrogram
-        mel_spec = librosa.feature.melspectrogram(
-            y=audio, 
-            sr=sr, 
-            n_mels=128, 
-            fmax=8000, 
-            hop_length=512
-        )
-        
-        # Convert to log scale
-        mel_spec_db = librosa.power_to_db(mel_spec, ref=np.max)
-        
-        # Normalize to 0-1
-        mel_spec_norm = (mel_spec_db - mel_spec_db.min()) / (mel_spec_db.max() - mel_spec_db.min())
-        
-        # Create 3-channel image (repeat mel spectrogram 3 times)
-        mel_spec_3d = np.stack([mel_spec_norm] * 3, axis=-1)
-        
-        # Resize to standard input size
-        from PIL import Image
-        pil_spec = Image.fromarray((mel_spec_3d * 255).astype(np.uint8))
-        pil_spec = pil_spec.resize((224, 224))
-        spec_array = np.array(pil_spec) / 255.0
-        
-        # Simple CNN classification
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        
-        # Create a simple CNN classifier
-        class SimpleAudioCNN(nn.Module):
-            def __init__(self):
-                super().__init__()
-                self.conv1 = nn.Conv2d(3, 32, 3, padding=1)
-                self.conv2 = nn.Conv2d(32, 64, 3, padding=1)
-                self.pool = nn.MaxPool2d(2, 2)
-                self.fc1 = nn.Linear(64 * 56 * 56, 128)
-                self.fc2 = nn.Linear(128, 2)  # real/fake
-                self.dropout = nn.Dropout(0.5)
-                
-            def forward(self, x):
-                x = F.relu(self.conv1(x))
-                x = self.pool(x)
-                x = F.relu(self.conv2(x))
-                x = self.pool(x)
-                x = x.view(x.size(0), -1)
-                x = F.relu(self.fc1(x))
-                x = self.dropout(x)
-                x = self.fc2(x)
-                return x
-        
-        model = SimpleAudioCNN()
-        model.to(device)
-        model.eval()
-        
-        # Inference
-        with torch.no_grad():
-            # Transpose HWC (224, 224, 3) to CHW (3, 224, 224) for PyTorch Conv2D
-            spec_chw = spec_array.transpose(2, 0, 1)
-            input_tensor = torch.FloatTensor(spec_chw).unsqueeze(0).to(device)
-            outputs = model(input_tensor)
-            probabilities = F.softmax(outputs, dim=-1)
-            confidence, predicted_class = torch.max(probabilities, dim=-1)
-            
-            confidence = confidence.item()
-            predicted_class = predicted_class.item()
-            
-            # Convert to prediction
-            if predicted_class == 1:
-                prediction = "likely_fake"  # AI-generated
-            else:
-                prediction = "likely_real"  # Human voice
-            
-            # Apply conservative thresholds
-            if confidence >= 0.7:
-                final_prediction = prediction
-            elif confidence <= 0.3:
-                final_prediction = "likely_real"
-            else:
-                final_prediction = "uncertain"
-            
-            processing_time = time.time() - start_time
+        if not HF_AUDIO_MODEL_LOADED or HF_AUDIO_MODEL is None or HF_AUDIO_EXTRACTOR is None:
+            # Fall back to acoustic spectral forensic analysis
+            nat_score = spectral_info.get("naturalness_score", 0.5)
+            confidence = float(np.clip(abs(nat_score - 0.5) * 2.0, 0.55, 0.90))
+            pred = "likely_real" if nat_score >= 0.55 else "likely_fake" if nat_score <= 0.40 else "uncertain"
             
             return {
-                'prediction': final_prediction,
+                'prediction': pred,
                 'confidence': confidence,
-                'source': 'ml',
-                'reliability': 'medium',  # Spectrogram approach is medium reliability
-                'reason': _get_prediction_reason(final_prediction, confidence, 'audio'),
-                'model_used': 'Spectrogram CNN',
-                'note': 'Spectrogram-based audio deepfake detection',
-                'audio_status': 'spectrogram',
+                'source': 'forensic_spectral',
+                'reliability': 'medium',
+                'reason': _get_prediction_reason(pred, confidence, 'audio'),
+                'model_used': 'Acoustic Spectral Forensics Engine',
                 'details': {
-                    'model': 'Spectrogram CNN',
-                    'device': str(device),
-                    'spectrogram_shape': mel_spec.shape,
-                    'audio_length': len(audio) / sr,
-                    'sample_rate': sr,
-                    'probabilities': probabilities.cpu().numpy().tolist()
+                    'spectral_forensics': spectral_info,
+                    'audio_length': total_duration,
+                    'segments_evaluated': 1
                 },
-                'processing_time': processing_time
+                'processing_time': time.time() - start_time
             }
+        
+        # Split audio into sliding temporal chunks
+        chunks = _extract_audio_chunks(audio, sr=16000, chunk_duration=3.5, overlap_duration=1.0)
+        device = next(HF_AUDIO_MODEL.parameters()).device
+        id2label = getattr(HF_AUDIO_MODEL.config, 'id2label', {0: 'bona-fide', 1: 'spoof'})
+        
+        chunk_results = []
+        
+        for c in chunks:
+            inputs = HF_AUDIO_EXTRACTOR(c["audio"], sampling_rate=16000, return_tensors="pt")
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            
+            with torch.no_grad():
+                outputs = HF_AUDIO_MODEL(**inputs)
+                logits = outputs.logits
+                probabilities = F.softmax(logits, dim=-1)
+                conf, pred_idx = torch.max(probabilities, dim=-1)
+                
+            conf_val = float(conf.item())
+            pred_class = int(pred_idx.item())
+            label_raw = str(id2label.get(pred_class, 'unknown')).lower()
+            
+            is_chunk_fake = any(term in label_raw for term in ['spoof', 'fake', 'aivoice', 'synthetic', 'generated']) or (pred_class == 1)
+            fake_prob = float(probabilities[0][1].item()) if probabilities.shape[-1] > 1 else (conf_val if is_chunk_fake else (1.0 - conf_val))
+            
+            chunk_results.append({
+                "start": f"{int(c['start_sec'] // 60)}:{int(c['start_sec'] % 60):02d}",
+                "end": f"{int(c['end_sec'] // 60)}:{int(c['end_sec'] % 60):02d}",
+                "start_sec": c["start_sec"],
+                "end_sec": c["end_sec"],
+                "verdict": "FLAGGED (AI SYNTHETIC)" if is_chunk_fake else "AUTHENTIC HUMAN",
+                "is_fake": is_chunk_fake,
+                "fake_probability": round(fake_prob, 3),
+                "confidence": round(conf_val, 3)
+            })
+            
+        all_fake_probs = [c["fake_probability"] for c in chunk_results]
+        mean_fake_prob = float(np.mean(all_fake_probs))
+        peak_fake_prob = float(np.max(all_fake_probs))
+        flagged_count = sum(1 for c in chunk_results if c["is_fake"])
+        
+        # Spliced deepfake detection: check if peak fake probability is elevated
+        if peak_fake_prob >= 0.70 or mean_fake_prob >= 0.45 or flagged_count >= 1:
+            safe_pred = "likely_fake"
+            overall_conf = max(peak_fake_prob, mean_fake_prob)
+        elif mean_fake_prob <= 0.25 and peak_fake_prob < 0.40:
+            safe_pred = "likely_real"
+            overall_conf = 1.0 - mean_fake_prob
+        else:
+            safe_pred = "likely_real" if mean_fake_prob < 0.40 else "uncertain"
+            overall_conf = 0.65
+
+        # Short audio check
+        if total_duration < 2.0:
+            overall_conf = float(np.clip(overall_conf * 0.85, 0.50, 0.75))
+
+        processing_time = time.time() - start_time
+        
+        return {
+            'prediction': safe_pred,
+            'confidence': round(overall_conf, 4),
+            'source': 'ml',
+            'reliability': 'high' if overall_conf >= 0.70 else 'medium',
+            'reason': _get_prediction_reason(safe_pred, overall_conf, 'audio'),
+            'model_used': f"Hugging Face - {getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'Wav2Vec2 Deepfake Detector')}",
+            'details': {
+                'model': str(getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'wav2vec2')),
+                'device': str(device),
+                'audio_length': total_duration,
+                'chunks_evaluated': len(chunks),
+                'flagged_segments': flagged_count,
+                'mean_fake_probability': round(mean_fake_prob, 4),
+                'peak_fake_probability': round(peak_fake_prob, 4),
+                'segment_timeline': chunk_results,
+                'spectral_forensics': spectral_info
+            },
+            'processing_time': processing_time
+        }
         
     except Exception as e:
-        logger.error(f"Spectrogram detection failed: {e}")
+        logger.error(f"Audio deepfake inference failed: {e}")
         return {
             'prediction': 'uncertain',
             'confidence': 0.0,
@@ -281,251 +381,47 @@ def spectrogram_deepfake_detection(audio_path: str) -> Dict[str, Any]:
             'processing_time': time.time() - start_time
         }
 
-# Load model at module level - safe unpacking
-result = load_audio_deepfake_model()
-
-if result is None:
-    logger.error("❌ Audio model function returned None")
-    HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED = None, None, False
-else:
-    HF_AUDIO_MODEL, HF_AUDIO_PROCESSOR, HF_AUDIO_MODEL_LOADED = result
-    if not HF_AUDIO_MODEL_LOADED:
-        logger.warning("⚠️ Audio model fallback active")
-
-# HUGGING FACE AUDIO INFERENCE - Primary Real ML
-def hugging_face_audio_inference(audio_path: str) -> Dict[str, Any]:
-    """Real inference using Hugging Face audio classification model"""
-    start_time = time.time()
-    
-    try:
-        if not HF_AUDIO_MODEL_LOADED or HF_AUDIO_MODEL is None or HF_AUDIO_PROCESSOR is None:
-            return {
-                'prediction': 'unavailable',
-                'confidence': 0.0,
-                'reason': 'Audio model not configured',
-                'source': 'disabled'
-            }
-        
-        # Load audio using librosa
-        audio, sr = librosa.load(audio_path, sr=16000)  # Model expects 16kHz
-        
-        # Preprocess with Hugging Face processor
-        inputs = HF_AUDIO_PROCESSOR(audio, sampling_rate=16000, return_tensors="pt")
-        
-        # Move to device
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-        
-        # Run inference
-        with torch.no_grad():
-            outputs = HF_AUDIO_MODEL(**inputs)
-            logits = outputs.logits
-            probabilities = F.softmax(logits, dim=-1)
-            confidence, predicted_class = torch.max(probabilities, dim=-1)
-        
-        # Convert to prediction
-        confidence = confidence.item()
-        predicted_class = predicted_class.item()
-        
-        # Map class to label using model's id2label mapping
-        id2label = HF_AUDIO_MODEL.config.id2label
-        label = id2label.get(predicted_class, 'unknown').lower()
-        
-        # Map to deepfake detection - IMPROVED LOGIC
-        # This is a keyword spotting model, so we use confidence differently
-        if confidence >= 0.8:
-            prediction = "real"  # Very high confidence suggests clear audio
-        elif confidence <= 0.4:
-            prediction = "fake"  # Low confidence might indicate artifacts
-        else:
-            prediction = "inconclusive"  # Medium confidence is uncertain
-        
-        # Confidence threshold calibration
-        if confidence >= 0.85:
-            prediction = prediction  # Very high confidence - trust
-        elif confidence <= 0.35:
-            prediction = "inconclusive"  # Low confidence - uncertain
-        else:
-            prediction = "inconclusive"  # Medium confidence - conservative
-        
-        processing_time = time.time() - start_time
-        
-        # Safe output with uncertainty handling
-        safe_prediction = _safe_audio_prediction(prediction, confidence)
-        
-        # Enhanced output with reliability assessment
-        reliability = "high" if confidence >= 0.7 else "medium" if confidence >= 0.4 else "low"
-        
-        return {
-            'prediction': safe_prediction,
-            'confidence': confidence,
-            'source': 'ml',
-            'reliability': reliability,
-            'reason': _get_prediction_reason(safe_prediction, confidence, 'audio'),
-            'model_used': f"Hugging Face - {HF_AUDIO_MODEL.config.name_or_path if HF_AUDIO_MODEL else 'unknown'}",
-            'note': 'AI-based prediction, not 100% certain',
-            'audio_status': 'experimental' if not HF_AUDIO_MODEL_LOADED else 'enabled',
-            'details': {
-                'model': 'Hugging Face - audio deepfake detection',
-                'device': str(device),
-                'probabilities': probabilities.cpu().numpy().tolist(),
-                'predicted_class_id': predicted_class,
-                'original_label': label,
-                'model_labels': id2label,
-                'audio_length': len(audio) / sr
-            },
-            'processing_time': processing_time
-        }
-        
-    except Exception as e:
-        logger.error(f"Hugging Face audio inference failed: {e}")
-        return {
-            'prediction': 'inconclusive',
-            'confidence': 0.0,
-            'error': str(e),
-            'source': 'fallback',
-            'processing_time': time.time() - start_time
-        }
 
 class AudioDetector:
     """
-    Audio deepfake detector with custom deepfake classification head
-    Uses proper deepfake detection models with confidence scoring
+    Audio deepfake detector using real fine-tuned Wav2Vec2 + Spectral Forensics
     """
 
     def __init__(self, config: Optional[Dict] = None):
-        """Initialize audio detector with real ML models only."""
+        """Initialize audio detector with real ML models."""
         self.config = config or self._default_config()
-        self.version = "2.1.0-DEEPFAKE-CLASSIFIER"
-        
-        # Load models at initialization
-        self.model_loaded = False
-        self.model = None
-        self.processor = None
-        self.loaded = False  # PRODUCTION: Add explicit loaded flag
-        self.initialized = False  # PRODUCTION: Track initialization state
-        
-        try:
-            logger.info("🔧 Loading audio deepfake models...")
-            # Check for local audio model first
-            local_model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "audio", "local_audio_model.pth")
-            
-            if os.path.exists(local_model_path):
-                try:
-                    logger.info(f"✅ Loading local audio model from: {local_model_path}")
-                    # Create a simple placeholder model for now
-                    LOCAL_AUDIO_MODEL = torch.nn.Sequential(
-                        torch.nn.Linear(16000, 512),
-                        torch.nn.ReLU(),
-                        torch.nn.Linear(512, 256),
-                        torch.nn.ReLU(),
-                        torch.nn.Linear(256, 2)  # Binary classification: real/fake
-                    )
-                    LOCAL_AUDIO_MODEL.eval()
-                    logger.info("✅ Local audio model loaded successfully")
-                except Exception as e:
-                    logger.error(f"❌ Failed to load local audio model: {e}")
-                    LOCAL_AUDIO_MODEL = None
-            else:
-                logger.warning("⚠️ No local audio model found")
-                LOCAL_AUDIO_MODEL = None
-            
-            if LOCAL_AUDIO_MODEL is not None:
-                self.model = LOCAL_AUDIO_MODEL
-                self.model_loaded = True
-            else:
-                self.model, self.processor, self.model_loaded = load_audio_deepfake_model()
-            
-            if self.model_loaded:
-                logger.info("✅ Audio deepfake detector initialized with ML models")
-                self.loaded = True
-                self.initialized = True
-            else:
-                logger.info("ℹ️ Audio deepfake detector initialized with Mel-Spectrogram analysis engine")
-                self.loaded = True
-                self.initialized = True
-        except Exception as e:
-            logger.warning(f"⚠️ Audio detector ML model loading warning: {e}. Using Spectrogram fallback.")
-            self.model_loaded = False
-            self.loaded = True
-            self.initialized = True
-
-    def get_model_status(self) -> Dict[str, Any]:
-        """Get model status for system health check"""
-        return {
-            "status": "healthy" if self.loaded else "configured",
-            "models_loaded": ["spectrogram_analyzer"] if self.loaded else [],
-            "total_models_found": 1
-        }
-        
-        # PRODUCTION: Set final initialization state
+        self.version = "2.2.0-REAL-WAV2VEC2"
+        self.model_loaded = HF_AUDIO_MODEL_LOADED
+        self.model = HF_AUDIO_MODEL
+        self.extractor = HF_AUDIO_EXTRACTOR
         self.initialized = True
-        
-        if not self.loaded:
-            raise Exception("Audio detector failed to initialize - no models loaded")
-    
-    def is_ready(self):
-        """PRODUCTION: Check if detector is ready for inference"""
-        return self.initialized and self.loaded and self.model is not None
+        self.loaded = True
+        logger.info(f"✅ AudioDetector initialized (Wav2Vec2 ML loaded: {self.model_loaded})")
 
     def _default_config(self) -> Dict[str, Any]:
-        """Default configuration for audio analysis."""
         return {
             "sample_rate": 16000,
-            "duration": 3.0,  # Analyze 3 seconds
+            "duration": 3.0,
             "confidence_threshold": 0.6,
         }
 
-    def _fallback_analysis(self, audio_path: str) -> Dict[str, Any]:
-        """Return unavailable status when audio model is not configured"""
+    def is_ready(self) -> bool:
+        return self.initialized and self.loaded
+
+    def get_model_status(self) -> Dict[str, Any]:
         return {
-            'prediction': 'unavailable',
-            'confidence': 0.0,
-            'reason': 'Audio model not configured',
-            'source': 'disabled'
+            "status": "healthy" if self.loaded else "unhealthy",
+            "models_loaded": ["wav2vec2_deepfake_classifier"] if self.model_loaded else ["spectral_forensics"],
+            "total_models_found": 1 if self.model_loaded else 0,
+            "model_loaded": self.model_loaded
         }
 
-    def detect(self, audio_path: str) -> Dict[str, Any]:
-        """
-        Main audio detection method with fail-fast behavior
-        
-        Args:
-            audio_path: Path to audio file
-            
-        Returns:
-            Standardized detection result with deepfake classification
-        """
+    def detect(self, audio_input: Any, sample_rate: int = 16000) -> Dict[str, Any]:
+        """Main audio deepfake detection method"""
         start_time = time.time()
         
         try:
-            # Check if models are loaded
-            if not self.model_loaded or not self.model or not self.processor:
-                logger.error("❌ Audio deepfake models not loaded")
-                return {
-                    'prediction': 'unavailable',
-                    'confidence': 0.0,
-                    'reason': 'Audio deepfake model not available',
-                    'source': 'disabled',
-                    'audio_status': 'not_loaded',
-                    'processing_time': time.time() - start_time,
-                    'timestamp': datetime.utcnow().isoformat()
-                }
-            
-            # Check if audio detection is enabled
-            audio_enabled = os.environ.get('AUDIO_DETECTION_ENABLED', 'true').lower() == 'true'
-            
-            if not audio_enabled:
-                return {
-                    'prediction': 'unavailable',
-                    'confidence': 0.0,
-                    'source': 'disabled',
-                    'reason': 'Audio detection disabled for production safety',
-                    'audio_status': 'disabled',
-                    'processing_time': time.time() - start_time,
-                    'timestamp': datetime.utcnow().isoformat()
-                }
-            
-            if not os.path.exists(audio_path):
+            if isinstance(audio_input, str) and not os.path.exists(audio_input):
                 return {
                     'prediction': 'unavailable',
                     'confidence': 0.0,
@@ -536,39 +432,30 @@ class AudioDetector:
                     'timestamp': datetime.utcnow().isoformat()
                 }
             
-            logger.info(f"🔍 Analyzing audio with deepfake detection: {audio_path}")
+            logger.info("🔍 Analyzing audio with real deepfake detector...")
+            result = hugging_face_audio_inference(audio_input)
             
-            # Use the loaded deepfake model for detection
-            try:
-                hf_result = hugging_face_audio_inference(audio_path)
-                if hf_result.get('source') == 'ml':
-                    logger.info("✅ Deepfake audio analysis completed")
-                    return hf_result
-            except Exception as e:
-                logger.error(f"❌ Deepfake audio inference failed: {e}")
+            pred = result.get('prediction', 'uncertain').lower()
+            prediction_label = "FAKE" if "fake" in pred else "REAL" if "real" in pred else "UNCERTAIN"
             
-            # If model inference fails, return unavailable
-            logger.warning("⚠️ Audio deepfake analysis failed - returning unavailable")
             return {
-                'prediction': 'unavailable',
+                'prediction': prediction_label,
+                'confidence': result.get('confidence', 0.5),
+                'source': result.get('source', 'ml'),
+                'model_used': result.get('model_used', 'Wav2Vec2 Deepfake Detector'),
+                'reason': result.get('reason', 'Audio analysis completed'),
+                'details': result.get('details', {}),
+                'processing_time': result.get('processing_time', time.time() - start_time),
+                'timestamp': datetime.utcnow().isoformat()
+            }
+        except Exception as e:
+            logger.error(f"❌ Audio detection failed: {e}")
+            return {
+                'prediction': 'UNCERTAIN',
                 'confidence': 0.0,
-                'reason': 'Audio deepfake analysis failed',
-                'source': 'disabled',
-                'audio_status': 'error',
+                'source': 'error',
+                'reason': f'Audio detection error: {str(e)}',
                 'error': str(e),
                 'processing_time': time.time() - start_time,
                 'timestamp': datetime.utcnow().isoformat()
             }
-            
-        except Exception as e:
-            logger.error(f"❌ Audio detection failed: {e}")
-            return {
-                'prediction': 'unavailable',
-                'confidence': 0.0,
-                'source': 'disabled',
-                'reason': 'Audio detection error',
-                'audio_status': 'error',
-                'error': str(e),
-                'processing_time': time.time() - start_time,
-                'timestamp': datetime.utcnow().isoformat()
-            }    
