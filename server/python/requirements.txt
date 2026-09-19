@@ -70,7 +70,7 @@ prometheus-client>=0.17.0
 prometheus-fastapi-instrumentator>=6.0.0
 
 # WebSocket Support
-websockets>=11.0
+websockets>=16.1.1
 
 # Build Tools
 setuptools>=68.0.0
