@@ -44,7 +44,7 @@ COPY package*.json tsconfig.json ./
 COPY server/package*.json ./server/
 
 # Install Node dependencies and build Node server
-RUN npm ci
+RUN npm ci --legacy-peer-deps
 COPY server/ ./server/
 COPY shared/ ./shared/
 RUN npm run build:server
