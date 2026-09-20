@@ -134,12 +134,19 @@ async function checkSystemResources(): Promise<ComponentStatus> {
 
 async function checkMLModels(): Promise<ComponentStatus> {
   try {
-    const modelPath = path.join(__dirname, '../python/models');
+    const possiblePaths = [
+      path.join(process.cwd(), 'python', 'models'),
+      path.join(process.cwd(), 'server', 'python', 'models'),
+      path.join(__dirname, '../python/models'),
+      path.join(__dirname, '../../server/python/models'),
+      path.join(__dirname, '../../../server/python/models')
+    ];
+    const modelPath = possiblePaths.find(p => fs.existsSync(p)) || possiblePaths[0];
     const modelFiles = [
-      'resnet50_deepfake.pth',
-      'efficientnet_b4_deepfake.bin',
-      'xception_c23.pth',
-      'haarcascade_frontalface_default.xml'
+      'haarcascade_frontalface_default.xml',
+      'models--dima806--deepfake_vs_real_image_detection',
+      'dfdc_efficientnet_b7',
+      'xception'
     ];
     
     const modelsFound = modelFiles.filter(file => 

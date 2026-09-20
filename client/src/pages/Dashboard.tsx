@@ -404,23 +404,23 @@ const Dashboard: React.FC = () => {
                 </h1>
 
                 {/* Subtitle */}
-                <p className="text-gray-300 text-[17px] leading-relaxed max-w-2xl font-light mb-4">
-                  Our advanced detection system helps you authenticate media with 
-                  <span className="text-cyan-400 font-medium">unprecedented accuracy</span>, exposing manipulated content across images, videos, and audio.
+                <p className="text-gray-300 text-[17px] leading-relaxed max-w-2xl font-light mb-3">
+                  SatyaAI helps you verify digital media and detect synthetic manipulation across{" "}
+                  <span className="text-cyan-400 font-medium">images, videos, audio, and text</span>.
                 </p>
                 <p className="text-gray-400 text-[15px] leading-relaxed max-w-2xl mb-8">
-                  Upload your files or use your webcam for real-time analysis and get detailed authenticity reports instantly.
+                  Upload files or stream live video to receive instant authenticity scores and verifiable proof reports.
                 </p>
 
                 {/* Feature Highlights */}
                 <div className="flex items-center gap-8 text-[14px] text-gray-400">
                   <div className="flex items-center gap-3">
-                    <div className="w-2 h-2 bg-blue-500/30 rounded-full"></div>
-                    <span>Real-time Analysis</span>
+                    <div className="w-2 h-2 bg-cyan-400/80 rounded-full"></div>
+                    <span>Multi-Modal Detection</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <div className="w-2 h-2 bg-blue-400/30 rounded-full"></div>
-                    <span>ML-Powered Detection</span>
+                    <div className="w-2 h-2 bg-blue-400/80 rounded-full"></div>
+                    <span>Verifiable Proof of Analysis</span>
                   </div>
                 </div>
 

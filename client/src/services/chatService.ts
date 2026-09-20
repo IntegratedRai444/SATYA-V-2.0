@@ -50,40 +50,39 @@ export const sendMessage = async (
   suggestions?: string[];
 }> => {
   try {
-    const formData = new FormData();
-    formData.append('message', message);
-
-    if (conversationId) {
-      formData.append('conversationId', conversationId);
+    let response;
+    if (files.length > 0) {
+      const formData = new FormData();
+      formData.append('message', message);
+      if (conversationId) formData.append('conversationId', conversationId);
+      files.forEach((file, index) => formData.append(`file${index}`, file));
+      if (Object.keys(options).length > 0) formData.append('options', JSON.stringify(options));
+      response = await api.upload<any>('/chat/message', formData, { requiresAuth: false } as any);
+    } else {
+      response = await api.post<any>(
+        '/chat/message',
+        {
+          message,
+          conversationId,
+          options
+        },
+        { requiresAuth: false } as any
+      );
     }
-
-    // Append files if any
-    files.forEach((file, index) => {
-      formData.append(`file${index}`, file);
-    });
-
-    // Append options
-    if (Object.keys(options).length > 0) {
-      formData.append('options', JSON.stringify(options));
-    }
-
-    const response = await api.post<ChatResponse>(
-      '/chat/message',
-      formData
-    );
 
     const apiData = response.data;
+    const reply = apiData?.data?.response || apiData?.response || '';
 
-    if (!apiData.response) {
+    if (!reply) {
       throw new Error('Failed to send message');
     }
 
     return {
-      response: apiData.response || '',
-      conversationId: (apiData as { conversationId?: string })?.conversationId || conversationId || uuidv4(),
+      response: reply,
+      conversationId: apiData?.data?.conversationId || apiData?.conversationId || conversationId || uuidv4(),
       messageId: uuidv4(),
-      sources: apiData.sources,
-      suggestions: apiData.suggestions,
+      sources: apiData?.data?.sources || apiData?.sources,
+      suggestions: apiData?.data?.suggestions || apiData?.suggestions,
     };
   } catch (error) {
     logger.error('Error sending message', error as Error);
@@ -96,13 +95,11 @@ export const sendMessage = async (
  */
 export const getChatHistory = async (): Promise<ChatHistoryItem[]> => {
   try {
-    const response = await api.get<{
-      data: ChatHistoryItem[];
-    }>('/chat/history');
-
-    return response.data?.data || [];
+    const response = await api.get<any>('/chat/history', { requiresAuth: false } as any);
+    const historyList = response.data?.data || (Array.isArray(response.data) ? response.data : []);
+    return Array.isArray(historyList) ? historyList : [];
   } catch (error) {
-    logger.error('Error fetching chat history', error as Error);
+    logger.warn('Error fetching chat history, returning empty history:', error);
     return [];
   }
 };

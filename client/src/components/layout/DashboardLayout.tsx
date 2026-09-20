@@ -72,8 +72,8 @@ const DashboardLayoutContent = ({ children }: DashboardLayoutProps) => {
       {/* Top Navbar */}
       <Navbar />
       
-      {/* Main Content Area - Flex layout with sidebar */}
-      <div className="flex-1 flex overflow-hidden relative">
+      {/* Main Content Area - Flex layout with sidebar (pt-16 offsets the fixed 64px navbar) */}
+      <div className="flex-1 flex overflow-hidden relative pt-16">
         {/* Sidebar - Part of flex layout */}
         <Sidebar 
           isExpanded={isSidebarExpanded} 

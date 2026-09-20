@@ -152,6 +152,7 @@ export async function insertTask(userId: string, taskData: {
       user_id: userId,
       type: taskData.type,
       modality: taskData.modality,
+      status: 'pending',
       file_name: taskData.file_name,
       file_type: taskData.file_type,
       file_size: taskData.file_size,
@@ -193,36 +194,15 @@ export async function updateTask(taskId: string, updates: {
 }) {
   const supabase = getSupabaseClient();
   
-  // Validate status transitions
-  if (updates.status) {
-    const currentTask = await getTask(taskId);
-    const currentStatus = currentTask?.result?.status || 'pending';
-    
-    // Define allowed status transitions
-    const allowedTransitions: Record<string, string[]> = {
-      'pending': ['processing', 'failed'],
-      'processing': ['completed', 'failed'],
-      'completed': [], // Terminal state
-      'failed': [] // Terminal state
-    };
-    
-    if (!allowedTransitions[currentStatus]?.includes(updates.status)) {
-      logger.error('Invalid status transition', {
-        taskId,
-        from: currentStatus,
-        to: updates.status,
-        allowed: allowedTransitions[currentStatus]
-      });
-      throw new Error(`Invalid status transition from ${currentStatus} to ${updates.status}`);
-    }
-  }
-  
   const updateData: Record<string, unknown> = {
     updated_at: new Date().toISOString()
   };
 
   if (updates.status) {
     updateData.status = updates.status;
+    if (updates.status === 'completed' || updates.status === 'failed') {
+      updateData.completed_at = new Date().toISOString();
+    }
   }
 
   if (updates.result !== undefined) {

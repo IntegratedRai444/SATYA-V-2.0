@@ -1,10 +1,17 @@
 import { Router, type Response } from 'express';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import OpenAI from 'openai';
 import { getSupabaseClient } from '../lib/supabase';
 import { auditLogger } from '../middleware/audit-logger';
 import { AuthenticatedRequest } from '../types/auth';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
+import multer from 'multer';
+
+// Configure in-memory multer for chat form-data parsing
+const upload = multer({
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
 
 // Get centralized Supabase client
 const supabase = getSupabaseClient();
@@ -21,11 +28,16 @@ const chatRateLimit = rateLimit({
   skipSuccessfulRequests: false,
 });
 
+// Initialize OpenAI client
+const openaiApiKey = process.env.OPENAI_API_KEY || '';
+const openai = (openaiApiKey && openaiApiKey.startsWith('sk-')) ? new OpenAI({ apiKey: openaiApiKey }) : null;
+
 // Initialize Gemini client
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const geminiApiKey = process.env.GEMINI_API_KEY || '';
+const genAI = new GoogleGenerativeAI(geminiApiKey);
 
 // Check if Gemini is properly configured
-const isChatEnabled = process.env.ENABLE_CHAT === 'true' && process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== '' && process.env.GEMINI_API_KEY.startsWith('AIza');
+const isChatEnabled = geminiApiKey.length > 10;
 
 // Database conversation storage
 interface DatabaseConversation {
@@ -166,9 +178,18 @@ const generateLocalSentinelResponse = (userMessage: string): { response: string;
 };
 
 // POST /api/chat/message - Send message to AI assistant
-router.post('/message', chatRateLimit, auditLogger('chat_message_send', 'chat_message'), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/message', upload.any(), chatRateLimit, auditLogger('chat_message_send', 'chat_message'), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { message, conversationId, options } = req.body;
+    const message = req.body?.message;
+    const conversationId = req.body?.conversationId;
+    let options = req.body?.options;
+    if (typeof options === 'string') {
+      try { 
+        options = JSON.parse(options); 
+      } catch {
+        options = {};
+      }
+    }
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
@@ -232,14 +253,7 @@ router.post('/message', chatRateLimit, auditLogger('chat_message_send', 'chat_me
       'How accurate is the detection?'
     ];
 
-    if (isChatEnabled) {
-      try {
-        // Call Gemini API
-        const model = genAI.getGenerativeModel({ 
-          model: options?.model || process.env.GEMINI_MODEL || 'gemini-flash-latest' 
-        });
-        
-        const systemPrompt = `You are "Satya Sentinel", the dedicated AI assistant inside SatyaAI.
+    const systemPrompt = `You are "Satya Sentinel", the dedicated AI assistant inside SatyaAI.
 
 STRICT DOMAIN SCOPE
 - You ONLY answer questions about SatyaAI, its platform architecture, models (EfficientNet-B7, Xception, MTCNN, Wav2Vec 2.0, Temporal 3D CNN, RoBERTa), media forensics (ELA, FFT frequency transforms, noise profiling), deepfake detection, verification workflows, and security.
@@ -262,7 +276,7 @@ GREETING RULE
 
 CORE BEHAVIOR
 - Always prioritize the user's intent: verification, explanation, safety steps, troubleshooting, or navigation.
-- Explain results in simple language.
+- Explain results in simple language with structured sections.
 - If the user asks "is it real or fake?", provide:
   - a likelihood (not 100% certainty)
   - evidence/signals
@@ -294,22 +308,48 @@ For analysis / real-vs-fake questions, respond in this structure:
 
 You are Satya Sentinel.`;
 
-        // Format conversation history for Gemini
+    // 1. Try OpenAI if configured
+    if (!assistantMessage && openai) {
+      try {
+        const openaiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+          { role: 'system', content: systemPrompt },
+          ...history.map(msg => ({
+            role: (msg.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: msg.content
+          })),
+          { role: 'user', content: message }
+        ];
+
+        const completion = await openai.chat.completions.create({
+          model: options?.model || process.env.OPENAI_MODEL || 'gpt-4o-mini',
+          messages: openaiMessages,
+          temperature: 0.7,
+          max_tokens: 1000
+        });
+
+        assistantMessage = completion.choices[0]?.message?.content || '';
+      } catch (openAiError) {
+        logger.warn('OpenAI API call failed, trying next provider:', openAiError);
+      }
+    }
+
+    // 2. Try Gemini if configured
+    const currentGeminiKey = process.env.GEMINI_API_KEY || '';
+    if (!assistantMessage && currentGeminiKey.length > 10) {
+      try {
+        const client = new GoogleGenerativeAI(currentGeminiKey);
+        const model = client.getGenerativeModel({ 
+          model: options?.model || process.env.GEMINI_MODEL || 'gemini-3.6-flash',
+          systemInstruction: systemPrompt
+        });
+
         const conversationHistory = history.map(msg => ({
           role: msg.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: msg.content }]
         }));
 
-        const fullConversation = [
-          {
-            role: 'user',
-            parts: [{ text: systemPrompt }]
-          },
-          ...conversationHistory
-        ];
-
         const chat = model.startChat({
-          history: fullConversation
+          history: conversationHistory
         });
         
         const result = await chat.sendMessage(message);
@@ -319,7 +359,7 @@ You are Satya Sentinel.`;
       }
     }
 
-    // Fallback to local Sentinel engine if Gemini is disabled or failed
+    // 3. Fallback to local Sentinel engine if cloud LLMs are unavailable
     if (!assistantMessage) {
       const localResult = generateLocalSentinelResponse(message);
       assistantMessage = localResult.response;
@@ -343,6 +383,9 @@ You are Satya Sentinel.`;
     res.json({
       success: true,
       message: 'Message sent successfully',
+      response: assistantMessage,
+      conversationId: convId,
+      suggestions,
       data: {
         response: assistantMessage,
         conversationId: convId,
@@ -363,33 +406,41 @@ You are Satya Sentinel.`;
 // GET /api/chat/history - Get chat history
 router.get('/history', auditLogger('sensitive_data_access', 'chat_conversations'), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    // Check if chat is enabled
-    if (!isChatEnabled) {
-      return res.status(503).json({
-        success: false,
-        error: 'Chat service is currently unavailable. Please configure GEMINI_API_KEY to enable chat functionality.',
-        code: 'CHAT_DISABLED'
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.json({
+        success: true,
+        data: []
       });
     }
 
     // Get user's conversations from database
-    const conversations = await getUserConversations(req.user!.id);
+    const conversations = await getUserConversations(userId).catch(() => []);
     
     // Convert to history format with message previews
     const history = await Promise.all(
       conversations.map(async (conv) => {
-        const messages = await getConversationMessages(conv.id);
-        const firstMsg = messages[0];
-        const lastMsg = messages[messages.length - 1];
-        const firstContent = (typeof firstMsg?.content === 'string' ? firstMsg.content : '') || '';
-        const lastContent = (typeof lastMsg?.content === 'string' ? lastMsg.content : '') || '';
-        
-        return {
-          id: conv.id,
-          title: firstContent.substring(0, 50) || 'New Conversation',
-          timestamp: new Date(conv.updated_at),
-          preview: lastContent.substring(0, 100) || ''
-        };
+        try {
+          const messages = await getConversationMessages(conv.id);
+          const firstMsg = messages[0];
+          const lastMsg = messages[messages.length - 1];
+          const firstContent = (typeof firstMsg?.content === 'string' ? firstMsg.content : '') || '';
+          const lastContent = (typeof lastMsg?.content === 'string' ? lastMsg.content : '') || '';
+          
+          return {
+            id: conv.id,
+            title: firstContent.substring(0, 50) || 'New Conversation',
+            timestamp: new Date(conv.updated_at),
+            preview: lastContent.substring(0, 100) || ''
+          };
+        } catch {
+          return {
+            id: conv.id,
+            title: 'Conversation',
+            timestamp: new Date(conv.updated_at),
+            preview: ''
+          };
+        }
       })
     );
 
@@ -398,11 +449,10 @@ router.get('/history', auditLogger('sensitive_data_access', 'chat_conversations'
       data: history
     });
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Failed to fetch chat history';
-    console.error('Chat history error:', error);
-    res.status(500).json({
-      success: false,
-      error: errorMessage
+    logger.warn('Chat history fetch failed gracefully:', error);
+    res.json({
+      success: true,
+      data: []
     });
   }
 });

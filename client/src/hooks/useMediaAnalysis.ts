@@ -48,7 +48,10 @@ export function useMediaAnalysis(type: MediaType) {
                 // Map the direct result to the expected AnalysisResult structure
                 const details = directResult?.details || directResult?.data?.details || {};
                 const metrics = directResult?.metrics || directResult?.data?.metrics || {};
-                const isFake = details.isDeepfake ?? (directResult.prediction === 'FAKE' || directResult.prediction === 'likely_fake');
+                const isFake = details.isDeepfake ?? details.is_manipulated ?? details.is_deepfake ?? (
+                    String(directResult.prediction || directResult.authenticity || '').toLowerCase().includes('fake') ||
+                    String(directResult.prediction || directResult.authenticity || '').toLowerCase().includes('manipulated')
+                );
                 const confidence = metrics.confidence ?? directResult.confidence ?? 0.5;
 
                 const mappedResult: AnalysisResult = {

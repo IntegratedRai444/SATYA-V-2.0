@@ -194,46 +194,6 @@ export default function Help() {
           </div>
         </CardContent>
       </Card>
-
-      {/* Contact & Support */}
-      <Card>
-        <CardHeader>
-          <CardTitle>📞 Contact & Support</CardTitle>
-          <CardDescription>Get help when you need it</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <h4 className="font-semibold mb-3">Getting Help</h4>
-              <ul className="space-y-2 text-sm text-muted-foreground">
-                <li>• Check this help documentation first</li>
-                <li>• Review the FAQ section above</li>
-                <li>• Check browser console for error messages</li>
-                <li>• Ensure stable internet connection</li>
-              </ul>
-            </div>
-            <div>
-              <h4 className="font-semibold mb-3">System Requirements</h4>
-              <ul className="space-y-2 text-sm text-muted-foreground">
-                <li>• Modern web browser (Chrome, Firefox, Safari)</li>
-                <li>• JavaScript enabled</li>
-                <li>• Stable internet connection</li>
-                <li>• Minimum 4GB RAM recommended</li>
-              </ul>
-            </div>
-          </div>
-          <div className="mt-6 pt-6 border-t">
-            <div className="flex gap-4">
-              <Button variant="outline">
-                View Documentation
-              </Button>
-              <Button variant="outline">
-                Report Issue
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 }

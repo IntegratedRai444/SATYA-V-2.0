@@ -175,18 +175,6 @@ class WebSocketService {
 
         const onOpen = () => {
           clearTimeout(connectionTimeout);
-          logger.info('WebSocket connection established successfully');
-          this.setState('connected');
-          this.reconnectAttempts = 0;
-          this.setupHeartbeat();
-          this.flushMessageQueue();
-          
-          // Send auth message with token
-          if (authToken) {
-            this.send({ type: 'auth', token: authToken });
-          }
-          
-          this.emit('connected');
           resolve(true);
         };
 
@@ -430,10 +418,6 @@ class WebSocketService {
     this.isAuthenticated = false;
     this.missedHeartbeats = 0;
     this.isProcessingQueue = false;
-  }
-
-  private setupHeartbeat(): void {
-    this.startHeartbeat();
   }
 
   private startHeartbeat(): void {

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import ChatInterface from '@/components/chat/ChatInterface';
-import { Zap, MessageCircle } from 'lucide-react';
+import { Shield, Sparkles } from 'lucide-react';
 
 const AIAssistant: React.FC = () => {
   const location = useLocation();
@@ -20,24 +20,30 @@ const AIAssistant: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[#0a0a0a]">
       {/* Header */}
-      <div className="bg-gradient-to-r from-emerald-900/20 to-cyan-900/20 border-b border-emerald-500/20 px-6 py-4">
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center">
-              <Zap className="w-5 h-5 text-white" strokeWidth={2.5} />
+      <div className="bg-[#161B22] border-b border-white/10 px-6 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3.5">
+            <div className="relative">
+              <div className="w-10 h-10 rounded-xl bg-[#00BFFF]/15 border border-[#00BFFF]/30 flex items-center justify-center text-[#00BFFF] shadow-md shadow-cyan-500/10">
+                <Shield className="w-5 h-5" strokeWidth={2.2} />
+              </div>
+              <div className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-[#00BFFF] rounded-full border-2 border-[#161B22] animate-pulse"></div>
             </div>
-            <div className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-400 rounded-full border-2 border-[#0a0a0a] animate-pulse"></div>
+            <div>
+              <h1 className="text-lg font-bold text-white flex items-center gap-2">
+                Satya Sentinel
+                <span className="text-[11px] font-medium text-[#00BFFF] bg-[#00BFFF]/10 border border-[#00BFFF]/20 px-2 py-0.5 rounded-full">
+                  Forensic Copilot
+                </span>
+              </h1>
+              <p className="text-xs text-gray-400">
+                Synthetic media detection guidance and forensic anomaly explanation
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              Satya Sentinel
-              <span className="text-xs font-normal text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                Online
-              </span>
-            </h1>
-            <p className="text-sm text-gray-400">
-              Your AI assistant for deepfake detection and media analysis
-            </p>
+          <div className="hidden sm:flex items-center gap-2 text-xs text-gray-400 bg-white/5 border border-white/10 px-3 py-1.5 rounded-lg">
+            <Sparkles className="w-3.5 h-3.5 text-[#00BFFF]" />
+            <span>Multi-modal Forensic Assistant</span>
           </div>
         </div>
       </div>
@@ -45,20 +51,6 @@ const AIAssistant: React.FC = () => {
       {/* Chat Interface */}
       <div className="flex-1 overflow-hidden">
         <ChatInterface initialPrompt={initialPrompt} />
-      </div>
-
-      {/* Footer Info */}
-      <div className="bg-[#0f0f0f] border-t border-gray-800 px-6 py-3">
-        <div className="flex items-center justify-between text-xs text-gray-500">
-          <div className="flex items-center gap-2">
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>Powered by OpenAI GPT-4o-mini</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <span>Model: gpt-4o-mini</span>
-            <span className="text-emerald-400">● Connected</span>
-          </div>
-        </div>
       </div>
     </div>
   );

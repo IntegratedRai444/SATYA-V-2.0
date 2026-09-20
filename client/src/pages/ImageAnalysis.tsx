@@ -227,7 +227,7 @@ const ImageAnalysis: React.FC = () => {
                   <>
                     {/* Thumbnail preview */}
                     {previewUrl ? (
-                      <div className="relative w-28 h-28 rounded-2xl overflow-hidden border-2 border-cyan-500/50 shadow-lg shadow-cyan-500/20">
+                      <div className="relative w-28 h-28 rounded-2xl overflow-hidden border-2 border-[#00BFFF]/60 shadow-md">
                         <img 
                           src={previewUrl} 
                           alt="Upload preview" 
@@ -252,7 +252,7 @@ const ImageAnalysis: React.FC = () => {
                           handleAnalyze();
                         }}
                         disabled={isAnalyzing}
-                        className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 disabled:opacity-50 text-white font-bold px-8 py-3 rounded-xl shadow-lg shadow-cyan-500/25 transition-all duration-200 flex items-center gap-2"
+                        className="bg-[#00BFFF] hover:bg-[#0099cc] disabled:opacity-50 text-white font-semibold px-7 py-2.5 rounded-xl transition-all duration-150 flex items-center gap-2"
                       >
                         {isAnalyzing ? (
                           <>
@@ -273,7 +273,7 @@ const ImageAnalysis: React.FC = () => {
                           handleReset();
                         }}
                         disabled={isAnalyzing}
-                        className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-300 px-6 py-3 rounded-xl font-medium transition-all duration-200 flex items-center gap-2 border border-gray-700"
+                        className="bg-[#1e2330] hover:bg-[#282f40] disabled:opacity-50 text-gray-200 px-5 py-2.5 rounded-xl font-medium transition-all duration-150 flex items-center gap-2 border border-gray-700/80"
                       >
                         <Upload className="w-4 h-4" />
                         Change Image

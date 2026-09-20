@@ -10,7 +10,7 @@ import multer, { FileFilterCallback } from 'multer';
 import { insertTask, getTask, updateTask, getSupabaseClient } from '../lib/supabase';
 import { pythonBridge } from '../services/python-http-bridge';
 import { randomUUID } from 'crypto';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { authenticateToken, optionalAuth } from '../middleware/auth.middleware';
 import { requestIdMiddleware } from '../middleware/request-id';
 import { analysisRateLimit } from '../middleware/rate-limiter';
 import { logger } from '../config/logger';
@@ -280,7 +280,7 @@ async function executeQueuedAnalysis(
 /**
  * 📝 Text Analysis Endpoint - JSON-based, no file upload
  */
-router.post('/text', authenticateToken, async (req: Request, res: Response) => {
+router.post('/text', optionalAuth, async (req: Request, res: Response) => {
   const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
   const userId = req.user?.id;
   const { text } = req.body || {};
@@ -322,9 +322,6 @@ router.post('/text', authenticateToken, async (req: Request, res: Response) => {
 
     if (taskId) {
       try {
-        await updateTask(taskId, {
-          status: 'processing'
-        });
         await updateTask(taskId, {
           status: 'completed',
           result: pythonResponse,
@@ -404,54 +401,36 @@ const handleAnalysis = async (req: Request, res: Response) => {
       ));
     }
 
-    if (isDevelopmentMode()) {
-      try {
-        const result = await executeDirectPythonAnalysis(type, file, correlationId, userId);
-        return res.status(200).json(createSuccessResponse({
-          status: 'completed',
-          result,
-          jobId: result?.jobId,
-          executionMode: 'development',
-          processingTime: Date.now(),
-        }, 'Analysis completed successfully', correlationId));
-      } catch (error) {
-        return res.status(500).json(createErrorResponse('Analysis failed', correlationId, { error: (error as Error).message }));
-      }
+    try {
+      const result = await executeDirectPythonAnalysis(type, file, correlationId, userId);
+      return res.status(200).json(createSuccessResponse({
+        status: 'completed',
+        result,
+        jobId: result?.jobId,
+        executionMode: isDevelopmentMode() ? 'development' : 'production',
+        processingTime: Date.now(),
+      }, 'Analysis completed successfully', correlationId));
+    } catch (error) {
+      return res.status(500).json(createErrorResponse('Analysis failed', correlationId, { error: (error as Error).message }));
     }
-
-    if (isProductionMode()) {
-      try {
-        const { jobId } = await executeQueuedAnalysis(type, file, userId!, correlationId);
-        return res.status(202).json(createSuccessResponse({
-          jobId,
-          status: 'processing',
-          executionMode: 'production',
-          message: 'Analysis job queued successfully',
-        }, 'Analysis job queued for processing', correlationId));
-      } catch (error) {
-        return res.status(500).json(createErrorResponse('Failed to queue analysis job', correlationId, { error: (error as Error).message }));
-      }
-    }
-
-    return res.status(500).json(createErrorResponse('Invalid execution mode', correlationId));
   } catch (error) {
     return res.status(500).json(createErrorResponse('Internal server error', correlationId, { error: (error as Error).message }));
   }
 };
 
-router.post('/analysis/:type', authenticateToken, upload.single('file'), handleAnalysis);
+router.post('/analysis/:type', optionalAuth, upload.single('file'), handleAnalysis);
 
-router.post('/unified/image', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+router.post('/unified/image', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
   req.params.type = 'image';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/video', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+router.post('/unified/video', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
   req.params.type = 'video';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/audio', authenticateToken, upload.single('file'), (req: Request, res: Response) => {
+router.post('/unified/audio', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
   req.params.type = 'audio';
   return handleAnalysis(req, res);
 });

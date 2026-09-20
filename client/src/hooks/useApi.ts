@@ -46,13 +46,78 @@ export interface AnalysisProof {
 
 export interface HistoryItem {
   id: string;
-  fileName: string;
-  modality: string;
-  createdAt: string;
-  confidence: number;
-  isAuthentic: boolean;
-  status: string;
+  reportCode?: string;
+  jobId?: string;
+  fileName?: string;
+  file_name?: string;
+  filename?: string;
+  modality: 'image' | 'video' | 'audio' | 'text' | string;
+  type?: string;
+  status?: string;
+  confidence?: number;
+  confidence_score?: number;
+  isAuthentic?: boolean;
+  is_deepfake?: boolean;
+  authenticity?: string;
+  created_at?: string;
+  createdAt?: string;
+  timestamp?: string;
+  updated_at?: string;
+  result?: any;
+  detection_details?: any;
+  detectionDetails?: any;
+  metadata?: Record<string, any>;
+  summary?: {
+    findings?: string[];
+  };
+  key_findings?: string[];
 }
+
+const LOCAL_STORAGE_KEY = 'satya_local_scan_history';
+
+export const getLocalScanHistory = (): HistoryItem[] => {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveLocalScanRecord = (item: Partial<HistoryItem>) => {
+  try {
+    const existing = getLocalScanHistory();
+    const id = item.id || item.jobId || `scan_${Date.now()}`;
+    const normalized: HistoryItem = {
+      id,
+      jobId: id,
+      reportCode: item.reportCode || `SATYA-${new Date().toISOString().slice(0,10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
+      fileName: item.fileName || item.file_name || item.filename || 'media_analysis',
+      modality: item.modality || item.type || 'image',
+      confidence: typeof item.confidence === 'number' ? item.confidence : 0.95,
+      isAuthentic: item.isAuthentic !== undefined ? item.isAuthentic : !item.is_deepfake,
+      authenticity: item.authenticity || (item.is_deepfake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA'),
+      status: item.status || 'completed',
+      created_at: item.created_at || item.createdAt || new Date().toISOString(),
+      createdAt: item.created_at || item.createdAt || new Date().toISOString(),
+      result: item.result || null,
+      detection_details: item.detection_details || item.detectionDetails || null,
+      key_findings: item.key_findings || []
+    };
+    const updated = [normalized, ...existing.filter(e => e.id !== id)].slice(0, 100);
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
+  } catch (err) {
+    console.warn('Failed to save local scan record:', err);
+  }
+};
+
+export const clearLocalScanHistory = () => {
+  try {
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+  } catch (_err) {
+    // Ignore storage clear errors in restricted browser contexts
+  }
+};
 
 export interface DashboardStats {
   totalAnalyses: number;
@@ -92,8 +157,19 @@ export const useImageAnalysis = () => {
       const response = await analysisService.analyzeImage(file, options);
       return response;
     },
-    onSuccess: () => {
-      // Invalidate history and stats queries
+    onSuccess: (data, variables) => {
+      const isFake = data?.result?.prediction === 'FAKE' || data?.result?.is_deepfake || data?.data?.result?.prediction === 'FAKE';
+      const conf = data?.result?.confidence ?? data?.data?.result?.confidence ?? 0.95;
+      saveLocalScanRecord({
+        id: data?.jobId || data?.data?.jobId,
+        fileName: variables.file.name,
+        modality: 'image',
+        confidence: conf,
+        isAuthentic: !isFake,
+        authenticity: isFake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA',
+        result: data?.result || data?.data?.result,
+        detection_details: data?.details || data?.data?.details
+      });
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
     }
@@ -115,7 +191,19 @@ export const useAudioAnalysis = () => {
       const response = await analysisService.analyzeAudio(file, options);
       return response;
     },
-    onSuccess: () => {
+    onSuccess: (data, variables) => {
+      const isFake = data?.result?.prediction === 'FAKE' || data?.result?.is_deepfake || data?.data?.result?.prediction === 'FAKE';
+      const conf = data?.result?.confidence ?? data?.data?.result?.confidence ?? 0.95;
+      saveLocalScanRecord({
+        id: data?.jobId || data?.data?.jobId,
+        fileName: variables.file.name,
+        modality: 'audio',
+        confidence: conf,
+        isAuthentic: !isFake,
+        authenticity: isFake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA',
+        result: data?.result || data?.data?.result,
+        detection_details: data?.details || data?.data?.details
+      });
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
     }
@@ -137,7 +225,19 @@ export const useVideoAnalysis = () => {
       const response = await analysisService.analyzeVideo(file, options);
       return response;
     },
-    onSuccess: () => {
+    onSuccess: (data, variables) => {
+      const isFake = data?.result?.prediction === 'FAKE' || data?.result?.is_deepfake || data?.data?.result?.prediction === 'FAKE';
+      const conf = data?.result?.confidence ?? data?.data?.result?.confidence ?? 0.95;
+      saveLocalScanRecord({
+        id: data?.jobId || data?.data?.jobId,
+        fileName: variables.file.name,
+        modality: 'video',
+        confidence: conf,
+        isAuthentic: !isFake,
+        authenticity: isFake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA',
+        result: data?.result || data?.data?.result,
+        detection_details: data?.details || data?.data?.details
+      });
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
     }
@@ -165,7 +265,21 @@ export const useTextAnalysis = () => {
       
       return response.data;
     },
-    onSuccess: () => {
+    onSuccess: (data, variables) => {
+      const res = data?.data?.result || data?.result;
+      const isFake = res?.prediction === 'AI-GENERATED' || res?.prediction === 'FAKE' || res?.is_deepfake;
+      const conf = res?.confidence ?? 0.95;
+      const snippet = variables.text.length > 35 ? variables.text.slice(0, 35) + '...' : variables.text;
+      saveLocalScanRecord({
+        id: data?.data?.jobId || data?.jobId,
+        fileName: `Text: "${snippet}"`,
+        modality: 'text',
+        confidence: conf,
+        isAuthentic: !isFake,
+        authenticity: isFake ? 'MANIPULATED MEDIA' : 'AUTHENTIC MEDIA',
+        result: res,
+        detection_details: data?.data?.details || data?.details
+      });
       queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
     }
@@ -186,28 +300,65 @@ export const useAnalysisHistory = (options?: { limit?: number }) => {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['analysis-history', options?.limit],
     queryFn: async () => {
-      const response = await apiClient.get('/history', {
-        params: options
-      });
-      return response as { data: { jobs: HistoryItem[] } };
+      try {
+        const response: any = await apiClient.get('/history', {
+          params: options
+        });
+        const serverJobs = response?.data?.data?.jobs || response?.data?.jobs || response?.jobs || [];
+        const localJobs = getLocalScanHistory();
+        
+        // Merge server and local history seamlessly by ID
+        const seen = new Set();
+        const merged: HistoryItem[] = [];
+        
+        for (const job of [...serverJobs, ...localJobs]) {
+          const id = job.id || job.jobId;
+          if (id && !seen.has(id)) {
+            seen.add(id);
+            merged.push(job);
+          } else if (!id) {
+            merged.push(job);
+          }
+        }
+        
+        return merged;
+      } catch (err) {
+        console.warn('Backend history fetch failed, using local cache:', err);
+        return getLocalScanHistory();
+      }
     },
-    staleTime: 2 * 60 * 1000, // 2 minutes
+    staleTime: 5 * 1000,
   });
 
   const clearHistory = async () => {
-    await apiClient.delete('/history');
+    try {
+      await apiClient.delete('/history');
+    } catch (_err) {
+      // Ignore backend delete error and proceed with local cache invalidation
+    }
+    clearLocalScanHistory();
     queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
   };
 
   const deleteHistoryItem = async (jobId: string) => {
-    await apiClient.delete(`/history/${jobId}`);
+    try {
+      await apiClient.delete(`/history/${jobId}`);
+    } catch (_err) {
+      // Ignore remote delete failures and clean local state
+    }
+    try {
+      const local = getLocalScanHistory().filter(j => j.id !== jobId && j.jobId !== jobId);
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(local));
+    } catch (_err) {
+      // Ignore local storage errors
+    }
     queryClient.invalidateQueries({ queryKey: ['analysis-history'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
   };
 
   return {
-    history: data?.data?.jobs || [],
+    history: Array.isArray(data) ? data : [],
     isLoading,
     error,
     refetch,

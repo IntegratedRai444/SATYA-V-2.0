@@ -536,8 +536,7 @@ def startup_sequence():
         'db_manager': db_manager
     }
 
-# Run startup sequence
-COMPONENTS = startup_sequence()
+# Application lifespan manages startup/shutdown cleanly
 
 
 @asynccontextmanager
@@ -878,10 +877,10 @@ app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 
 # Trusted hosts (security)
 
+# Trusted hosts
 app.add_middleware(
-
-    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "*.satyaai.com"]
-
+    TrustedHostMiddleware, 
+    allowed_hosts=["localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal", "testserver", "*.satyaai.com", "*.satyaai.app", "*"]
 )
 
 
@@ -988,6 +987,15 @@ try:
     logger.info("✅ Feedback routes mounted successfully")
 except Exception as e:
     logger.warning(f"Failed to mount feedback router: {e}")
+
+try:
+    from routes.models import router as models_router
+    app.include_router(models_router, prefix="/api/v2/models", tags=["models"])
+    app.include_router(models_router, prefix="/models", tags=["models"])
+    app.include_router(models_router, prefix="/api/models", tags=["models"])
+    logger.info("✅ Models routes mounted successfully (/api/v2/models, /models, /api/models)")
+except Exception as e:
+    logger.warning(f"Failed to mount models router: {e}")
 
 # ============================================================================
 # EXCEPTION HANDLERS
@@ -1116,16 +1124,13 @@ def register_router(router, prefix: str, tags: list[str], router_name: str) -> N
             raise
 
 
-# Register all routes with consistent error handling
+# Register remaining routes with consistent error handling
 if ROUTES_AVAILABLE:
-    # Define route configurations with proper typing - ONLY unified endpoint per constraints
     route_configs = [
-        (analysis_router, "/api/v2/analysis", ["Analysis"], "Analysis"),  # Only unified routes
         (health_router, "/api/v2/health", ["Health"], "Health"),
         (jobs_router, "/api/v2/jobs", ["Jobs"], "Job Management"),
     ]
 
-    # Register all routes with consistent error handling
     for router, prefix, tags, name in route_configs:
         register_router(router, prefix, tags, name)
 

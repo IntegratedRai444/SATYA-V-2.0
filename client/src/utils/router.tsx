@@ -55,7 +55,6 @@ const ResetPassword = lazyWithRetry(() => import('@/pages/auth/ResetPassword'));
 const Analytics = lazyWithRetry(() => import('@/pages/Analytics'));
 const TextAnalysis = lazyWithRetry(() => import('@/pages/TextAnalysis'));
 const History = lazyWithRetry(() => import('@/pages/History'));
-const Settings = lazyWithRetry(() => import('@/pages/Settings'));
 const Help = lazyWithRetry(() => import('@/pages/Help'));
 const About = lazyWithRetry(() => import('@/pages/About'));
 const SystemStatus = lazyWithRetry(() => import('@/pages/SystemStatus'));
@@ -208,13 +207,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'settings',
-        element: (
-          <ErrorBoundary level="page">
-            <Suspense fallback={<LoadingState message="Loading settings..." />}>
-              <Settings />
-            </Suspense>
-          </ErrorBoundary>
-        ),
+        element: <Navigate to="/dashboard" replace />,
       },
       {
         path: 'help',

@@ -48,7 +48,9 @@ export async function getAccessToken(): Promise<string | null> {
         return null;
       }
       
-      const expiresAt = data.session.expires_at ? new Date(data.session.expires_at).getTime() : 0;
+      const expiresAt = data.session.expires_at 
+        ? (typeof data.session.expires_at === 'number' ? data.session.expires_at * 1000 : new Date(data.session.expires_at).getTime())
+        : 0;
       const expiryTime = expiresAt - TOKEN_BUFFER; // Refresh 5 minutes before expiry
       
       cachedToken = token;

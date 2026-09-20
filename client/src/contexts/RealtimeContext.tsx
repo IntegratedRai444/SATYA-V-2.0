@@ -192,19 +192,6 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const handleConnectionStatus = (status: 'connected' | 'disconnected') => {
       setConnectionStatus(status);
-      if (status === 'connected') {
-        addNotification({
-          type: 'success',
-          title: 'Connected',
-          message: 'Real-time updates are now active',
-        });
-      } else {
-        addNotification({
-          type: 'warning',
-          title: 'Connection Lost',
-          message: 'Real-time updates are not available. Trying to reconnect...',
-        });
-      }
     };
 
     // Subscribe to WebSocket events

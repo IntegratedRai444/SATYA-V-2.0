@@ -37,19 +37,16 @@ Thumbs.db
 logs/
 *.log.*
 
-# Environment
+# Environment files (all .env and .env.* files ignored)
 .env
 .env.*
-!.env.example
-client/.env
-client/.env.*
-!.env.example
-server/.env
-server/.env.*
-!.env.example
-server/python/.env
-server/python/.env.*
-!.env.example
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+**/.env
+**/.env.*
+**/.env.local
 
 # Secret files (additional protection)
 **/secrets/
@@ -72,6 +69,15 @@ server/python/.env.*
 **/quick_test.py
 **/final_*.py
 **/*_check.py
+
+# Uploads & Temporary storage
+uploads/
+server/uploads/
+server/python/uploads/
+temp/
+tmp/
+*.tmp
+*.temp
 
 # Reports/Exports
 backend/report_engine/exports/

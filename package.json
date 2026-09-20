@@ -7,7 +7,7 @@
     "dev": "concurrently \"npm run dev:node\" \"npm run dev:python\" \"npm run dev:client\"",
     "dev:backend": "concurrently \"npm run dev:node\" \"npm run dev:python\"",
     "dev:client": "cd client && npm run dev",
-    "dev:node": "tsx server/index.ts",
+    "dev:node": "tsx watch server/index.ts",
     "dev:python": "powershell -ExecutionPolicy Bypass -File scripts/start-python.ps1",
     "dev:all": "concurrently \"npm run dev:node\" \"npm run dev:python\" \"npm run dev:client\"",
     "migrate": "node server/scripts/run-migration.js schema.sql",

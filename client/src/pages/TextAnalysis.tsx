@@ -4,11 +4,11 @@ import { useWebSocket } from '@/hooks/useWebSocket';
 import { 
   Loader2, 
   AlertCircle, 
-  Brain, 
+  FileText, 
   ShieldAlert,
-  Send,
   Trash2,
-  Info
+  Info,
+  Eye
 } from 'lucide-react';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { AnalysisProcessingCard } from '@/components/analysis/AnalysisProcessingCard';
@@ -40,65 +40,50 @@ const TextAnalysis: React.FC = () => {
     return trimmed ? trimmed.split(/\s+/).length : 0;
   }, [text]);
 
+  const charPercentage = Math.min(100, Math.round((charCount / MAX_CHARACTERS) * 100));
+  const isTooShort = wordCount > 0 && wordCount < MIN_RECOMMENDED_WORDS;
   const isOverCharLimit = charCount > MAX_CHARACTERS;
   const isOverWordLimit = wordCount > MAX_WORDS;
-  const isTooShort = wordCount > 0 && wordCount < MIN_RECOMMENDED_WORDS;
-  const charPercentage = Math.min(100, Math.round((charCount / MAX_CHARACTERS) * 100));
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    // Allow typing up to max characters + prevent unbounded overflow
-    if (val.length <= MAX_CHARACTERS + 100) {
-      setText(val);
-      if (val.length <= MAX_CHARACTERS) {
-        setError('');
-      } else {
-        setError(`Character limit exceeded! Maximum ${MAX_CHARACTERS.toLocaleString()} characters allowed.`);
-      }
-    }
+    setText(e.target.value);
+    if (error) setError('');
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedText = e.clipboardData.getData('text');
-    if (text.length + pastedText.length > MAX_CHARACTERS) {
+    if (pastedText.length + text.length > MAX_CHARACTERS) {
+      // Allow pasting, but truncate with feedback
       e.preventDefault();
-      const remainingSpace = MAX_CHARACTERS - text.length;
-      if (remainingSpace > 0) {
-        setText(prev => prev + pastedText.slice(0, remainingSpace));
-        setError(`Pasted text was truncated to fit the maximum ${MAX_CHARACTERS.toLocaleString()} character limit.`);
-      } else {
-        setError(`Cannot paste: Maximum ${MAX_CHARACTERS.toLocaleString()} character limit reached.`);
+      const remainingChars = MAX_CHARACTERS - text.length;
+      if (remainingChars > 0) {
+        setText((prev) => prev + pastedText.slice(0, remainingChars));
       }
+      setError(`Pasted content exceeded limit and was trimmed to ${MAX_CHARACTERS.toLocaleString()} characters.`);
     }
   };
 
   const handleAnalyze = async () => {
     if (!text.trim()) {
-      setError('Please enter some text to analyze.');
+      setError('Please enter or paste text to analyze.');
       return;
     }
 
-    if (charCount > MAX_CHARACTERS) {
-      setError(`Text is too long (${charCount.toLocaleString()} chars). Please reduce under ${MAX_CHARACTERS.toLocaleString()} characters.`);
+    if (isOverCharLimit) {
+      setError(`Text exceeds maximum allowed length of ${MAX_CHARACTERS.toLocaleString()} characters.`);
       return;
     }
 
-    if (wordCount < 5) {
-      setError('Text is too brief. Please provide at least one complete sentence.');
-      return;
-    }
+    setError('');
+    setResult(null);
 
     try {
-      setError('');
-      setResult(null);
-      
-      const response = await analyzeText({ text: text.trim() });
+      const response = await analyzeText({ text });
       const normalized = normalizeAnalysisResponse(response, 'text');
       setResult(normalized);
-
-    } catch (err) {
+    } catch (err: unknown) {
       console.error('Text analysis error:', err);
-      setError(err instanceof Error ? err.message : 'Analysis failed. Please try again.');
+      setError(err instanceof Error ? err.message : 'Failed to analyze text. Please try again.');
     }
   };
 
@@ -114,7 +99,7 @@ const TextAnalysis: React.FC = () => {
             const normalized = normalizeAnalysisResponse(progress.result || progress, 'text');
             setResult(normalized);
           } catch (err) {
-            console.error('Failed to normalize text progress result:', err);
+            console.error('Failed to normalize websocket result:', err);
           }
         } else if (progress.status === 'failed') {
           setError(progress.error || 'Analysis failed');
@@ -151,8 +136,8 @@ const TextAnalysis: React.FC = () => {
         {/* Header */}
         <div className="mb-8">
           <div className="flex items-center gap-4 mb-3">
-            <div className="w-14 h-14 bg-amber-500/10 rounded-2xl flex items-center justify-center border border-amber-500/30 shadow-lg shadow-amber-500/10">
-              <Brain className="w-7 h-7 text-amber-400" />
+            <div className="w-14 h-14 bg-[#00BFFF]/10 rounded-2xl flex items-center justify-center border border-[#00BFFF]/30 shadow-md shadow-[#00BFFF]/10">
+              <FileText className="w-7 h-7 text-[#00BFFF]" />
             </div>
             <div>
               <h1 className="text-3xl font-black text-white tracking-tight flex items-center gap-2">
@@ -204,7 +189,7 @@ const TextAnalysis: React.FC = () => {
                   type="button"
                   onClick={() => loadSample(HUMAN_SAMPLE)}
                   disabled={isAnalyzing}
-                  className="px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30 hover:bg-blue-500/20 text-blue-400 text-xs font-medium transition-all"
+                  className="px-3 py-1.5 rounded-lg bg-[#00BFFF]/10 border border-[#00BFFF]/30 hover:bg-[#00BFFF]/20 text-[#00BFFF] text-xs font-medium transition-all"
                 >
                   👤 Human Sample
                 </button>
@@ -212,7 +197,7 @@ const TextAnalysis: React.FC = () => {
                   type="button"
                   onClick={() => loadSample(AI_SAMPLE)}
                   disabled={isAnalyzing}
-                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-400 text-xs font-medium transition-all"
+                  className="px-3 py-1.5 rounded-lg bg-[#1e2330] border border-gray-700/80 hover:bg-[#282f40] text-gray-200 text-xs font-medium transition-all"
                 >
                   🤖 AI Sample
                 </button>
@@ -244,18 +229,18 @@ const TextAnalysis: React.FC = () => {
                 className={`w-full bg-[#0b0e14]/80 border ${
                   isOverCharLimit 
                     ? 'border-rose-500 focus:border-rose-400 focus:ring-rose-500/20' 
-                    : 'border-gray-700 hover:border-gray-600 focus:border-amber-500/60 focus:ring-amber-500/30'
-                } rounded-xl p-4 text-gray-200 text-sm font-sans placeholder-gray-600 transition-all duration-200 resize-y`}
+                    : 'border-gray-700/80 hover:border-gray-600 focus:border-[#00BFFF]/70 focus:ring-[#00BFFF]/20'
+                } rounded-xl p-4 text-gray-200 text-sm font-sans placeholder-gray-600 transition-all duration-150 resize-y`}
               />
             </div>
 
             {/* Character & Word Progress Bar */}
             <div className="mt-3 space-y-1.5">
               <div className="flex justify-between items-center text-xs font-mono">
-                <span className={isOverCharLimit ? 'text-rose-400 font-bold' : isTooShort ? 'text-amber-400' : 'text-gray-400'}>
+                <span className={isOverCharLimit ? 'text-rose-400 font-bold' : 'text-gray-400'}>
                   {charCount.toLocaleString()} / {MAX_CHARACTERS.toLocaleString()} characters ({wordCount.toLocaleString()} words)
                 </span>
-                <span className={isOverCharLimit ? 'text-rose-400 font-bold' : charPercentage > 85 ? 'text-amber-400' : 'text-cyan-400'}>
+                <span className={isOverCharLimit ? 'text-rose-400 font-bold' : 'text-[#00BFFF]'}>
                   {isOverCharLimit ? `+${(charCount - MAX_CHARACTERS).toLocaleString()} OVER LIMIT` : `${charPercentage}% capacity`}
                 </span>
               </div>
@@ -265,9 +250,7 @@ const TextAnalysis: React.FC = () => {
                   className={`h-full transition-all duration-200 ${
                     isOverCharLimit 
                       ? 'bg-rose-500' 
-                      : charPercentage > 85 
-                        ? 'bg-amber-500' 
-                        : 'bg-gradient-to-r from-cyan-500 to-amber-400'
+                      : 'bg-[#00BFFF]'
                   }`}
                   style={{ width: `${Math.min(100, charPercentage)}%` }}
                 />
@@ -277,7 +260,7 @@ const TextAnalysis: React.FC = () => {
             {/* Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 mt-5 pt-4 border-t border-gray-800">
               <div className="flex items-center gap-2 text-xs text-gray-500">
-                <ShieldAlert className="w-4 h-4 text-amber-400/80" />
+                <ShieldAlert className="w-4 h-4 text-[#00BFFF]/80" />
                 <span>Zero text data retained. Evaluated in temporary transformer context.</span>
               </div>
 
@@ -296,17 +279,17 @@ const TextAnalysis: React.FC = () => {
                 <button
                   onClick={handleAnalyze}
                   disabled={isAnalyzing || !text.trim() || isOverCharLimit || isOverWordLimit}
-                  className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-8 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 transition-all duration-200 flex items-center gap-2 text-sm"
+                  className="bg-[#00BFFF] hover:bg-[#0099cc] disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold px-7 py-2.5 rounded-xl transition-all duration-150 flex items-center gap-2 text-sm"
                 >
                   {isAnalyzing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Evaluating NLP Markers...
+                      Evaluating Stylometry...
                     </>
                   ) : (
                     <>
-                      <Send className="w-4 h-4" />
-                      Scan for AI Text
+                      <Eye className="w-4 h-4" />
+                      Detect AI Generation
                     </>
                   )}
                 </button>

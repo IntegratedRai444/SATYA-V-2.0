@@ -62,7 +62,6 @@ export const LazyImageAnalysis = lazyWithRetry(() => import('../pages/ImageAnaly
 export const LazyVideoAnalysis = lazyWithRetry(() => import('../pages/VideoAnalysis'));
 export const LazyAudioAnalysis = lazyWithRetry(() => import('../pages/AudioAnalysis'));
 export const LazyAnalytics = lazyWithRetry(() => import('../pages/Analytics'));
-export const LazySettings = lazyWithRetry(() => import('../pages/Settings'));
 export const LazyHistory = lazyWithRetry(() => import('../pages/History'));
 export const LazyHelp = lazyWithRetry(() => import('../pages/Help'));
 export const LazyAIAssistant = lazyWithRetry(() => import('../pages/AIAssistant'));

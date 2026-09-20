@@ -1,4 +1,4 @@
-import { Router, Request, Response, NextFunction } from 'express';
+import { Router, Request, Response } from 'express';
 import healthRouter from './health';
 import analysisRouter from './analysis.routes';
 import { dashboardRouter } from './dashboard.routes';
@@ -10,61 +10,55 @@ import { resultsRouter } from './results.routes';
 import { modelsRouter } from './models.routes';
 import { getSystemMetrics } from './system-metrics';
 import { createApiError } from '../middleware/api-version';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { authenticateToken, optionalAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
 import { websocketRouter } from './websocket';
 import { statsRouter } from './stats';
-import multer from 'multer';
-import FormData from 'form-data';
-import axios from 'axios';
+import fs from 'fs';
+import path from 'path';
 
 interface ExtendedRequest extends Request {
   id?: string;
 }
-
-// Configure multer for disk storage with better error handling
-import fs from 'fs';
-import path from 'path';
 
 const uploadDir = path.join(process.cwd(), 'uploads', 'temp');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-      const ext = path.extname(file.originalname);
-      cb(null, `upload-${uniqueSuffix}${ext}`);
-    }
-  }),
-  limits: {
-    fileSize: 100 * 1024 * 1024, // 100MB
-    files: 1, // Limit to 1 file per request
-    fieldSize: 100 * 1024 * 1024, // 100MB field size
-  },
-  fileFilter: (req, file, cb) => {
-    // Allow all file types for now, validation will happen in the route
-    cb(null, true);
-  },
-});
+// Global API router
+export const apiRouter = Router();
+
+// Version 2 API router (current)
+export const v2Router = Router();
 
 const router = Router();
 
-// Health check route (unversioned)
-router.use('/health', healthRouter);
+// Root API handler
+apiRouter.get('/', (req: Request, res: Response) => {
+  res.json({
+    name: 'SatyaAI API Gateway',
+    version: '2.0.0',
+    status: 'operational',
+    documentation: '/api/v2/docs',
+    endpoints: {
+      auth: '/api/v2/auth',
+      analysis: '/api/v2/analysis',
+      dashboard: '/api/v2/dashboard',
+      history: '/api/v2/history',
+      chat: '/api/v2/chat',
+      results: '/api/v2/results',
+      stats: '/api/v2/stats',
+      health: '/api/v2/health'
+    },
+    timestamp: new Date().toISOString()
+  });
+});
 
-// API v2 Routes
-const v2Router = Router();
-
-// Health routes (PUBLIC)
+// Health check routes (PUBLIC - NO AUTH)
 v2Router.use('/health', healthRouter);
 
-// Auth routes (PUBLIC - for login, register, etc.)
+// Authentication routes (PUBLIC - rate limited internally)
 v2Router.use('/auth', authRouter);
 
 // Stats routes (PUBLIC - for system metrics)
@@ -73,15 +67,15 @@ v2Router.use('/stats', statsRouter);
 // Dashboard routes (PROTECTED)
 v2Router.use('/dashboard', authenticateToken, dashboardRouter);
 
-// Analysis routes (PROTECTED)
-v2Router.use('/analysis', authenticateToken, analysisRouter);
-v2Router.use('/analyze', authenticateToken, analysisRouter);
+// Analysis routes (OPTIONAL AUTH - user-aware when token present)
+v2Router.use('/analysis', optionalAuth, analysisRouter);
+v2Router.use('/analyze', optionalAuth, analysisRouter);
 
-// History routes (PROTECTED)
-v2Router.use('/history', authenticateToken, historyRouter);
+// History routes (OPTIONAL AUTH - returns user history if token present, empty array if guest)
+v2Router.use('/history', optionalAuth, historyRouter);
 
-// Chat routes (PROTECTED)
-v2Router.use('/chat', authenticateToken, chatRouter);
+// Chat routes (OPTIONAL AUTH - supports guest and logged in chat)
+v2Router.use('/chat', optionalAuth, chatRouter);
 
 // Notifications routes (PROTECTED)
 v2Router.use('/notifications', authenticateToken, notificationsRouter);
@@ -98,24 +92,21 @@ v2Router.use('/models', modelsRouter);
 // System metrics route (PROTECTED - for admin monitoring)
 v2Router.use('/system', authenticateToken, getSystemMetrics);
 
-// Note: WebSocket connections are handled directly by the WebSocket server
-// at /api/v2/dashboard/ws - no Express route needed
+// WebSocket route (PROTECTED)
+v2Router.use('/ws', authenticateToken, websocketRouter);
 
 // Versioned API routes
 router.use('/', v2Router);
 
 // Default version (v2)
 router.use('/api', (req, res) => {
-  // Redirect to the latest version
   const pathname = req.originalUrl.replace(/^\/api/, '');
   const newUrl = `/api/v2${pathname}`;
   
-  // If this is a GET request, do a 302 redirect
   if (req.method === 'GET') {
     return res.redirect(302, newUrl);
   }
   
-  // For non-GET requests, return a 400 with the correct URL
   res.status(400).json(createApiError(
     `API version is required. Use ${newUrl}`,
     400,
@@ -133,10 +124,7 @@ router.get('/', (req: Request, res: Response) => {
   res.redirect('/api');
 });
 
-// REMOVED: Contract logger - No more deprecated routes
-// REMOVED: Legacy redirect logic - Frontend must use canonical routes directly
-
-// 404 handler for API routes (must be after all other routes)
+// 404 handler for API routes
 router.use('/api', (req: ExtendedRequest, res: Response) => {
   res.status(404).json({
     error: {
@@ -149,7 +137,7 @@ router.use('/api', (req: ExtendedRequest, res: Response) => {
   });
 });
 
-// 404 handler for all other routes (must be the last route)
+// 404 handler for all other routes
 router.use((req: Request, res: Response) => {
   res.status(404).send(`
     <!DOCTYPE html>
@@ -171,12 +159,6 @@ router.use((req: Request, res: Response) => {
     </html>
   `);
 });
-
-// WebSocket route (PROTECTED)
-v2Router.use('/ws', authenticateToken, websocketRouter);
-
-// API v2 Routes export
-export { v2Router };
 
 // Main router with v2 prefix
 router.use('/v2', v2Router);

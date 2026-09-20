@@ -18,17 +18,27 @@ router.get('/',
   async (req: Request, res: Response) => {
     try {
       const userId = req.user?.id;
+      const page = parseInt(req.query.page as string) || 1;
+      const limit = parseInt(req.query.limit as string) || 50;
+      const offset = (page - 1) * limit;
+
       if (!userId) {
-        return res.status(401).json({
-          success: false,
-          error: 'User not authenticated'
+        return res.json({
+          success: true,
+          data: {
+            jobs: [],
+            isGuest: true,
+            pagination: {
+              page: 1,
+              limit,
+              total: 0,
+              totalPages: 0,
+              hasNext: false,
+              hasPrev: false
+            }
+          }
         });
       }
-
-      // Pagination parameters
-      const page = parseInt(req.query.page as string) || 1;
-      const limit = parseInt(req.query.limit as string) || 20;
-      const offset = (page - 1) * limit;
 
       // Fetch user's analysis jobs with pagination
       const { data: jobs, error } = await supabaseAdmin
@@ -37,6 +47,7 @@ router.get('/',
           id,
           type,
           modality,
+          status,
           file_name,
           report_code,
           confidence_score,
@@ -47,8 +58,7 @@ router.get('/',
           updated_at
         `)
         .eq('user_id', userId)
-        .eq('type', 'analysis')
-        .is('deleted_at', null) // 🔥 CRITICAL: Add soft delete filter
+        .is('deleted_at', null) // Soft delete filter
         .order('created_at', { ascending: false })
         .range(offset, offset + limit - 1);
 
@@ -65,8 +75,7 @@ router.get('/',
         .from(ANALYSIS_TABLE)
         .select('*', { count: 'exact', head: true })
         .eq('user_id', userId)
-        .eq('type', 'analysis')
-        .is('deleted_at', null); // 🔥 CRITICAL: Add soft delete filter
+        .is('deleted_at', null);
 
       const totalPages = Math.ceil((count || 0) / limit);
 

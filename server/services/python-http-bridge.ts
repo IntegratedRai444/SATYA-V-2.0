@@ -115,7 +115,7 @@ class PythonHttpBridge {
   constructor(config: CustomAxiosRequestConfig = {}, retryConfig: Partial<RetryConfig> = {}) {
     this.retryConfig = { ...DEFAULT_RETRY_CONFIG, ...retryConfig };
     
-    this.client = (axios as { create: (config?: unknown) => CustomAxiosInstance }).create({
+    this.client = (axios as unknown as { create: (config?: unknown) => CustomAxiosInstance }).create({
       ...DEFAULT_CONFIG,
       ...config,
     });

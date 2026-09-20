@@ -84,22 +84,37 @@ video_detector = None
 audio_detector = None
 text_detector = None
 
+def _get_detector(modality: str):
+    """Retrieve detector on-demand via DetectorSingleton."""
+    global image_detector, video_detector, audio_detector, text_detector
+    if modality == 'image' and image_detector is not None:
+        return image_detector
+    if modality == 'video' and video_detector is not None:
+        return video_detector
+    if modality == 'audio' and audio_detector is not None:
+        return audio_detector
+    if modality == 'text' and text_detector is not None:
+        return text_detector
+    try:
+        from services.detector_singleton import get_detector_singleton
+        detector = get_detector_singleton().get_detector(modality)
+        if modality == 'image': image_detector = detector
+        elif modality == 'video': video_detector = detector
+        elif modality == 'audio': audio_detector = detector
+        elif modality == 'text': text_detector = detector
+        return detector
+    except Exception as e:
+        logger.warning(f"⚠️ Detector on-demand retrieval note ({modality}): {e}")
+        return None
+
 def initialize_detectors():
     """Initialize ML detectors with singleton support for instant startup."""
     global image_detector, video_detector, audio_detector, text_detector
-    
-    try:
-        from services.detector_singleton import get_detector_singleton
-        detector_singleton = get_detector_singleton()
-        
-        image_detector = detector_singleton.get_detector('image')
-        video_detector = detector_singleton.get_detector('video')
-        audio_detector = detector_singleton.get_detector('audio')
-        text_detector = detector_singleton.get_detector('text')
-        
-        logger.info("🚀 ML detectors initialized via DetectorSingleton")
-    except Exception as e:
-        logger.error(f"⚠️ Detector singleton initialization warning: {e}")
+    image_detector = _get_detector('image')
+    video_detector = _get_detector('video')
+    audio_detector = _get_detector('audio')
+    text_detector = _get_detector('text')
+    logger.info("🚀 ML detectors initialized via DetectorSingleton")
 
 
 @router.post("/unified/image")
@@ -149,7 +164,8 @@ async def analyze_image_real(request: ImageAnalysisRequest):
                     logger.warning(f"File validation warnings for {request.file.name}: {validation_result['warnings']}")
                 
                 # Validate detector is available
-                if image_detector is None:
+                detector = image_detector or _get_detector('image')
+                if detector is None:
                     from response_formatter import format_model_unavailable_response
                     return format_model_unavailable_response("image")
                 
@@ -159,7 +175,7 @@ async def analyze_image_real(request: ImageAnalysisRequest):
                 image_array = np.array(Image.open(io.BytesIO(content)).convert('RGB'))
                 
                 # PRODUCTION: Analyze with real ML models only
-                ml_result = image_detector.analyze(image_array)
+                ml_result = detector.analyze(image_array)
                 
                 # PRODUCTION: Transform to frontend-expected response format
                 raw_pred = ml_result.get('authenticity', 'UNCERTAIN')
@@ -536,14 +552,15 @@ async def analyze_text_real(request: TextAnalysisRequest):
             )
         
         # Validate detector is available
-        if text_detector is None:
+        detector = text_detector or _get_detector('text')
+        if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("text")
         
         logger.info(f"🔍 PRODUCTION: Starting real text analysis for job: {job_id}")
         
         # PRODUCTION: Analyze with real ML models only
-        result = text_detector.detect(text)
+        result = detector.detect(text)
         if isinstance(result, dict):
             if "status" not in result:
                 result["status"] = "success"
@@ -709,11 +726,4 @@ async def test_detector_creation():
         }
 
 
-# Initialize detectors on module import - ENABLED FOR PRODUCTION
-try:
-    logger.info("� PRODUCTION: Initializing all ML detectors")
-    initialize_detectors()  # ENABLED
-    logger.info("✅ All real ML detectors initialized successfully")
-except Exception as e:
-    logger.error(f"❌ Failed to initialize detectors: {e}")
-    # Don't raise here - let the service start but mark as unhealthy
+# Detectors will be initialized on-demand via DetectorSingleton

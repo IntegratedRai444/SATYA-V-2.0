@@ -241,7 +241,7 @@ export default function AudioAnalysis() {
                           handleAnalyzeAudio();
                         }}
                         disabled={isAnalyzing}
-                        className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-50 text-white font-bold px-8 py-3 rounded-xl shadow-lg shadow-emerald-500/25 transition-all duration-200 flex items-center gap-2"
+                        className="bg-[#00BFFF] hover:bg-[#0099cc] disabled:opacity-50 text-white font-semibold px-7 py-2.5 rounded-xl transition-all duration-150 flex items-center gap-2"
                       >
                         {isAnalyzing ? (
                           <>
@@ -262,7 +262,7 @@ export default function AudioAnalysis() {
                           handleReset();
                         }}
                         disabled={isAnalyzing}
-                        className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-300 px-6 py-3 rounded-xl font-medium transition-all duration-200 flex items-center gap-2 border border-gray-700"
+                        className="bg-[#1e2330] hover:bg-[#282f40] disabled:opacity-50 text-gray-200 px-5 py-2.5 rounded-xl font-medium transition-all duration-150 flex items-center gap-2 border border-gray-700/80"
                       >
                         <Upload className="w-4 h-4" />
                         Change Audio

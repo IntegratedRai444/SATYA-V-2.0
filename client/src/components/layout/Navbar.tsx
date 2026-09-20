@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
   LogOut,
-  Settings,
   Home,
   Activity,
   Clock,
@@ -65,7 +64,6 @@ const Navbar = () => {
     { icon: Home, label: 'Home', path: '/dashboard' },
     { icon: Activity, label: 'System Status', path: '/system-status' },
     { icon: Clock, label: 'History', path: '/history' },
-    { icon: Settings, label: 'Settings', path: '/settings' },
     { icon: HelpCircle, label: 'Help', path: '/help' },
   ];
 
@@ -136,15 +134,15 @@ const Navbar = () => {
 
             {/* Dropdown Menu */}
             {showUserMenu && (
-              <div className="absolute right-0 mt-2 w-64 bg-[#1C2128] border border-white/10 rounded-lg shadow-xl overflow-hidden z-50">
+              <div className="absolute right-0 mt-2 w-72 bg-[#1C2128] border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50 divide-y divide-white/10">
                 {/* User Info Section */}
-                <div className="px-4 py-3 border-b border-white/10">
+                <div className="px-4 py-3.5 bg-white/[0.02]">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-full bg-[#00BFFF] flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-cyan-500/30">
+                    <div className="w-10 h-10 rounded-full bg-[#00BFFF] flex items-center justify-center text-white font-bold text-base shadow-md shadow-cyan-500/30 shrink-0">
                       {getUserInitial()}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-white font-semibold text-sm truncate">
+                      <p className="text-white font-medium text-sm truncate">
                         {getDisplayName()}
                       </p>
                       {user?.email && (
@@ -152,32 +150,22 @@ const Navbar = () => {
                           {user.email}
                         </p>
                       )}
-                      <p className="text-[#00BFFF] text-xs font-medium mt-0.5 capitalize">
-                        {user?.role || 'User'}
-                      </p>
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-gray-400 font-mono bg-black/30 px-2 py-0.5 rounded border border-white/5 truncate">
+                        <span className="text-[#00BFFF] font-semibold">ID:</span>
+                        <span className="truncate">{user?.id || 'guest_user'}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Menu Items */}
-                <div className="py-1">
-                  <button
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      navigate('/settings');
-                    }}
-                    className="w-full px-4 py-2.5 flex items-center gap-3 text-gray-300 hover:bg-white/5 hover:text-white transition-colors"
-                  >
-                    <Settings className="w-4 h-4" />
-                    <span className="text-sm">Profile Settings</span>
-                  </button>
-                  
+                {/* Actions */}
+                <div className="p-1.5">
                   <button
                     onClick={handleLogout}
-                    className="w-full px-4 py-2.5 flex items-center gap-3 text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm font-medium text-red-400 hover:bg-red-500/10 hover:text-red-300 rounded-lg transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span className="text-sm">Logout</span>
+                    <span>Log out</span>
                   </button>
                 </div>
               </div>

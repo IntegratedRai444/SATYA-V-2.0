@@ -54,6 +54,13 @@ except ImportError:
     TEXTBLOB_AVAILABLE = False
     logger.warning("textblob not installed for sentiment analysis")
 
+# Module-level model cache to prevent redundant reloading
+_GLOBAL_AI_TOKENIZER = None
+_GLOBAL_AI_MODEL = None
+_GLOBAL_SENTIMENT_ANALYZER = None
+_GLOBAL_NER_PIPELINE = None
+_GLOBAL_NLP_LOADED = False
+
 
 class TextNLPDetector:
     """
@@ -150,13 +157,6 @@ class TextNLPDetector:
                 "suspicious": 0.50,
             },
         }
-
-# Module-level model cache to prevent redundant reloading
-_GLOBAL_AI_TOKENIZER = None
-_GLOBAL_AI_MODEL = None
-_GLOBAL_SENTIMENT_ANALYZER = None
-_GLOBAL_NER_PIPELINE = None
-_GLOBAL_NLP_LOADED = False
 
     def _load_nlp_models(self):
         """Load NLP transformer models with singleton caching"""

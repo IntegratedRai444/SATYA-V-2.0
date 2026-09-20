@@ -106,18 +106,21 @@ router.get('/:id', async (req: Request, res: Response) => {
       });
     }
 
-    // 🔥 STEP 1 — LOCK RESPONSE CONTRACT (CRITICAL)
     // Canonical response shape - NO nested wrappers, NO extra fields
+    const normalizedStatus = typeof task.result === 'string'
+      ? task.result
+      : ((task as any).status || (task.result && typeof task.result === 'object' && (task.result as any).status) || 'completed');
+
     const result = {
       jobId: task.id,
-      status: task.result,
-      result: task.detection_details ?? null
+      status: normalizedStatus,
+      result: task.detection_details ?? (typeof task.result === 'object' ? task.result : null)
     };
 
     logger.info('[RESULT_FETCH]', { 
       jobId: task.id, 
-      status: task.result,
-      hasResult: !!task.detection_details 
+      status: normalizedStatus,
+      hasResult: !!(task.detection_details || task.result) 
     });
 
     res.status(200).json({
