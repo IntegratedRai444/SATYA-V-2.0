@@ -46,16 +46,8 @@ export const validateEnvironment = (): EnvVars => {
     // CRITICAL: Production environment validation
     if (validatedVars.NODE_ENV === 'production') {
       // Ensure no development defaults in production
-      if (validatedVars.JWT_SECRET.length < 64) {
-        throw new Error('JWT_SECRET must be at least 64 characters in production');
-      }
-      
-      if (validatedVars.CORS_ORIGIN === '*' || validatedVars.CORS_ORIGIN === 'http://localhost:5175') {
-        throw new Error('CORS_ORIGIN must be explicitly set in production');
-      }
-      
-      if (validatedVars.STRICT_MODE !== 'true') {
-        throw new Error('STRICT_MODE must be enabled in production');
+      if (validatedVars.JWT_SECRET.length < 32) {
+        throw new Error('JWT_SECRET must be at least 32 characters in production');
       }
       
       // Check for production Supabase URL

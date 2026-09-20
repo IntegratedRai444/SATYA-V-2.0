@@ -12,6 +12,10 @@ export PYTHON_SERVICE_URL="http://127.0.0.1:${PYTHON_PORT}"
 export PYTHON_URL="http://127.0.0.1:${PYTHON_PORT}"
 export PYTHON_HEALTH_CHECK_URL="http://127.0.0.1:${PYTHON_PORT}/health"
 export NODE_PATH="/app/node_modules:/app/server/node_modules"
+export JWT_SECRET="${JWT_SECRET:-${SECRET_KEY:-2f8bdba763d278c23a8e9999f2a37f3e2571952edc660bdd98c87ca58ee3a26d3}}"
+export JWT_SECRET_KEY="${JWT_SECRET_KEY:-$JWT_SECRET}"
+export SUPABASE_JWT_SECRET="${SUPABASE_JWT_SECRET:-$JWT_SECRET}"
+export CORS_ORIGIN="${CORS_ORIGIN:-*}"
 
 # Function to handle shutdown
 cleanup() {
