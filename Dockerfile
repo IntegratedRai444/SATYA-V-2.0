@@ -43,8 +43,8 @@ RUN pip install --no-cache-dir -r ./server/python/requirements.txt
 COPY package*.json tsconfig.json ./
 COPY server/package*.json ./server/
 
-# Install Node dependencies and build Node server
-RUN npm ci --legacy-peer-deps
+# Install Node dependencies (including devDependencies for esbuild) and build Node server
+RUN npm ci --include=dev --legacy-peer-deps
 COPY server/ ./server/
 COPY shared/ ./shared/
 RUN npm run build:server
