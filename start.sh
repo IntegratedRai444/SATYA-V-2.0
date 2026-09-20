@@ -11,6 +11,7 @@ export PORT=${PORT:-5001}
 export PYTHON_SERVICE_URL="http://127.0.0.1:${PYTHON_PORT}"
 export PYTHON_URL="http://127.0.0.1:${PYTHON_PORT}"
 export PYTHON_HEALTH_CHECK_URL="http://127.0.0.1:${PYTHON_PORT}/health"
+export NODE_PATH="/app/node_modules:/app/server/node_modules"
 
 # Function to handle shutdown
 cleanup() {
