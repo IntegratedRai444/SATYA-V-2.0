@@ -1,15 +1,24 @@
-#!/bin/sh
+#!/bin/bash
 set -e
 
 echo "=================================================="
 echo "🚀 Starting SATYA AI Unified Production Services"
 echo "=================================================="
 
-# Default ports
+# Ensure proper port assignments
 export PYTHON_PORT=${PYTHON_PORT:-8000}
 export PORT=${PORT:-5001}
 export PYTHON_SERVICE_URL="http://127.0.0.1:${PYTHON_PORT}"
 export PYTHON_URL="http://127.0.0.1:${PYTHON_PORT}"
+export PYTHON_HEALTH_CHECK_URL="http://127.0.0.1:${PYTHON_PORT}/health"
+
+# Function to handle shutdown
+cleanup() {
+    echo "Shutting down processes..."
+    if [ -n "$PYTHON_PID" ]; then kill -TERM "$PYTHON_PID" 2>/dev/null || true; fi
+    if [ -n "$NODE_PID" ]; then kill -TERM "$NODE_PID" 2>/dev/null || true; fi
+}
+trap cleanup INT TERM EXIT
 
 # Start Python FastAPI ML Engine in the background
 echo "🤖 Starting Python ML Engine on port ${PYTHON_PORT}..."
@@ -17,18 +26,15 @@ cd /app/server/python
 python3 -m uvicorn main_api:app --host 0.0.0.0 --port ${PYTHON_PORT} &
 PYTHON_PID=$!
 
-# Wait for Python service to initialize
-echo "⏳ Waiting for Python ML Engine to become ready..."
-sleep 4
+# Give Python engine 3 seconds to bind port
+echo "⏳ Initializing ML microservice..."
+sleep 3
 
-# Start Node.js API Gateway in the foreground
+# Start Node.js API Gateway in the background
 echo "🌐 Starting Node.js API Gateway on port ${PORT}..."
 cd /app
 node dist/index.js &
 NODE_PID=$!
-
-# Handle graceful shutdown
-trap "kill -TERM $PYTHON_PID $NODE_PID 2>/dev/null" SIGINT SIGTERM
 
 # Wait for both processes
 wait -n $PYTHON_PID $NODE_PID

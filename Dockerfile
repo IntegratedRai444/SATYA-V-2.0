@@ -65,4 +65,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -f http://localhost:${PORT:-5001}/health || exit 1
 
 # Start both Node & Python services
-CMD ["./start.sh"]
+CMD ["/bin/bash", "./start.sh"]
