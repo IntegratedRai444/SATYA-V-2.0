@@ -34,6 +34,29 @@ globalErrorHandlers.setup();
 const app = express();
 const port = process.env.PORT || 5001;
 
+// Universal CORS middleware - Must run FIRST before all other middleware
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  
+  if (origin) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Credentials', 'true');
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
+  }
+  
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin');
+  res.header('Access-Control-Expose-Headers', 'Set-Cookie, x-response-time');
+  
+  if (req.method === 'OPTIONS') {
+    res.status(200).end();
+    return;
+  }
+  
+  next();
+});
+
 // 🔥 FIX 5 — Memory Hard Floor: Add memory monitoring
 const HARD_LIMIT_MB = 4096; // 4GB hard cap
 const WARNING_LIMIT_MB = 3072; // 3GB warning threshold
@@ -173,29 +196,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   
   // Referrer policy
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  
-  next();
-});
-
-// CORS middleware with credentials support (SECURITY: Production-safe)
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  const configuredCors = process.env.CORS_ORIGIN || '*';
-  const allowedOrigins = configuredCors.split(',').map(o => o.trim());
-  
-  if (configuredCors === '*' || !origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
-    res.header('Access-Control-Allow-Origin', origin || '*');
-  }
-  
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie');
-  res.header('Access-Control-Allow-Credentials', 'true');
-  res.header('Access-Control-Expose-Headers', 'Set-Cookie');
-  
-  if (req.method === 'OPTIONS') {
-    res.sendStatus(200);
-    return;
-  }
   
   next();
 });

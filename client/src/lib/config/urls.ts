@@ -79,8 +79,8 @@ export const API_ENDPOINTS = {
 
 // Health Check URLs
 export const HEALTH_URLS = {
-  NODE_API: API_CONFIG.BASE_URL.replace('/api/v2', '') + '/health',
-  PYTHON_ML: API_CONFIG.PYTHON_URL_REFERENCE + '/health',
+  NODE_API: API_CONFIG.BASE_URL.replace(/\/api\/v2\/?$/, '') + '/health',
+  PYTHON_ML: API_CONFIG.BASE_URL.replace(/\/api\/v2\/?$/, '') + '/health',
   FRONTEND: window.location.origin,
 } as const;
 
