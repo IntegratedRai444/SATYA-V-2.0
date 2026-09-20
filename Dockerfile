@@ -44,8 +44,10 @@ COPY package*.json tsconfig.json ./
 COPY server/package*.json ./server/
 
 # Install root & server Node dependencies (including devDependencies for esbuild)
-RUN npm ci --include=dev --legacy-peer-deps && \
-    cd server && npm install --ignore-scripts --include=dev --legacy-peer-deps && cd ..
+RUN npm install --include=dev --legacy-peer-deps && \
+    cd server && npm install --ignore-scripts --include=dev --legacy-peer-deps && \
+    cp -rn node_modules/* /app/node_modules/ 2>/dev/null || true && \
+    cd /app
 
 ENV NODE_PATH=/app/node_modules:/app/server/node_modules
 
