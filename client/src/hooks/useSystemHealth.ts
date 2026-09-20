@@ -37,24 +37,19 @@ export const useSystemHealth = () => {
     setIsChecking(true);
     
     try {
-      // In a real implementation, these would be actual API calls
-      const healthChecks = await Promise.allSettled([
-        // Check API health
-        fetch('/health').then(res => res.ok).catch(() => false),
-        // Check Python ML service health
-        fetch('http://localhost:8000/health').then(res => res.ok).catch(() => false),
-        // Check database connectivity (skip for now)
-        Promise.resolve(true),
-      ]);
+      const apiUrl = import.meta.env.VITE_API_URL || '';
+      // Build health endpoint URL from VITE_API_URL or relative /health
+      const baseUrl = apiUrl.replace(/\/api\/v2\/?$/, '').replace(/\/api\/?$/, '');
+      const healthUrl = baseUrl ? `${baseUrl}/health` : '/health';
 
-      const [apiHealthy, pythonHealthy] = healthChecks.map(
-        (result) => result.status === 'fulfilled' && result.value
-      );
+      const response = await fetch(healthUrl, { method: 'GET' })
+        .then(async (res) => {
+          if (!res.ok) return false;
+          return await res.json().catch(() => ({ status: 'ok' }));
+        })
+        .catch(() => false);
 
-      const isHealthy = apiHealthy && pythonHealthy;
-
-      // Always perform health checks regardless of environment
-      // Remove development bypass to ensure proper monitoring
+      const isHealthy = Boolean(response);
 
       setSystemHealth(prev => ({
         ...prev,
@@ -62,8 +57,7 @@ export const useSystemHealth = () => {
         pythonService: isHealthy ? 'Connected' : 'Disconnected',
         aiEngine: isHealthy ? 'Online' : 'Offline',
       }));
-    } catch (error) {
-      console.error('System health check failed:', error);
+    } catch {
       setSystemHealth(prev => ({
         ...prev,
         apiStatus: 'Error',
@@ -75,17 +69,16 @@ export const useSystemHealth = () => {
     }
   }, []);
 
-  // Health check deferred to prevent startup burst
+  // Health check deferred to avoid blocking initial render
   useEffect(() => {
-    // Defer health check to avoid blocking initial render
     const timer = setTimeout(() => {
       checkSystemHealth();
-    }, 2000); // 2 second delay
+    }, 2000);
 
     return () => clearTimeout(timer);
   }, [checkSystemHealth]);
 
-  // Update inference metrics (would come from actual analysis data)
+  // Update inference metrics
   const updateInferenceMetrics = useCallback((data: {
     timestamp: string;
     inferenceTime: number;
