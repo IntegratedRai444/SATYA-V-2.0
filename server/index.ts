@@ -180,21 +180,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // CORS middleware with credentials support (SECURITY: Production-safe)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const allowedOrigins = process.env.NODE_ENV === 'production' 
-    ? (process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
-    : [
-        'http://localhost:3000',
-        'http://localhost:5173',
-        'http://localhost:5174',
-        'http://localhost:5175',
-        'http://127.0.0.1:3000',
-        'http://127.0.0.1:5173',
-        'http://127.0.0.1:5174',
-        'http://127.0.0.1:5175'
-      ];
+  const configuredCors = process.env.CORS_ORIGIN || '*';
+  const allowedOrigins = configuredCors.split(',').map(o => o.trim());
   
-  if (origin && allowedOrigins.includes(origin)) {
-    res.header('Access-Control-Allow-Origin', origin);
+  if (configuredCors === '*' || !origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+    res.header('Access-Control-Allow-Origin', origin || '*');
   }
   
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD');

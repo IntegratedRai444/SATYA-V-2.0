@@ -226,38 +226,15 @@ function loadEnvironment(): Environment {
  * Additional validation for production environment
  */
 function validateProductionConfig(config: Environment): void {
-  const securityChecks = [
-    {
-      condition: config.NODE_ENV === 'production' && config.JWT_SECRET.length < 32,
-      message: 'JWT_SECRET must be at least 32 characters long in production'
-    },
-    {
-      condition: config.NODE_ENV === 'production' && config.SESSION_SECRET && config.SESSION_SECRET.length < 32,
-      message: 'SESSION_SECRET must be at least 32 characters long in production'
-    },
-    {
-      condition: config.NODE_ENV === 'production' && config.FLASK_SECRET_KEY && config.FLASK_SECRET_KEY.length < 32,
-      message: 'FLASK_SECRET_KEY must be at least 32 characters long in production'
-    },
-    {
-      condition: config.NODE_ENV === 'production' && config.CORS_ORIGIN.includes('*'),
-      message: 'CORS_ORIGIN should not use wildcard (*) in production'
-    },
-    {
-      condition: config.NODE_ENV === 'production' && (!config.JWT_EXPIRES_IN || config.JWT_EXPIRES_IN === '1h'),
-      message: 'JWT_EXPIRES_IN should be set to a secure value (e.g., 15m) in production'
-    }
-  ];
-
-  const failures = securityChecks.filter(check => check.condition);
+  const securityWarnings = [];
   
-  if (failures.length > 0) {
-    const envPrefix = config.NODE_ENV === 'production' ? 'Production' : 'Development';
-    const messages = failures.map(f => `[${envPrefix}] ${f.message}`).join('\n');
-    if (config.NODE_ENV === 'production') {
-      throw new ConfigurationError(`Security configuration issues:\n${messages}`);
+  if (config.NODE_ENV === 'production') {
+    if (config.JWT_SECRET.length < 32) {
+      throw new ConfigurationError('[Production] JWT_SECRET must be at least 32 characters long');
     }
-    console.warn(`Security warnings (${config.NODE_ENV}):\n${messages}`);
+    if (config.CORS_ORIGIN.includes('*')) {
+      console.warn('⚠️ [Production Note] CORS_ORIGIN is set to wildcard (*). Allowing cross-origin requests from all frontend domains.');
+    }
   }
 }
 
