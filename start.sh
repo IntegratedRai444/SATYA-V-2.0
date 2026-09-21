@@ -31,9 +31,15 @@ cd /app/server/python
 python3 -m uvicorn main_api:app --host 0.0.0.0 --port ${PYTHON_PORT} &
 PYTHON_PID=$!
 
-# Give Python engine 3 seconds to bind port
-echo "⏳ Initializing ML microservice..."
-sleep 3
+# Wait for Python engine to be healthy
+echo "⏳ Waiting for Python ML microservice to be ready..."
+for i in $(seq 1 25); do
+    if curl -s -f "http://127.0.0.1:${PYTHON_PORT}/health" > /dev/null 2>&1; then
+        echo "✅ Python ML Engine is ready (took ${i}s)"
+        break
+    fi
+    sleep 1
+done
 
 # Start Node.js API Gateway in the background
 echo "🌐 Starting Node.js API Gateway on port ${PORT}..."

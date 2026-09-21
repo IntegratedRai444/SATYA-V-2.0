@@ -34,6 +34,9 @@ globalErrorHandlers.setup();
 const app = express();
 const port = process.env.PORT || 5001;
 
+// Trust proxy for production environments (Render, Vercel, Cloudflare, Nginx)
+app.set('trust proxy', 1);
+
 // Universal CORS middleware - Must run FIRST before all other middleware
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
@@ -253,25 +256,42 @@ const validateSystemStartup = async () => {
   
   console.log('✅ System startup validation completed');
   
-  // 2. Check Python service availability
-  try {
-    const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://localhost:8000';
-    const response = await (axios as any).get(`${pythonServiceUrl}/health`, {
-      timeout: 3000,
-      headers: { 'User-Agent': 'SatyaAI-Startup-Check/1.0' }
-    }) as { status: number; data?: unknown };
-    
+  // 2. Check Python service availability (with retries for cold startup)
+  const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://localhost:8000';
+  let pythonReady = false;
+  let lastPythonError = 'Unknown error';
+  const MAX_STARTUP_POLLS = 10;
+
+  for (let attempt = 1; attempt <= MAX_STARTUP_POLLS; attempt++) {
+    try {
+      const response = await (axios as any).get(`${pythonServiceUrl}/health`, {
+        timeout: 3000,
+        headers: { 'User-Agent': 'SatyaAI-Startup-Check/1.0' }
+      }) as { status: number; data?: unknown };
+
+      if (response.status === 200) {
+        pythonReady = true;
+        break;
+      }
+    } catch (error) {
+      lastPythonError = error instanceof Error ? error.message : 'Unknown error';
+      if (attempt < MAX_STARTUP_POLLS) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+  }
+
+  if (pythonReady) {
     validationResults.python = {
-      status: response.status === 200 ? 'ok' : 'critical',
-      error: response.status !== 200 ? `HTTP ${response.status}` : undefined
+      status: 'ok',
     };
-    console.log(`Python ML: ${validationResults.python.status.toUpperCase()}`);
-  } catch (error) {
+    console.log(`Python ML: OK`);
+  } else {
     validationResults.python = {
       status: 'critical',
-      error: error instanceof Error ? error.message : 'Unknown error'
+      error: lastPythonError
     };
-    console.log('Python ML: CRITICAL - Health check failed');
+    console.log(`Python ML: CRITICAL - Health check failed (${lastPythonError})`);
   }
   
   // 3. Check Database connection

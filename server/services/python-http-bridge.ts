@@ -174,15 +174,19 @@ class PythonHttpBridge {
       return false;
     }
 
-    // Don't retry on file upload endpoints (prevent duplicate uploads)
+    // Network connection errors (ECONNREFUSED, socket hang up) are always safe to retry
+    if (!error.response) {
+      return true;
+    }
+
+    // Don't retry on file upload endpoints when the server already received and processed the body
     const isUploadEndpoint = error.config?.url?.includes('/upload') || 
                            error.config?.url?.includes('/analysis/');
 
-    // Retry only on network errors and 5xx server errors (not on timeouts for uploads)
+    // Retry on 5xx server errors and rate limits (except in-flight uploads)
     return (
-      !error.response || // Network errors
-      (error.response.status >= 500 && !isUploadEndpoint) || // Server errors (except uploads)
-      (error.response.status === 429 && !isUploadEndpoint) // Rate limit (except uploads)
+      (error.response.status >= 500 && !isUploadEndpoint) ||
+      (error.response.status === 429 && !isUploadEndpoint)
     );
   }
 
