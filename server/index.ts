@@ -49,15 +49,30 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   }
   
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma, Sentry-Trace, baggage');
   res.header('Access-Control-Expose-Headers', 'Set-Cookie, x-response-time');
   
   if (req.method === 'OPTIONS') {
-    res.status(200).end();
+    res.status(204).end();
     return;
   }
   
   next();
+});
+
+// Explicit OPTIONS wildcard handler
+app.options('*', (req: Request, res: Response) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Credentials', 'true');
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
+  }
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma, Sentry-Trace, baggage');
+  res.header('Access-Control-Expose-Headers', 'Set-Cookie, x-response-time');
+  res.status(204).end();
 });
 
 // 🔥 FIX 5 — Memory Hard Floor: Add memory monitoring
@@ -203,7 +218,19 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Basic health endpoints
+// Root and basic health endpoints
+app.get('/', (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'SatyaAI Backend API Gateway',
+    version: '2.0.0',
+    timestamp: new Date().toISOString()
+  });
+});
+app.head('/', (req: Request, res: Response) => {
+  res.status(200).end();
+});
+
 app.get('/health', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
@@ -232,6 +259,14 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if (!res || typeof res.status !== 'function') {
     console.error('Invalid response object in error handler');
     return;
+  }
+  
+  const origin = req.headers.origin;
+  if (origin) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Credentials', 'true');
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
   }
   
   res.status(500).json({

@@ -557,40 +557,13 @@ async def lifespan(app: FastAPI):
 
     try:
 
-        # Preload ML models for faster first requests
-
+        # Preload ML models asynchronously in background so server starts and health check passes in < 1s
         if ML_AVAILABLE and PRELOADER_AVAILABLE:
-
             try:
-
-                logger.info("🤖 Preloading ML models...")
-
-                preload_results = await model_preloader.preload_all_models()
-
-                
-                success_count = sum(1 for success in preload_results.values() if success)
-
-                total_count = len(preload_results)
-
-                
-                if success_count > 0:
-
-                    logger.info(f"✅ Preloaded {success_count}/{total_count} model types")
-
-                    summary = model_preloader.get_preload_summary()
-
-                    logger.info(f"📊 Preload summary: {summary}")
-
-                else:
-
-                    logger.warning("⚠️ No models were preloaded")
-
-                    
+                logger.info("🤖 Starting background ML model preloader...")
+                asyncio.create_task(model_preloader.preload_all_models())
             except Exception as e:
-
-                logger.error(f"❌ Model preloading failed: {e}")
-
-                logger.info("🔄 Models will be loaded on-demand instead")
+                logger.error(f"❌ Background model preloading schedule failed: {e}")
 
         
         # Initialize database
