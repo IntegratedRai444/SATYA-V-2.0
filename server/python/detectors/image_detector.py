@@ -89,23 +89,30 @@ except ImportError:
     MTCNN_AVAILABLE = False
     logger.info("ℹ️ facenet-pytorch optional engine not installed - using Haar Cascade / direct face processing")
 
+_GLOBAL_MTCNN = None
+
 # Face detection class with MTCNN and Haar Cascade fallback
 class FaceDetector:
     def __init__(self):
+        global _GLOBAL_MTCNN
         self.use_mtcnn = MTCNN_AVAILABLE
         self.use_haar = OPENCV_AVAILABLE
         
         if MTCNN_AVAILABLE:
-            try:
-                self.mtcnn = MTCNN(
-                    keep_all=True,
-                    device='cuda' if (TORCH_AVAILABLE and torch.cuda.is_available()) else 'cpu',
-                    thresholds=[0.6, 0.7, 0.8]  # Confidence thresholds
-                )
-                logger.info("✅ MTCNN face detector initialized")
-            except Exception as e:
-                logger.warning(f"⚠️ MTCNN initialization failed: {e}")
-                self.use_mtcnn = False
+            if _GLOBAL_MTCNN is not None:
+                self.mtcnn = _GLOBAL_MTCNN
+            else:
+                try:
+                    self.mtcnn = MTCNN(
+                        keep_all=True,
+                        device='cuda' if (TORCH_AVAILABLE and torch.cuda.is_available()) else 'cpu',
+                        thresholds=[0.6, 0.7, 0.8]  # Confidence thresholds
+                    )
+                    _GLOBAL_MTCNN = self.mtcnn
+                    logger.info("✅ MTCNN face detector initialized")
+                except Exception as e:
+                    logger.warning(f"⚠️ MTCNN initialization failed: {e}")
+                    self.use_mtcnn = False
         
         if not self.use_mtcnn and self.use_haar:
             logger.info("ℹ️ Using Haar Cascade face detector fallback")
@@ -368,41 +375,35 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
         else:
             face_crops = faces
         
-        # Collect predictions from all faces
+        # Collect predictions from detected faces or full image
         all_predictions = []
         all_confidences = []
         
-        for face_crop, face_info in face_crops:
-            # Apply TTA to each face
-            tta_images = apply_tta(face_crop)
-            
-            # Get predictions from all models for all augmentations
+        for face_crop, face_info in face_crops[:2]: # Max 2 primary faces for speed
             model_predictions = []
             
-            for aug_image in tta_images:
-                # Model 1: Hugging Face
-                if HF_MODEL_LOADED:
-                    hf_result = hugging_face_inference(aug_image)
-                    if hf_result.get('source') == 'ml':
-                        model_predictions.append({
-                            'prediction': hf_result['prediction'],
-                            'confidence': hf_result['confidence'],
-                            'model': 'hugging_face'
-                        })
-                
-                # Model 2: EfficientNet-B7
-                if EFFICIENTNET_B7_LOADED:
-                    enet_result = efficientnet_b7_inference(aug_image)
-                    if enet_result.get('source') == 'ml':
-                        model_predictions.append({
-                            'prediction': enet_result['prediction'],
-                            'confidence': enet_result['confidence'],
-                            'model': 'efficientnet_b7'
-                        })
+            # Model 1: Hugging Face Serverless GPU Model
+            if HF_MODEL_LOADED:
+                hf_result = hugging_face_inference(face_crop)
+                if hf_result.get('source') == 'ml':
+                    model_predictions.append({
+                        'prediction': hf_result['prediction'],
+                        'confidence': hf_result['confidence'],
+                        'model': 'hugging_face'
+                    })
             
-            # Average TTA results for this face
+            # Model 2: EfficientNet-B7 (if available)
+            if EFFICIENTNET_B7_LOADED:
+                enet_result = efficientnet_b7_inference(face_crop)
+                if enet_result.get('source') == 'ml':
+                    model_predictions.append({
+                        'prediction': enet_result['prediction'],
+                        'confidence': enet_result['confidence'],
+                        'model': 'efficientnet_b7'
+                    })
+            
+            # Process results for this face
             if model_predictions:
-                # Convert predictions to numeric
                 numeric_preds = []
                 confidences = []
                 
@@ -415,17 +416,16 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
                         numeric_preds.append(0.5)
                     confidences.append(pred['confidence'])
                 
-                # Weighted average
                 if confidences:
                     weights = np.array(confidences) / np.sum(confidences)
-                    tta_avg = np.sum(np.array(numeric_preds) * weights)
-                    tta_confidence = np.mean(confidences)
+                    face_avg = np.sum(np.array(numeric_preds) * weights)
+                    face_confidence = np.mean(confidences)
                 else:
-                    tta_avg = 0.5
-                    tta_confidence = 0.0
+                    face_avg = 0.5
+                    face_confidence = 0.0
                 
-                all_predictions.append(tta_avg)
-                all_confidences.append(tta_confidence)
+                all_predictions.append(face_avg)
+                all_confidences.append(face_confidence)
         
         # Final ensemble across all faces
         if all_predictions:
