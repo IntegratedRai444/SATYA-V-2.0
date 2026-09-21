@@ -179,6 +179,64 @@ const Dashboard: React.FC = () => {
     return "93.4%";
   }, [liveAccuracy.hasData, liveAccuracy.accuracy]);
 
+  // Real detection activity data calculated from scan history
+  const detectionActivity = useMemo(() => {
+    const hourlyBuckets = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      label: `${String(hour).padStart(2, '0')}:00`,
+      total: 0,
+      authentic: 0,
+      manipulated: 0,
+    }));
+
+    const now = new Date();
+    let todayCount = 0;
+
+    (history || []).forEach((item: any) => {
+      const rawDate = item.created_at || item.timestamp;
+      if (!rawDate) return;
+      const date = new Date(rawDate);
+      if (isNaN(date.getTime())) return;
+
+      const isToday = date.toDateString() === now.toDateString();
+      if (isToday) {
+        todayCount++;
+      }
+
+      const hour = date.getHours();
+      if (hour >= 0 && hour < 24) {
+        hourlyBuckets[hour].total += 1;
+        const isFake = item.is_deepfake ?? (item.authenticity === 'MANIPULATED MEDIA' || item.status === 'fake');
+        if (isFake) {
+          hourlyBuckets[hour].manipulated += 1;
+        } else {
+          hourlyBuckets[hour].authentic += 1;
+        }
+      }
+    });
+
+    const maxScans = Math.max(...hourlyBuckets.map(b => b.total), 1);
+    const peakHour = hourlyBuckets.reduce((prev, curr) => (curr.total > prev.total ? curr : prev), hourlyBuckets[0]);
+
+    const bars = hourlyBuckets.map((bucket) => {
+      const heightPercent = bucket.total > 0 ? Math.max(Math.round((bucket.total / maxScans) * 100), 20) : 8;
+      const isPeak = bucket.total > 0 && bucket.total === peakHour.total;
+      return {
+        ...bucket,
+        heightPercent,
+        isPeak,
+      };
+    });
+
+    return {
+      bars,
+      todayCount,
+      totalCount: history?.length || 0,
+      peakHour: peakHour.total > 0 ? peakHour.label : 'None',
+      hasScans: (history?.length || 0) > 0,
+    };
+  }, [history]);
+
   // AI Models data for rotation - Real self-hosted PyTorch models
   const aiModels = useMemo(() => [
     {
@@ -907,22 +965,52 @@ const Dashboard: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-6">
           {/* Detection Activity Chart */}
           <Card className="bg-[#0f1419] border border-gray-800/50 p-6 rounded-xl">
-            <h3 className="text-[17px] font-bold text-white mb-6 flex items-center gap-2">
-              <Activity className="w-5 h-5 text-gray-400" />
-              Detection Activity
-            </h3>
-            <div className="flex items-end justify-center gap-1 h-20">
-              {[15, 22, 28, 35, 30, 38, 33, 42, 38, 45, 40, 48, 44, 52, 48, 55, 50, 58, 54, 60].map((height, i) => (
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-[17px] font-bold text-white flex items-center gap-2">
+                <Activity className="w-5 h-5 text-cyan-400" />
+                Detection Activity
+              </h3>
+              <span className="text-[11px] font-medium text-gray-400 bg-gray-800/60 px-2.5 py-1 rounded-md border border-gray-700/50">
+                24-Hour Distribution
+              </span>
+            </div>
+
+            <div className="flex items-end justify-center gap-1.5 h-24 px-1 pt-2">
+              {detectionActivity.bars.map((bar, i) => (
                 <div
                   key={i}
-                  className={`flex-1 rounded-t-sm transition-all cursor-pointer ${
-                    i % 3 === 0 ? 'bg-cyan-400' : i % 3 === 1 ? 'bg-blue-400' : 'bg-purple-400'
-                  }`}
-                  style={{ height: `${height}%` }}
-                />
+                  className="flex-1 group relative flex flex-col items-center justify-end h-full"
+                >
+                  {/* Tooltip on hover */}
+                  <div className="absolute bottom-full mb-2 hidden group-hover:flex flex-col items-center z-20 pointer-events-none">
+                    <div className="bg-slate-900 text-white text-[10px] font-medium px-2 py-1 rounded shadow-lg border border-cyan-500/30 whitespace-nowrap">
+                      <span>{bar.label}: </span>
+                      <span className="text-cyan-400 font-bold">{bar.total} {bar.total === 1 ? 'scan' : 'scans'}</span>
+                      {bar.manipulated > 0 && (
+                        <span className="text-red-400 ml-1">({bar.manipulated} flagged)</span>
+                      )}
+                    </div>
+                    <div className="w-1.5 h-1.5 bg-slate-900 border-r border-b border-cyan-500/30 transform rotate-45 -mt-1"></div>
+                  </div>
+
+                  {/* Activity Bar */}
+                  <div
+                    className={`w-full rounded-t-sm transition-all duration-300 ${
+                      bar.total === 0
+                        ? 'bg-gray-800/40 group-hover:bg-gray-700/60'
+                        : bar.isPeak
+                        ? 'bg-gradient-to-t from-cyan-500 to-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.5)]'
+                        : bar.manipulated > 0
+                        ? 'bg-gradient-to-t from-purple-500 to-blue-400'
+                        : 'bg-cyan-600/70 group-hover:bg-cyan-500'
+                    }`}
+                    style={{ height: `${bar.heightPercent}%` }}
+                  />
+                </div>
               ))}
             </div>
-            <div className="flex justify-between mt-4 text-[11px] text-gray-500 font-medium">
+
+            <div className="flex justify-between mt-3 text-[11px] text-gray-500 font-medium px-0.5">
               <span>00:00</span>
               <span>06:00</span>
               <span>12:00</span>
@@ -931,17 +1019,22 @@ const Dashboard: React.FC = () => {
             </div>
 
             {/* Chart Legend */}
-            <div className="flex items-center justify-between mt-5 pt-4 border-t border-gray-800/50">
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-sm bg-cyan-600/50"></div>
-                <span className="text-[11px] text-gray-400">Normal Activity</span>
+            <div className="flex items-center justify-between mt-5 pt-4 border-t border-gray-800/50 text-[11px]">
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-sm bg-cyan-600/70"></div>
+                  <span className="text-gray-400">Activity</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-sm bg-cyan-300 shadow-[0_0_4px_rgba(6,182,212,0.8)]"></div>
+                  <span className="text-gray-400">Peak Hour ({detectionActivity.peakHour})</span>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-sm bg-cyan-400"></div>
-                <span className="text-[11px] text-gray-400">Peak Detection</span>
-              </div>
-              <div className="text-[11px] text-gray-500">
-                <span className="text-white font-semibold">2,847</span> total scans today
+              <div className="text-gray-400">
+                <span className="text-white font-semibold">{detectionActivity.todayCount}</span> scans today
+                {detectionActivity.totalCount > detectionActivity.todayCount && (
+                  <span className="text-gray-500 ml-1">({detectionActivity.totalCount} total)</span>
+                )}
               </div>
             </div>
           </Card>
