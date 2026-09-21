@@ -33,7 +33,7 @@ PYTHON_PID=$!
 
 # Wait for Python engine to be healthy
 echo "⏳ Waiting for Python ML microservice to be ready..."
-for i in $(seq 1 25); do
+for i in $(seq 1 60); do
     if curl -s -f "http://127.0.0.1:${PYTHON_PORT}/health" > /dev/null 2>&1; then
         echo "✅ Python ML Engine is ready (took ${i}s)"
         break

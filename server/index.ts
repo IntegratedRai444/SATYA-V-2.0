@@ -289,13 +289,11 @@ const validateSystemStartup = async () => {
   
   const validationResults: Record<string, { status: string, error?: string }> = {};
   
-  console.log('✅ System startup validation completed');
-  
   // 2. Check Python service availability (with retries for cold startup)
   const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://localhost:8000';
   let pythonReady = false;
   let lastPythonError = 'Unknown error';
-  const MAX_STARTUP_POLLS = 10;
+  const MAX_STARTUP_POLLS = 20;
 
   for (let attempt = 1; attempt <= MAX_STARTUP_POLLS; attempt++) {
     try {

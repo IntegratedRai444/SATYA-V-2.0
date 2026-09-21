@@ -110,17 +110,15 @@ class TextNLPDetector:
             "entity_analysis": 0.10,
         }
 
-        # Load models
-        self._load_nlp_models()
-        
-        # PRODUCTION: Set final initialization state
-        self.initialized = True
-        self.loaded = True
-        
-        if self.models_loaded:
-            logger.info("✅ Text NLP detector initialized with transformer models")
+        # Lazy load models on demand to prevent blocking server startup
+        global _GLOBAL_NLP_LOADED, _GLOBAL_AI_MODEL
+        if _GLOBAL_NLP_LOADED and _GLOBAL_AI_MODEL is not None:
+            self._load_nlp_models()
         else:
-            logger.info("ℹ️ Text NLP detector initialized with heuristic & linguistic analysis engine")
+            self.initialized = True
+            self.loaded = True
+            self.models_loaded = False
+            logger.info("ℹ️ Text NLP detector ready (transformer models lazy-loaded on demand)")
 
     def _default_config(self) -> Dict:
         """Default configuration with explicit model definitions"""
@@ -259,6 +257,10 @@ class TextNLPDetector:
         """
         try:
             logger.info(f"🔍 Analyzing text ({len(text)} characters)")
+            
+            # Lazy load models on first request
+            if not self.models_loaded:
+                self._load_nlp_models()
             
             # If models are not loaded, use linguistic & stylometric analysis fallback
             if not self.models_loaded or not self.model or not self.tokenizer:
