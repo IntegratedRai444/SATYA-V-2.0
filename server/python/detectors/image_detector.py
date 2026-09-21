@@ -2,6 +2,7 @@
 import io
 import logging
 import os
+import requests
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -243,15 +244,19 @@ EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED = load_efficientnet_b7()
 
 # Enhanced model loading with deepfake-specific models
 def load_hugging_face_image_model():
-    """Load deepfake-specific detection models"""
+    """Load deepfake-specific detection models (Cloud GPU API + Local fallback)"""
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
+    if token:
+        logger.info("✅ Hugging Face Serverless Inference API ready (dima806/deepfake_vs_real_image_detection)")
+        return None, None, True
+
     try:
         if not TRANSFORMERS_AVAILABLE:
             logger.warning("Transformers not available for Hugging Face models")
             return None, None, False
         
-        # Try deepfake-specific models first - only working models
         deepfake_models = [
-            "dima806/deepfake_vs_real_image_detection",  # Working model
+            "dima806/deepfake_vs_real_image_detection",
         ]
         
         for model_name in deepfake_models:
@@ -260,21 +265,16 @@ def load_hugging_face_image_model():
                 processor = AutoImageProcessor.from_pretrained(model_name)
                 model = AutoModelForImageClassification.from_pretrained(model_name)
                 
-                # Move to device
                 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
                 model.to(device)
                 model.eval()
                 
                 logger.info(f"✅ Deepfake model loaded: {model_name}")
-                logger.info(f"Model labels: {model.config.id2label}")
                 return model, processor, True
-                
             except Exception as e:
                 logger.warning(f"Failed to load {model_name}: {e}")
                 continue
         
-        # Fallback to local EfficientNet-B7 if HuggingFace loading failed or hit memory limits
-        logger.info("ℹ️ Hugging Face model load skipped or failed. Attempting local EfficientNet-B7 model...")
         local_model, loaded = load_efficientnet_b7()
         if loaded and local_model is not None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -282,9 +282,7 @@ def load_hugging_face_image_model():
             local_model.eval()
             return local_model, None, True
 
-        logger.error("❌ PRODUCTION: No image models loaded successfully")
         return None, None, False
-        
     except Exception as e:
         logger.error(f"Failed to load any image model: {e}")
         return None, None, False
@@ -493,96 +491,123 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
             'processing_time': time.time() - start_time
         }
 def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
-    """Real inference using Hugging Face deepfake detection model"""
+    """Real inference using Hugging Face deepfake detection model (Cloud GPU API + Local fallback)"""
     start_time = time.time()
     
     try:
-        if not HF_MODEL_LOADED or HF_IMAGE_MODEL is None or HF_IMAGE_PROCESSOR is None:
-            return {
-                'prediction': 'inconclusive',
-                'confidence': 0.0,
-                'error': 'Hugging Face model not loaded',
-                'source': 'fallback'
-            }
-        
         # Convert numpy array to PIL Image
-        pil_image = Image.fromarray(image)
-        
-        # Preprocess with Hugging Face processor
-        inputs = HF_IMAGE_PROCESSOR(pil_image, return_tensors="pt")
-        
-        # Move to device
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-        
-        # Run inference
-        with torch.no_grad():
-            outputs = HF_IMAGE_MODEL(**inputs)
-            logits = outputs.logits
-            probabilities = F.softmax(logits, dim=-1)
-            confidence, predicted_class = torch.max(probabilities, dim=-1)
-        
-        # Enhanced confidence calibration with probability sharpening
-        # Apply temperature scaling for better confidence separation
-        temperature = 0.7  # Sharpen confidence distribution
-        scaled_logits = logits / temperature
-        scaled_probs = F.softmax(scaled_logits, dim=-1)
-        confidence, predicted_class = torch.max(scaled_probs, dim=-1)
-        
-        # Convert to prediction
-        confidence = confidence.item()
-        predicted_class = predicted_class.item()
-        
-        # Map class to label using model's id2label mapping
-        id2label = HF_IMAGE_MODEL.config.id2label
-        label = id2label.get(predicted_class, 'inconclusive').lower()
-        
-        # Determine base prediction from model's predicted class
-        if 'real' in label:
-            prediction = "real"
-        elif 'fake' in label:
-            prediction = "fake"
+        if isinstance(image, Image.Image):
+            pil_image = image.convert('RGB')
         else:
-            prediction = "inconclusive"
+            pil_image = Image.fromarray(image).convert('RGB')
+            
+        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
         
-        # If model confidence is low (< 0.55), mark as inconclusive
-        if confidence < 0.55:
-            prediction = "inconclusive"
-        
-        processing_time = time.time() - start_time
-        
-        # Enhanced logging for debugging
-        logger.info(f"🖼️ IMAGE DETECTION: {prediction} (confidence: {confidence:.3f})")
-        logger.info(f"   Model: Hugging Face - dima806/deepfake_vs_real_image_detection")
-        logger.info(f"   Device: {device}")
-        logger.info(f"   Original label: {id2label.get(predicted_class, 'unknown')} (class {predicted_class})")
-        logger.info(f"   Processing time: {processing_time:.3f}s")
-        
-        # Safe output with uncertainty handling
-        # Replace direct labels with safe alternatives
-        safe_prediction = _safe_prediction(prediction, confidence)
-        
-        # Enhanced output with reliability assessment
-        reliability = "high" if confidence >= 0.7 else "medium" if confidence >= 0.4 else "low"
-        
-        return {
-            'prediction': safe_prediction,
-            'confidence': confidence,
-            'source': 'ml',
-            'reliability': reliability,
-            'reason': _get_prediction_reason(safe_prediction, confidence, 'image'),
-            'model_used': 'Hugging Face - dima806/deepfake_vs_real_image_detection',
-            'note': 'AI-based prediction, not 100% certain',
-            'details': {
-                'model': 'Hugging Face - dima806/deepfake_vs_real_image_detection',
-                'device': str(device),
-                'probabilities': probabilities.cpu().numpy().tolist(),
-                'predicted_class_id': predicted_class,
-                'model_labels': id2label
-            },
-            'processing_time': processing_time
-        }
+        # 1. Try direct Hugging Face Serverless GPU API (Fast ~1.2s, 0 RAM overhead)
+        if token:
+            try:
+                buf = io.BytesIO()
+                pil_image.save(buf, format='JPEG', quality=95)
+                image_bytes = buf.getvalue()
+                
+                api_url = "https://router.huggingface.co/hf-inference/models/dima806/deepfake_vs_real_image_detection"
+                headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "image/jpeg"
+                }
+                
+                response = requests.post(api_url, headers=headers, data=image_bytes, timeout=15)
+                if response.status_code == 200:
+                    data = response.json()
+                    # data format: [{'label': 'Real', 'score': 0.84}, {'label': 'Fake', 'score': 0.16}]
+                    if isinstance(data, list) and len(data) > 0 and 'label' in data[0]:
+                        top_pred = data[0]
+                        label_name = str(top_pred.get('label', '')).lower()
+                        score = float(top_pred.get('score', 0.5))
+                        
+                        real_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'real'), 1.0 - score if 'fake' in label_name else score)
+                        fake_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'fake'), 1.0 - score if 'real' in label_name else score)
+                        
+                        prediction = "fake" if 'fake' in label_name else "real" if 'real' in label_name else "inconclusive"
+                        if score < 0.55:
+                            prediction = "inconclusive"
+                            
+                        processing_time = round(time.time() - start_time, 3)
+                        safe_prediction = _safe_prediction(prediction, score)
+                        reliability = "high" if score >= 0.7 else "medium" if score >= 0.5 else "low"
+                        
+                        logger.info(f"🖼️ HF CLOUD GPU INFERENCE: {prediction} ({score:.3f}) in {processing_time}s")
+                        
+                        return {
+                            'prediction': safe_prediction,
+                            'confidence': score,
+                            'source': 'ml',
+                            'reliability': reliability,
+                            'reason': _get_prediction_reason(safe_prediction, score, 'image'),
+                            'model_used': 'Hugging Face ViT - dima806/deepfake_vs_real_image_detection (Cloud GPU)',
+                            'note': 'Real Vision Transformer neural network prediction',
+                            'details': {
+                                'model': 'dima806/deepfake_vs_real_image_detection',
+                                'device': 'Hugging Face Cloud GPU',
+                                'probabilities': [real_score, fake_score],
+                                'real_probability': real_score,
+                                'fake_probability': fake_score,
+                                'raw_response': data
+                            },
+                            'processing_time': processing_time
+                        }
+            except Exception as api_err:
+                logger.warning(f"Hugging Face Cloud API request failed, trying local fallback: {api_err}")
 
+        # 2. Local Model Inference (if model is already loaded in PyTorch)
+        if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
+            inputs = HF_IMAGE_PROCESSOR(pil_image, return_tensors="pt")
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            
+            with torch.no_grad():
+                outputs = HF_IMAGE_MODEL(**inputs)
+                logits = outputs.logits
+                probabilities = F.softmax(logits, dim=-1)
+                confidence, predicted_class = torch.max(probabilities, dim=-1)
+                
+            confidence = confidence.item()
+            predicted_class = predicted_class.item()
+            id2label = getattr(HF_IMAGE_MODEL.config, 'id2label', {})
+            label = str(id2label.get(predicted_class, 'inconclusive')).lower()
+            prediction = "real" if 'real' in label else "fake" if 'fake' in label else "inconclusive"
+            if confidence < 0.55:
+                prediction = "inconclusive"
+                
+            processing_time = round(time.time() - start_time, 3)
+            safe_prediction = _safe_prediction(prediction, confidence)
+            reliability = "high" if confidence >= 0.7 else "medium"
+            
+            return {
+                'prediction': safe_prediction,
+                'confidence': confidence,
+                'source': 'ml',
+                'reliability': reliability,
+                'reason': _get_prediction_reason(safe_prediction, confidence, 'image'),
+                'model_used': 'Hugging Face - dima806/deepfake_vs_real_image_detection (Local)',
+                'note': 'Local PyTorch inference',
+                'details': {
+                    'model': 'dima806/deepfake_vs_real_image_detection',
+                    'device': str(device),
+                    'probabilities': probabilities.cpu().numpy().tolist(),
+                    'predicted_class_id': predicted_class,
+                    'model_labels': id2label
+                },
+                'processing_time': processing_time
+            }
+            
+        return {
+            'prediction': 'inconclusive',
+            'confidence': 0.0,
+            'error': 'No active model available',
+            'source': 'fallback',
+            'processing_time': round(time.time() - start_time, 3)
+        }
     except Exception as e:
         logger.error(f"Hugging Face inference failed: {e}")
         return {
@@ -590,7 +615,7 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
             'confidence': 0.0,
             'error': str(e),
             'source': 'fallback',
-            'processing_time': time.time() - start_time
+            'processing_time': round(time.time() - start_time, 3)
         }
 
 def _safe_prediction(prediction: str, confidence: float) -> str:
