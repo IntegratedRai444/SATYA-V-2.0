@@ -22,7 +22,21 @@ export const API_CONFIG = {
   // WebSocket URL with automatic protocol detection
   WS_URL: getEnvVar('VITE_WS_URL', false) || (() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = getEnvVar('VITE_API_HOST', false) || 'localhost:5001';
+    const apiUrl = getEnvVar('VITE_API_URL', false);
+    if (apiUrl) {
+      try {
+        const url = new URL(apiUrl);
+        const path = url.pathname.replace(/\/api\/v2\/?$/, '').replace(/\/api\/?$/, '');
+        return `${protocol}//${url.host}${path}/api/v2/dashboard/ws`;
+      } catch {
+        // fallback
+      }
+    }
+    const host = getEnvVar('VITE_API_HOST', false) || (
+      typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' && window.location.host
+        ? window.location.host
+        : 'localhost:5001'
+    );
     return `${protocol}//${host}/api/v2/dashboard/ws`;
   })(),
   

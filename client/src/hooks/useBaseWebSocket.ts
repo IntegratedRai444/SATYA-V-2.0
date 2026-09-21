@@ -70,7 +70,22 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
                 return { wsUrl: wsUrl.toString(), token };
             }
 
-            return { wsUrl: `${protocol}//localhost:5001/api/v2/dashboard/ws`, token };
+            // If VITE_API_URL is configured, derive WebSocket URL from it
+            const apiUrl = import.meta.env.VITE_API_URL;
+            if (apiUrl) {
+                const wsBase = apiUrl.replace(/^http/, 'ws');
+                const wsUrl = new URL(wsBase);
+                const path = wsUrl.pathname.replace(/\/api\/v2\/?$/, '').replace(/\/api\/?$/, '');
+                wsUrl.pathname = `${path}/api/v2/dashboard/ws`;
+                return { wsUrl: wsUrl.toString(), token };
+            }
+
+            // Fallback for production (current host) or local development (localhost:5001)
+            const host = window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' && window.location.host
+                ? window.location.host
+                : 'localhost:5001';
+
+            return { wsUrl: `${protocol}//${host}/api/v2/dashboard/ws`, token };
         } catch (error: unknown) {
             logger.error('Failed to get WebSocket URL:', error instanceof Error ? error : new Error(String(error)));
             throw error instanceof Error ? error : new Error(String(error));

@@ -239,8 +239,8 @@ const Dashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [aiModels.length, isTabVisible, prefersReducedMotion]);
 
-  const { isConnected } = useDashboardWebSocket({
-    autoConnect: false, // Don't auto-connect if services are down
+  const { isConnected, connectionStatus } = useDashboardWebSocket({
+    autoConnect: true,
     onStatsUpdate: () => {
       setError(null); // Clear error on successful update
     },
@@ -353,15 +353,23 @@ const Dashboard: React.FC = () => {
       <div className="flex justify-end mb-4 px-6">
         <div
           className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
-            isConnected ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
+            isConnected
+              ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400'
+              : connectionStatus === 'connecting'
+              ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400'
+              : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400'
           }`}
         >
           <span
             className={`w-2 h-2 rounded-full mr-2 ${
-              isConnected ? 'bg-green-500' : 'bg-yellow-500'
+              isConnected
+                ? 'bg-green-500'
+                : connectionStatus === 'connecting'
+                ? 'bg-blue-500 animate-ping'
+                : 'bg-yellow-500'
             }`}
           ></span>
-          {isConnected ? 'Connected' : 'Disconnected'}
+          {isConnected ? 'Connected' : connectionStatus === 'connecting' ? 'Connecting...' : 'Disconnected'}
         </div>
       </div>
 
