@@ -229,7 +229,7 @@ def load_audio_deepfake_model():
     """Load pretrained fine-tuned audio deepfake classification model (Cloud GPU / Forensic Engine)"""
     global HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED
     
-    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
     if token:
         logger.info("✅ Audio deepfake detection ready (Acoustic Spectral Forensics + Hugging Face Engine)")
         HF_AUDIO_MODEL_LOADED = True

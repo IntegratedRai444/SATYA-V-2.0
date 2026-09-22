@@ -369,8 +369,17 @@ const handleAnalysis = async (req: Request, res: Response) => {
   const type = req.params.type as AnalysisModality;
   const file = req.file as FileWithBuffer;
 
+  logger.info(`📥 [GATEWAY] ${type?.toUpperCase() || 'UNKNOWN'} analysis requested`, {
+    requestId: correlationId,
+    filename: file?.originalname,
+    filesize: file?.size,
+    mimetype: file?.mimetype,
+    userId: userId || 'anonymous'
+  });
+
   try {
     if (!file) {
+      logger.warn(`⚠️ [GATEWAY] No file provided for ${type} analysis`, { requestId: correlationId });
       return res.status(400).json(createErrorResponse('No file provided', correlationId));
     }
 
@@ -411,9 +420,18 @@ const handleAnalysis = async (req: Request, res: Response) => {
         processingTime: Date.now(),
       }, 'Analysis completed successfully', correlationId));
     } catch (error) {
+      logger.error(`❌ [GATEWAY] ${type.toUpperCase()} analysis execution error:`, {
+        requestId: correlationId,
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+      });
       return res.status(500).json(createErrorResponse('Analysis failed', correlationId, { error: (error as Error).message }));
     }
   } catch (error) {
+    logger.error(`❌ [GATEWAY] Internal error in handleAnalysis:`, {
+      requestId: correlationId,
+      error: (error as Error).message,
+    });
     return res.status(500).json(createErrorResponse('Internal server error', correlationId, { error: (error as Error).message }));
   }
 };

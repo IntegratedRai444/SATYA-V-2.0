@@ -216,7 +216,7 @@ EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED = load_efficientnet_b7()
 # Enhanced model loading with deepfake-specific models
 def load_hugging_face_image_model():
     """Load deepfake-specific detection models (Cloud GPU API + Local fallback)"""
-    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
     if token:
         logger.info("✅ Hugging Face Serverless Inference API ready (dima806/deepfake_vs_real_image_detection)")
         return None, None, True
@@ -465,7 +465,7 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
         else:
             pil_image = Image.fromarray(image).convert('RGB')
             
-        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
+        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
         
         # 1. Try direct Hugging Face Serverless GPU API (Fast ~1.2s, 0 RAM overhead)
         if token:
@@ -485,7 +485,7 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
             
             for api_url in api_endpoints:
                 try:
-                    response = requests.post(api_url, headers=headers, data=image_bytes, timeout=12)
+                    response = requests.post(api_url, headers=headers, data=image_bytes, timeout=8)
                     if response.status_code == 200:
                         data = response.json()
                         # data format: [{'label': 'Real', 'score': 0.84}, {'label': 'Fake', 'score': 0.16}]

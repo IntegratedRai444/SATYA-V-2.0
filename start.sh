@@ -16,6 +16,12 @@ export JWT_SECRET="${JWT_SECRET:-${SECRET_KEY:-2f8bdba763d278c23a8e9999f2a37f3e2
 export JWT_SECRET_KEY="${JWT_SECRET_KEY:-$JWT_SECRET}"
 export SUPABASE_JWT_SECRET="${SUPABASE_JWT_SECRET:-$JWT_SECRET}"
 export CORS_ORIGIN="${CORS_ORIGIN:-*}"
+export HF_TOKEN="${HF_TOKEN:-${HUGGINGFACE_TOKEN:-${HUGGINGFACE_API_KEY:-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}}}"
+export HUGGINGFACE_TOKEN="$HF_TOKEN"
+export HUGGING_FACE_HUB_TOKEN="$HF_TOKEN"
+
+# Ensure runtime directories exist
+mkdir -p /app/uploads/temp /app/logs /app/server/python/uploads
 
 # Function to handle shutdown
 cleanup() {
