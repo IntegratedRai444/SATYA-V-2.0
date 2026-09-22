@@ -116,6 +116,12 @@ def initialize_detectors():
     text_detector = _get_detector('text')
     logger.info("🚀 ML detectors initialized via DetectorSingleton")
 
+# Eagerly initialize detectors on startup
+try:
+    initialize_detectors()
+except Exception as _init_err:
+    logger.warning(f"Initial detector setup note: {_init_err}")
+
 
 @router.post("/unified/image")
 async def analyze_image_real(request: ImageAnalysisRequest):
@@ -282,7 +288,8 @@ async def analyze_video_real(request: VideoAnalysisRequest):
             )
         
         # Validate detector is available
-        if video_detector is None:
+        detector = video_detector or _get_detector('video')
+        if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("video")
         
@@ -321,7 +328,7 @@ async def analyze_video_real(request: VideoAnalysisRequest):
         
         try:
             # PRODUCTION: Analyze with real ML models only
-            ml_result = video_detector.detect(temp_video_path)
+            ml_result = detector.detect(temp_video_path)
             
             # PRODUCTION: Transform to frontend-expected response format
             prediction = ml_result.get('label', 'UNCERTAIN').upper()
@@ -413,7 +420,8 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
             )
         
         # Validate detector is available
-        if audio_detector is None:
+        detector = audio_detector or _get_detector('audio')
+        if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("audio")
         
@@ -452,7 +460,7 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
         
         try:
             # PRODUCTION: Analyze with real ML models only
-            ml_result = audio_detector.detect(temp_audio_path)
+            ml_result = detector.detect(temp_audio_path)
             
             # PRODUCTION: Transform to frontend-expected response format
             prediction = ml_result.get('prediction', 'unavailable').upper()

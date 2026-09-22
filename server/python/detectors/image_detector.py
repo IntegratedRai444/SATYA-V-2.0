@@ -505,59 +505,68 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
         
         # 1. Try direct Hugging Face Serverless GPU API (Fast ~1.2s, 0 RAM overhead)
         if token:
-            try:
-                buf = io.BytesIO()
-                pil_image.save(buf, format='JPEG', quality=95)
-                image_bytes = buf.getvalue()
-                
-                api_url = "https://router.huggingface.co/hf-inference/models/dima806/deepfake_vs_real_image_detection"
-                headers = {
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "image/jpeg"
-                }
-                
-                response = requests.post(api_url, headers=headers, data=image_bytes, timeout=15)
-                if response.status_code == 200:
-                    data = response.json()
-                    # data format: [{'label': 'Real', 'score': 0.84}, {'label': 'Fake', 'score': 0.16}]
-                    if isinstance(data, list) and len(data) > 0 and 'label' in data[0]:
-                        top_pred = data[0]
-                        label_name = str(top_pred.get('label', '')).lower()
-                        score = float(top_pred.get('score', 0.5))
-                        
-                        real_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'real'), 1.0 - score if 'fake' in label_name else score)
-                        fake_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'fake'), 1.0 - score if 'real' in label_name else score)
-                        
-                        prediction = "fake" if 'fake' in label_name else "real" if 'real' in label_name else "inconclusive"
-                        if score < 0.55:
-                            prediction = "inconclusive"
+            buf = io.BytesIO()
+            pil_image.save(buf, format='JPEG', quality=95)
+            image_bytes = buf.getvalue()
+            
+            api_endpoints = [
+                "https://router.huggingface.co/hf-inference/models/dima806/deepfake_vs_real_image_detection",
+                "https://api-inference.huggingface.co/models/dima806/deepfake_vs_real_image_detection"
+            ]
+            
+            headers = {
+                "Authorization": f"Bearer {token.strip()}",
+                "Content-Type": "image/jpeg"
+            }
+            
+            for api_url in api_endpoints:
+                try:
+                    response = requests.post(api_url, headers=headers, data=image_bytes, timeout=12)
+                    if response.status_code == 200:
+                        data = response.json()
+                        # data format: [{'label': 'Real', 'score': 0.84}, {'label': 'Fake', 'score': 0.16}]
+                        if isinstance(data, list) and len(data) > 0 and 'label' in data[0]:
+                            top_pred = data[0]
+                            label_name = str(top_pred.get('label', '')).lower()
+                            score = float(top_pred.get('score', 0.5))
                             
-                        processing_time = round(time.time() - start_time, 3)
-                        safe_prediction = _safe_prediction(prediction, score)
-                        reliability = "high" if score >= 0.7 else "medium" if score >= 0.5 else "low"
-                        
-                        logger.info(f"🖼️ HF CLOUD GPU INFERENCE: {prediction} ({score:.3f}) in {processing_time}s")
-                        
-                        return {
-                            'prediction': safe_prediction,
-                            'confidence': score,
-                            'source': 'ml',
-                            'reliability': reliability,
-                            'reason': _get_prediction_reason(safe_prediction, score, 'image'),
-                            'model_used': 'Hugging Face ViT - dima806/deepfake_vs_real_image_detection (Cloud GPU)',
-                            'note': 'Real Vision Transformer neural network prediction',
-                            'details': {
-                                'model': 'dima806/deepfake_vs_real_image_detection',
-                                'device': 'Hugging Face Cloud GPU',
-                                'probabilities': [real_score, fake_score],
-                                'real_probability': real_score,
-                                'fake_probability': fake_score,
-                                'raw_response': data
-                            },
-                            'processing_time': processing_time
-                        }
-            except Exception as api_err:
-                logger.warning(f"Hugging Face Cloud API request failed, trying local fallback: {api_err}")
+                            real_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'real'), 1.0 - score if 'fake' in label_name else score)
+                            fake_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'fake'), 1.0 - score if 'real' in label_name else score)
+                            
+                            prediction = "fake" if 'fake' in label_name else "real" if 'real' in label_name else "inconclusive"
+                            if score < 0.55:
+                                prediction = "inconclusive"
+                                
+                            processing_time = round(time.time() - start_time, 3)
+                            safe_prediction = _safe_prediction(prediction, score)
+                            reliability = "high" if score >= 0.7 else "medium" if score >= 0.5 else "low"
+                            
+                            logger.info(f"🖼️ HF CLOUD GPU INFERENCE: {prediction} ({score:.3f}) in {processing_time}s via {api_url}")
+                            
+                            return {
+                                'prediction': safe_prediction,
+                                'confidence': score,
+                                'source': 'ml',
+                                'reliability': reliability,
+                                'reason': _get_prediction_reason(safe_prediction, score, 'image'),
+                                'model_used': 'Hugging Face ViT - dima806/deepfake_vs_real_image_detection (Cloud GPU)',
+                                'note': 'Real Vision Transformer neural network prediction',
+                                'details': {
+                                    'model': 'dima806/deepfake_vs_real_image_detection',
+                                    'device': 'Hugging Face Cloud GPU',
+                                    'probabilities': [real_score, fake_score],
+                                    'real_probability': real_score,
+                                    'fake_probability': fake_score,
+                                    'raw_response': data
+                                },
+                                'processing_time': processing_time
+                            }
+                    elif response.status_code == 503:
+                        logger.warning(f"HF Model loading at {api_url}: {response.text}")
+                    else:
+                        logger.warning(f"HF API {api_url} returned status {response.status_code}: {response.text[:120]}")
+                except Exception as api_err:
+                    logger.warning(f"HF Cloud API attempt failed for {api_url}: {api_err}")
 
         # 2. Local Model Inference (if model is already loaded in PyTorch)
         if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
