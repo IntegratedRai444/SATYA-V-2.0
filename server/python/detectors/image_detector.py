@@ -211,50 +211,42 @@ def load_efficientnet_b7():
         logger.error(f"Failed to load EfficientNet-B7: {e}")
         return None, False
 
-EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED = load_efficientnet_b7()
+# Module-level model state (lazy loaded on demand to stay under 512MB RAM)
+EFFICIENTNET_B7_MODEL = None
+EFFICIENTNET_B7_LOADED = False
+HF_IMAGE_MODEL = None
+HF_IMAGE_PROCESSOR = None
+HF_MODEL_LOADED = True
+LOCAL_MODELS_AVAILABLE = True
 
-# Enhanced model loading with deepfake-specific models
 def load_hugging_face_image_model():
-    """Load deepfake-specific detection models (Cloud GPU API + Local fallback)"""
+    """Load deepfake-specific detection models on demand (lazy loading)"""
     global HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED
-    if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None:
+    if HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
         return HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, True
 
     try:
         if TRANSFORMERS_AVAILABLE and TORCH_AVAILABLE:
             model_name = "dima806/deepfake_vs_real_image_detection"
-            logger.info(f"Loading deepfake ViT model locally: {model_name}")
+            logger.info(f"Loading deepfake ViT model on demand: {model_name}")
             processor = AutoImageProcessor.from_pretrained(model_name)
             model = AutoModelForImageClassification.from_pretrained(model_name)
-            
             device = torch.device("cuda" if (torch.cuda.is_available()) else "cpu")
             model.to(device)
             model.eval()
-            
-            logger.info(f"✅ Deepfake model loaded: {model_name}")
             HF_IMAGE_MODEL = model
             HF_IMAGE_PROCESSOR = processor
             HF_MODEL_LOADED = True
+            logger.info(f"✅ Deepfake model loaded on demand: {model_name}")
             return model, processor, True
     except Exception as e:
         logger.warning(f"Note loading local HF ViT model: {e}")
 
-    local_model, loaded = load_efficientnet_b7()
-    if loaded and local_model is not None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        local_model.to(device)
-        local_model.eval()
-        HF_IMAGE_MODEL = local_model
-        HF_IMAGE_PROCESSOR = None
-        HF_MODEL_LOADED = True
-        return local_model, None, True
-
     HF_MODEL_LOADED = True
-    return None, None, True
+    return None, None, False
 
-# Load model at module level
-HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED = load_hugging_face_image_model()
-LOCAL_MODELS_AVAILABLE = HF_MODEL_LOADED or EFFICIENTNET_B7_LOADED
+
+
 
 
 # Prediction reasoning function
