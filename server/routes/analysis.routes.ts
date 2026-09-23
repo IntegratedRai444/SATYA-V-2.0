@@ -159,8 +159,12 @@ async function executeDirectPythonAnalysis(
       }
     }
 
-    // Prepare optimized request for DEV mode
-    const fileBuffer = fs.readFileSync(file.path);
+    // Safely extract file buffer from memory or disk
+    const fileBuffer = file.buffer || (file.path && fs.existsSync(file.path) ? fs.readFileSync(file.path) : null);
+    if (!fileBuffer) {
+      throw new Error(`Could not read uploaded file: ${file.originalname}`);
+    }
+
     const pythonRequest = {
       file: {
         name: file.originalname,
@@ -175,8 +179,10 @@ async function executeDirectPythonAnalysis(
     // Call Python service directly
     const pythonResponse = await pythonBridge.post<Record<string, any>>(`/api/v2/analysis/unified/${type}`, pythonRequest);
     
-    // Cleanup temp file
-    fs.promises.unlink(file.path).catch(() => {});
+    // Cleanup temp file if exists on disk
+    if (file.path && fs.existsSync(file.path)) {
+      fs.promises.unlink(file.path).catch(() => {});
+    }
 
     if (taskId) {
       try {
