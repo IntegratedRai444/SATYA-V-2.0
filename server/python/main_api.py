@@ -55,20 +55,20 @@ if execution_mode == 'development':
     os.environ['OPTIMIZE_FOR_SPEED'] = 'true'  # Speed optimization
     os.environ['REDUCE_MODEL_SIZE'] = 'true'  # Use smaller models
 else:
-    # 🔄 PRODUCTION MODE: Full configuration
-    print("🔄 PRODUCTION MODE: Full configuration")
-    os.environ['LAZY_LOAD_MODELS'] = 'false'  # Load all models
+    # 🔄 PRODUCTION MODE: Memory-safe lazy loaded configuration
+    print("🔄 PRODUCTION MODE: Memory-safe configuration")
+    os.environ['LAZY_LOAD_MODELS'] = 'true'  # Lazy load models on demand
     os.environ['STARTUP_MODE'] = 'production'
-    os.environ['DISABLE_AUDIO_PRELOAD'] = 'false'  # Enable audio
-    os.environ['DISABLE_ADVANCED_PRELOAD'] = 'false'  # Enable advanced features
-    os.environ['FAST_STARTUP'] = 'false'  # Full startup
-    os.environ['SKIP_HEAVY_IMPORTS'] = 'false'  # Load all imports
-    os.environ['LAZY_ML_LOADING'] = 'false'  # Load ML models immediately
-    os.environ['FORCE_ML_LOADING'] = 'true'  # Force model loading
-    os.environ['EAGER_LOAD_IMAGE'] = 'true'  # Eagerly load image models
-    os.environ['MAX_RESOLUTION'] = '1024'  # Higher resolution for accuracy
-    os.environ['OPTIMIZE_FOR_SPEED'] = 'false'  # Accuracy over speed
-    os.environ['REDUCE_MODEL_SIZE'] = 'false'  # Use full models
+    os.environ['DISABLE_AUDIO_PRELOAD'] = 'true'  # Load on demand
+    os.environ['DISABLE_ADVANCED_PRELOAD'] = 'true'  # Load on demand
+    os.environ['FAST_STARTUP'] = 'true'  # Fast startup
+    os.environ['SKIP_HEAVY_IMPORTS'] = 'true'  # Load imports on demand
+    os.environ['LAZY_ML_LOADING'] = 'true'  # Lazy ML loading
+    os.environ['FORCE_ML_LOADING'] = 'false'  # Don't force load all at startup
+    os.environ['EAGER_LOAD_IMAGE'] = 'false'  # Lazy image loading
+    os.environ['MAX_RESOLUTION'] = '1024'  # Keep high resolution for analysis
+    os.environ['OPTIMIZE_FOR_SPEED'] = 'true'  # Fast execution
+    os.environ['REDUCE_MODEL_SIZE'] = 'false'  # High quality models
 
 # HuggingFace download configuration (online download permitted if local cache missing)
 if os.getenv('FORCE_OFFLINE', 'false').lower() == 'true':
