@@ -227,9 +227,26 @@ app.get('/', (req: Request, res: Response) => {
     timestamp: new Date().toISOString()
   });
 });
-app.head('/', (req: Request, res: Response) => {
+app.get(['/api', '/api/v2'], (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'SatyaAI Backend API v2 Gateway',
+    version: '2.0.0',
+    documentation: 'https://satyaai-three.vercel.app',
+    endpoints: {
+      imageAnalysis: '/api/v2/analysis/unified/image',
+      videoAnalysis: '/api/v2/analysis/unified/video',
+      audioAnalysis: '/api/v2/analysis/unified/audio',
+      textAnalysis: '/api/v2/analysis/text',
+      health: '/health'
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+app.head(['/', '/api', '/api/v2'], (req: Request, res: Response) => {
   res.status(200).end();
 });
+
 
 app.get('/health', (req: Request, res: Response) => {
   res.json({
