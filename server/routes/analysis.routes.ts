@@ -286,7 +286,7 @@ async function executeQueuedAnalysis(
 /**
  * 📝 Text Analysis Endpoint - JSON-based, no file upload
  */
-router.post('/text', optionalAuth, async (req: Request, res: Response) => {
+const handleTextAnalysis = async (req: Request, res: Response) => {
   const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
   const userId = req.user?.id;
   const { text } = req.body || {};
@@ -368,7 +368,11 @@ router.post('/text', optionalAuth, async (req: Request, res: Response) => {
       )
     );
   }
-});
+};
+
+router.post('/text', optionalAuth, handleTextAnalysis);
+router.post('/unified/text', optionalAuth, handleTextAnalysis);
+
 
 
 /**
