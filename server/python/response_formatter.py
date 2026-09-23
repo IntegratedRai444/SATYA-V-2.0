@@ -159,6 +159,38 @@ class ResponseFormatter:
         from datetime import datetime
         return datetime.utcnow().isoformat() + "Z"
 
+def sanitize_for_json(obj: Any) -> Any:
+    """Recursively convert NumPy types, tuples, sets, and special objects into standard Python types for JSON serialization."""
+    if obj is None:
+        return None
+    try:
+        import numpy as np
+        if isinstance(obj, (np.floating, float)):
+            return float(obj)
+        elif isinstance(obj, (np.integer, int)):
+            return int(obj)
+        elif isinstance(obj, (np.bool_, bool)):
+            return bool(obj)
+        elif isinstance(obj, np.ndarray):
+            return [sanitize_for_json(x) for x in obj.tolist()]
+    except Exception:
+        pass
+
+    if isinstance(obj, dict):
+        return {str(k): sanitize_for_json(v) for k, v in obj.items()}
+    elif isinstance(obj, (list, tuple, set)):
+        return [sanitize_for_json(x) for x in obj]
+    elif hasattr(obj, 'item') and callable(getattr(obj, 'item')):
+        try:
+            return sanitize_for_json(obj.item())
+        except Exception:
+            return str(obj)
+    elif hasattr(obj, 'isoformat') and callable(getattr(obj, 'isoformat')):
+        return obj.isoformat()
+    elif isinstance(obj, (str, int, float, bool)):
+        return obj
+    return str(obj)
+
 # PRODUCTION: Global formatter instance
 formatter = ResponseFormatter()
 
@@ -177,7 +209,7 @@ def format_success(
             data["verified"] = True
         if "timestamp" not in data:
             data["timestamp"] = ResponseFormatter._get_timestamp()
-        return data
+        return sanitize_for_json(data)
 
     if isinstance(prediction, dict):
         if "status" not in prediction:
@@ -186,7 +218,7 @@ def format_success(
             prediction["verified"] = True
         if "timestamp" not in prediction:
             prediction["timestamp"] = ResponseFormatter._get_timestamp()
-        return prediction
+        return sanitize_for_json(prediction)
 
     pred_str = str(prediction or "uncertain").lower()
     if pred_str not in ["real", "fake", "uncertain"]:
@@ -195,11 +227,11 @@ def format_success(
     conf_val = max(0.0, min(1.0, conf_val))
     model_str = str(model_used or "SatyaAI")
     
-    return formatter.format_success_response(pred_str, conf_val, model_str, details)
+    return sanitize_for_json(formatter.format_success_response(pred_str, conf_val, model_str, details))
 
 def format_error(message: str, error_code: str = "ANALYSIS_FAILED", details: Dict[str, Any] = None) -> Dict[str, Any]:
     """Convenience function for error responses"""
-    return formatter.format_error_response(message, error_code, details)
+    return sanitize_for_json(formatter.format_error_response(message, error_code, details))
 
 def validate_response(response: Dict[str, Any]) -> bool:
     """Convenience function for response validation"""
@@ -208,3 +240,4 @@ def validate_response(response: Dict[str, Any]) -> bool:
     except Exception as e:
         logger.warning(f"Response validation warning: {e}")
         return True
+

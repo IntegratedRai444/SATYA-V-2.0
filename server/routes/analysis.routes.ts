@@ -350,21 +350,26 @@ router.post('/text', optionalAuth, async (req: Request, res: Response) => {
         correlationId
       )
     );
-  } catch (error) {
+  } catch (error: any) {
+    const errorMsg = error?.message || error?.error || 'Text analysis failed';
+    const errorDetails = error?.details || { error: errorMsg, code: error?.code };
     logger.error('Text analysis failed', {
       requestId: correlationId,
-      error: (error as Error).message,
+      error: errorMsg,
+      stack: error?.stack,
+      details: errorDetails
     });
 
     return res.status(500).json(
       createErrorResponse(
-        'Text analysis failed',
+        errorMsg,
         correlationId,
-        { error: (error as Error).message }
+        errorDetails
       )
     );
   }
 });
+
 
 /**
  * 🎯 MAIN ANALYSIS ENDPOINT - Execution Mode Aware
@@ -425,22 +430,29 @@ const handleAnalysis = async (req: Request, res: Response) => {
         executionMode: isDevelopmentMode() ? 'development' : 'production',
         processingTime: Date.now(),
       }, 'Analysis completed successfully', correlationId));
-    } catch (error) {
+    } catch (error: any) {
+      const errorMsg = error?.message || error?.error || 'Analysis failed';
+      const errorDetails = error?.details || { error: errorMsg, code: error?.code };
       logger.error(`❌ [GATEWAY] ${type.toUpperCase()} analysis execution error:`, {
         requestId: correlationId,
-        error: (error as Error).message,
-        stack: (error as Error).stack,
+        error: errorMsg,
+        stack: error?.stack,
+        details: errorDetails
       });
-      return res.status(500).json(createErrorResponse('Analysis failed', correlationId, { error: (error as Error).message }));
+      return res.status(500).json(createErrorResponse(errorMsg, correlationId, errorDetails));
     }
-  } catch (error) {
+  } catch (error: any) {
+    const errorMsg = error?.message || error?.error || 'Internal server error';
+    const errorDetails = error?.details || { error: errorMsg };
     logger.error(`❌ [GATEWAY] Internal error in handleAnalysis:`, {
       requestId: correlationId,
-      error: (error as Error).message,
+      error: errorMsg,
+      stack: error?.stack
     });
-    return res.status(500).json(createErrorResponse('Internal server error', correlationId, { error: (error as Error).message }));
+    return res.status(500).json(createErrorResponse(errorMsg, correlationId, errorDetails));
   }
 };
+
 
 router.post('/analysis/:type', optionalAuth, upload.single('file'), handleAnalysis);
 

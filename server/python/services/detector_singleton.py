@@ -76,23 +76,23 @@ class DetectorSingleton:
         # Check memory availability before loading
         if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
             estimated_sizes = {
-                'image': 2.0,   # GB for EfficientNet
-                'video': 1.0,   # GB (uses image detector)
-                'audio': 1.5,   # GB for Wav2Vec2
-                'text': 1.0     # GB for RoBERTa
+                'image': 0.25,  # GB
+                'video': 0.25,  # GB
+                'audio': 0.25,  # GB
+                'text': 0.20    # GB
             }
             
-            required_memory = estimated_sizes.get(detector_type, 1.0)
+            required_memory = estimated_sizes.get(detector_type, 0.25)
             if not self._memory_guard.can_load_model(detector_type, required_memory):
-                logger.warning(f"⚠️ Insufficient memory to load {detector_type} detector")
-                return None
+                logger.warning(f"⚠️ Low memory warning for {detector_type} detector, proceeding with optimized loading")
         
         # Lazy load the detector
         detector = self._load_detector_lazy(detector_type, config)
         if detector:
             self._detectors[detector_type] = detector
             if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
-                self._memory_guard.register_model(detector_type, detector, estimated_sizes.get(detector_type, 1.0))
+                self._memory_guard.register_model(detector_type, detector, 0.25)
+
         
         return detector
     

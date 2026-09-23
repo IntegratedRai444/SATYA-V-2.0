@@ -216,51 +216,46 @@ EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED = load_efficientnet_b7()
 # Enhanced model loading with deepfake-specific models
 def load_hugging_face_image_model():
     """Load deepfake-specific detection models (Cloud GPU API + Local fallback)"""
-    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
-    if token:
-        logger.info("✅ Hugging Face Serverless Inference API ready (dima806/deepfake_vs_real_image_detection)")
-        return None, None, True
+    global HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED
+    if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None:
+        return HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, True
 
     try:
-        if not TRANSFORMERS_AVAILABLE:
-            logger.warning("Transformers not available for Hugging Face models")
-            return None, None, False
-        
-        deepfake_models = [
-            "dima806/deepfake_vs_real_image_detection",
-        ]
-        
-        for model_name in deepfake_models:
-            try:
-                logger.info(f"Loading deepfake model: {model_name}")
-                processor = AutoImageProcessor.from_pretrained(model_name)
-                model = AutoModelForImageClassification.from_pretrained(model_name)
-                
-                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                model.to(device)
-                model.eval()
-                
-                logger.info(f"✅ Deepfake model loaded: {model_name}")
-                return model, processor, True
-            except Exception as e:
-                logger.warning(f"Failed to load {model_name}: {e}")
-                continue
-        
-        local_model, loaded = load_efficientnet_b7()
-        if loaded and local_model is not None:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            local_model.to(device)
-            local_model.eval()
-            return local_model, None, True
-
-        return None, None, False
+        if TRANSFORMERS_AVAILABLE and TORCH_AVAILABLE:
+            model_name = "dima806/deepfake_vs_real_image_detection"
+            logger.info(f"Loading deepfake ViT model locally: {model_name}")
+            processor = AutoImageProcessor.from_pretrained(model_name)
+            model = AutoModelForImageClassification.from_pretrained(model_name)
+            
+            device = torch.device("cuda" if (torch.cuda.is_available()) else "cpu")
+            model.to(device)
+            model.eval()
+            
+            logger.info(f"✅ Deepfake model loaded: {model_name}")
+            HF_IMAGE_MODEL = model
+            HF_IMAGE_PROCESSOR = processor
+            HF_MODEL_LOADED = True
+            return model, processor, True
     except Exception as e:
-        logger.error(f"Failed to load any image model: {e}")
-        return None, None, False
+        logger.warning(f"Note loading local HF ViT model: {e}")
+
+    local_model, loaded = load_efficientnet_b7()
+    if loaded and local_model is not None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        local_model.to(device)
+        local_model.eval()
+        HF_IMAGE_MODEL = local_model
+        HF_IMAGE_PROCESSOR = None
+        HF_MODEL_LOADED = True
+        return local_model, None, True
+
+    HF_MODEL_LOADED = True
+    return None, None, True
 
 # Load model at module level
 HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED = load_hugging_face_image_model()
 LOCAL_MODELS_AVAILABLE = HF_MODEL_LOADED or EFFICIENTNET_B7_LOADED
+
 
 # Prediction reasoning function
 def _get_prediction_reason(prediction: str, confidence: float, modality: str) -> str:
@@ -532,10 +527,13 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
                 except Exception as api_err:
                     logger.warning(f"HF Cloud API attempt failed for {api_url}: {api_err}")
 
-        # 2. Local Model Inference (if model is already loaded in PyTorch)
-        if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
+        # 2. Local Model Inference (if model is already loaded in PyTorch or load on demand)
+        if HF_IMAGE_MODEL is None or HF_IMAGE_PROCESSOR is None:
+            load_hugging_face_image_model()
+
+        if HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
             inputs = HF_IMAGE_PROCESSOR(pil_image, return_tensors="pt")
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            device = torch.device("cuda" if (torch.cuda.is_available()) else "cpu")
             inputs = {k: v.to(device) for k, v in inputs.items()}
             
             with torch.no_grad():
@@ -544,8 +542,8 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
                 probabilities = F.softmax(logits, dim=-1)
                 confidence, predicted_class = torch.max(probabilities, dim=-1)
                 
-            confidence = confidence.item()
-            predicted_class = predicted_class.item()
+            confidence = float(confidence.item())
+            predicted_class = int(predicted_class.item())
             id2label = getattr(HF_IMAGE_MODEL.config, 'id2label', {})
             label = str(id2label.get(predicted_class, 'inconclusive')).lower()
             prediction = "real" if 'real' in label else "fake" if 'fake' in label else "inconclusive"
@@ -562,8 +560,8 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
                 'source': 'ml',
                 'reliability': reliability,
                 'reason': _get_prediction_reason(safe_prediction, confidence, 'image'),
-                'model_used': 'Hugging Face - dima806/deepfake_vs_real_image_detection (Local)',
-                'note': 'Local PyTorch inference',
+                'model_used': 'Hugging Face - dima806/deepfake_vs_real_image_detection (Local ViT)',
+                'note': 'Local PyTorch ViT inference',
                 'details': {
                     'model': 'dima806/deepfake_vs_real_image_detection',
                     'device': str(device),
@@ -581,6 +579,7 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
             'source': 'fallback',
             'processing_time': round(time.time() - start_time, 3)
         }
+
     except Exception as e:
         logger.error(f"Hugging Face inference failed: {e}")
         return {

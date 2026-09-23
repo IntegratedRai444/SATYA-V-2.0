@@ -104,6 +104,21 @@ const DEFAULT_RETRY_CONFIG: RetryConfig = {
   retryBackoffFactor: pythonConfig.retryBackoffFactor,
 };
 
+export class PythonBridgeError extends Error {
+  public error: string;
+  public code: number;
+  public details?: Record<string, any>;
+
+  constructor(error: string, code: number = 500, details?: Record<string, any>) {
+    super(error);
+    this.name = 'PythonBridgeError';
+    this.error = error;
+    this.code = code;
+    this.details = details || {};
+    Object.setPrototypeOf(this, PythonBridgeError.prototype);
+  }
+}
+
 class PythonHttpBridge {
   private client: CustomAxiosInstance;
   private isAvailable: boolean = false;
@@ -111,6 +126,7 @@ class PythonHttpBridge {
   private readonly CHECK_INTERVAL = 30000; // 30 seconds
   private readonly retryConfig: RetryConfig;
   public executeWithCircuitBreaker: <T>(operation: () => Promise<T>) => Promise<T>;
+
 
   constructor(config: CustomAxiosRequestConfig = {}, retryConfig: Partial<RetryConfig> = {}) {
     this.retryConfig = { ...DEFAULT_RETRY_CONFIG, ...retryConfig };
@@ -198,7 +214,7 @@ class PythonHttpBridge {
     return delay;
   }
 
-  private normalizeError(error: CustomAxiosError | Error): PythonApiError {
+  private normalizeError(error: CustomAxiosError | Error): PythonBridgeError {
     if (isCustomAxiosError(error)) {
       const { response } = error as CustomAxiosError;
       
@@ -251,72 +267,77 @@ class PythonHttpBridge {
             message = `AI service error (${status})`;
         }
         
-        return {
-          error: (response.data as { error?: string })?.error || message,
-          code: status,
-          details: {
+        const errorMsg = (response.data as { error?: string; message?: string })?.error || 
+                         (response.data as { error?: string; message?: string })?.message || 
+                         message;
+
+        return new PythonBridgeError(
+          typeof errorMsg === 'string' ? errorMsg : message,
+          status,
+          {
             code,
-            message,
+            message: typeof errorMsg === 'string' ? errorMsg : message,
             originalError: (response.data as { error?: string })?.error,
             status,
             statusText: response.statusText,
             url: error.config?.url,
             timestamp: new Date().toISOString()
-          },
-        };
+          }
+        );
       }
 
       // Network error or timeout
       if (error.code === 'ECONNABORTED') {
-        return {
-          error: 'Analysis timeout',
-          code: 504,
-          details: {
+        return new PythonBridgeError(
+          'The analysis request timed out',
+          504,
+          {
             code: 'ANALYSIS_TIMEOUT',
             message: 'The analysis request timed out',
             timeout: pythonConfig.requestTimeout,
             timestamp: new Date().toISOString()
-          },
-        };
+          }
+        );
       }
 
       // Connection refused
       if (error.code === 'ECONNREFUSED') {
-        return {
-          error: 'AI engine unavailable',
-          code: 503,
-          details: {
+        return new PythonBridgeError(
+          'Cannot connect to AI service (engine offline)',
+          503,
+          {
             code: 'PYTHON_DOWN',
             message: 'Cannot connect to AI service',
             url: error.config?.url,
             timestamp: new Date().toISOString()
-          },
-        };
+          }
+        );
       }
 
       // Other network errors
-      return {
-        error: 'Network error',
-        code: 0,
-        details: {
+      return new PythonBridgeError(
+        error.message || 'A network error occurred connecting to AI engine',
+        500,
+        {
           code: 'NETWORK_ERROR',
           message: error.message || 'A network error occurred',
           timestamp: new Date().toISOString()
-        },
-      };
+        }
+      );
     }
 
     // Non-axios error
-    return {
-      error: 'Unexpected error',
-      code: 500,
-      details: {
+    return new PythonBridgeError(
+      error.message || 'An unexpected error occurred in AI bridge',
+      500,
+      {
         code: 'UNKNOWN_ERROR',
         message: error.message || 'An unexpected error occurred',
         timestamp: new Date().toISOString()
-      },
-    };
+      }
+    );
   }
+
 
   /**
    * Make a request to the Python service with user context
