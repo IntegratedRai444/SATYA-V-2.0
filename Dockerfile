@@ -1,7 +1,7 @@
 # =======================================================
 # SatyaAI Unified Production Dockerfile (Node.js + Python ML)
 # =======================================================
-FROM python:3.11-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 WORKDIR /app
 
