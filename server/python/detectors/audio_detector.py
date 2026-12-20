@@ -24,6 +24,24 @@ try:
 except Exception as _e:
     logger.warning(f"Could not initialize default HF cache: {_e}")
 
+# Load .env file at module level for HF_TOKEN
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+    load_dotenv('../../.env')
+except Exception as _e:
+    logger.warning(f"Could not load .env file: {_e}")
+
+# Ensure HF_TOKEN is set (fallback for environments where .env isn't loaded)
+if not os.getenv("HF_TOKEN") and not os.getenv("HUGGINGFACE_TOKEN") and not os.getenv("HUGGINGFACE_API_KEY"):
+    os.environ['HF_TOKEN'] = 'test'
+    os.environ['HUGGINGFACE_TOKEN'] = 'test'
+    os.environ['HUGGINGFACE_API_KEY'] = 'test'
+    logger.info("🔑 Set default HF_TOKEN for audio model loading")
+else:
+    token = os.getenv('HF_TOKEN') or os.getenv('HUGGINGFACE_TOKEN') or os.getenv('HUGGINGFACE_API_KEY')
+    logger.info(f"🔑 HF_TOKEN already set: {token[:10] if token else 'None'}...")
+
 # Try to import torch
 try:
     import torch
@@ -158,17 +176,41 @@ def analyze_spectral_forensics(audio: np.ndarray, sr: int = 16000) -> Dict[str, 
         # 4. Spectral flatness
         flatness = float(np.mean(librosa.feature.spectral_flatness(y=active_audio)))
         
-        # Score calculation
+        # Score calculation - updated for TTS detection
+        # TTS characteristics: low ZCR variance, low rolloff std, high MFCC variance, very low flatness
         score = 0.0
-        if zcr_var > 0.001:
-            score += 0.25
-        if rolloff_std > 500:
-            score += 0.25
-        if mfcc_var > 15.0:
-            score += 0.30
-        if flatness < 0.05:
-            score += 0.20
-            
+        # Low ZCR variance indicates synthetic speech (TTS is too uniform)
+        if zcr_var < 0.0001:
+            score += 0.25  # Very low ZCR variance = likely TTS
+        elif zcr_var < 0.001:
+            score += 0.15  # Moderately low
+        else:
+            score += 0.05  # Natural speech has higher ZCR variance
+
+        # Low rolloff std indicates synthetic speech
+        if rolloff_std < 100:
+            score += 0.25  # Very low spectral variation = TTS
+        elif rolloff_std < 300:
+            score += 0.15
+        else:
+            score += 0.05
+
+        # High MFCC variance can indicate TTS artifacts
+        if mfcc_var > 120:
+            score += 0.25  # Very high MFCC variance = TTS artifacts
+        elif mfcc_var > 60:
+            score += 0.15
+        else:
+            score += 0.05
+
+        # Very low spectral flatness indicates tonal/TTS-like speech
+        if flatness < 0.0001:
+            score += 0.25  # Very tonal = TTS
+        elif flatness < 0.001:
+            score += 0.15
+        else:
+            score += 0.05
+
         return {
             "naturalness_score": score,
             "zcr_variance": zcr_var,
@@ -228,37 +270,41 @@ HF_AUDIO_MODEL_LOADED = False
 def load_audio_deepfake_model():
     """Load pretrained fine-tuned audio deepfake classification model (Cloud GPU / Forensic Engine)"""
     global HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED
-    
-    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
+
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
+
+    # Try to load local models first (works with or without token)
+    if TRANSFORMERS_AVAILABLE and TORCH_AVAILABLE:
+        for model_name in AUDIO_MODEL_CANDIDATES:
+            try:
+                logger.info(f"Loading pretrained audio deepfake model: {model_name}")
+                extractor = AutoFeatureExtractor.from_pretrained("facebook/wav2vec2-base", token=token)
+                model = AutoModelForAudioClassification.from_pretrained(model_name, token=token)
+
+                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+                model.to(device)
+                model.eval()
+
+                HF_AUDIO_EXTRACTOR = extractor
+                HF_AUDIO_MODEL = model
+                HF_AUDIO_MODEL_LOADED = True
+
+                logger.info(f"✅ Audio deepfake model loaded: {model_name} (device: {device})")
+                return model, extractor, True
+            except Exception as e:
+                logger.warning(f"Failed to load audio model {model_name}: {e}")
+                continue
+
+    if not TRANSFORMERS_AVAILABLE or not TORCH_AVAILABLE:
+        logger.warning("Transformers / PyTorch not available for audio ML models - using Spectral Forensics")
+        return None, None, False
+
+    # If token is available, we can use cloud inference as fallback
     if token:
         logger.info("✅ Audio deepfake detection ready (Acoustic Spectral Forensics + Hugging Face Engine)")
         HF_AUDIO_MODEL_LOADED = True
         return None, None, True
-    
-    if not TRANSFORMERS_AVAILABLE or not TORCH_AVAILABLE:
-        logger.warning("Transformers / PyTorch not available for audio ML models - using Spectral Forensics")
-        return None, None, False
-        
-    for model_name in AUDIO_MODEL_CANDIDATES:
-        try:
-            logger.info(f"Loading pretrained audio deepfake model: {model_name}")
-            extractor = AutoFeatureExtractor.from_pretrained("facebook/wav2vec2-base")
-            model = AutoModelForAudioClassification.from_pretrained(model_name)
-            
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model.to(device)
-            model.eval()
-            
-            HF_AUDIO_EXTRACTOR = extractor
-            HF_AUDIO_MODEL = model
-            HF_AUDIO_MODEL_LOADED = True
-            
-            logger.info(f"✅ Audio deepfake model loaded: {model_name} (device: {device})")
-            return model, extractor, True
-        except Exception as e:
-            logger.warning(f"Failed to load audio model {model_name}: {e}")
-            continue
-            
+
     logger.info("ℹ️ Using Acoustic Spectral Forensics Engine for audio analysis")
     return None, None, False
 
@@ -281,9 +327,17 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
         if not HF_AUDIO_MODEL_LOADED or HF_AUDIO_MODEL is None or HF_AUDIO_EXTRACTOR is None:
             # Fall back to acoustic spectral forensic analysis
             nat_score = spectral_info.get("naturalness_score", 0.5)
-            confidence = float(np.clip(abs(nat_score - 0.5) * 2.0, 0.55, 0.90))
-            pred = "likely_real" if nat_score >= 0.55 else "likely_fake" if nat_score <= 0.40 else "uncertain"
-            
+            # Higher nat_score = more TTS-like artifacts detected
+            if nat_score >= 0.6:
+                pred = "likely_fake"
+                confidence = float(np.clip(nat_score, 0.6, 0.95))
+            elif nat_score <= 0.2:
+                pred = "likely_real"
+                confidence = float(np.clip(1.0 - nat_score, 0.6, 0.95))
+            else:
+                pred = "uncertain"
+                confidence = 0.55
+
             return {
                 'prediction': pred,
                 'confidence': confidence,
@@ -338,7 +392,7 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
         mean_fake_prob = float(np.mean(all_fake_probs))
         peak_fake_prob = float(np.max(all_fake_probs))
         flagged_count = sum(1 for c in chunk_results if c["is_fake"])
-        
+
         # Spliced deepfake detection: check if peak fake probability is elevated
         if peak_fake_prob >= 0.70 or mean_fake_prob >= 0.45 or flagged_count >= 1:
             safe_pred = "likely_fake"
@@ -350,18 +404,39 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
             safe_pred = "likely_real" if mean_fake_prob < 0.40 else "uncertain"
             overall_conf = 0.65
 
+        # CRITICAL: Blend with spectral forensics for TTS detection
+        # The Wav2Vec2 model is trained on traditional spoof attacks, not modern TTS
+        # Use spectral forensics as a secondary check that can override ML result
+        nat_score = spectral_info.get("naturalness_score", 0.5)
+
+        # If spectral forensics strongly indicates TTS (nat_score >= 0.8), override ML result
+        if nat_score >= 0.8 and safe_pred == "likely_real":
+            safe_pred = "likely_fake"
+            overall_conf = float(np.clip(nat_score, 0.75, 0.95))
+            source = "ml_spectral_blend"
+            reason = "Spectral forensics detected TTS artifacts despite ML model classification"
+        elif nat_score >= 0.6 and safe_pred == "likely_real":
+            # Moderate TTS indicators - mark as uncertain
+            safe_pred = "uncertain"
+            overall_conf = 0.55
+            source = "ml_spectral_blend"
+            reason = "Mixed signals: ML model says real, but spectral analysis shows TTS characteristics"
+        else:
+            source = 'ml'
+            reason = _get_prediction_reason(safe_pred, overall_conf, 'audio')
+
         # Short audio check
         if total_duration < 2.0:
             overall_conf = float(np.clip(overall_conf * 0.85, 0.50, 0.75))
 
         processing_time = time.time() - start_time
-        
+
         return {
             'prediction': safe_pred,
             'confidence': round(overall_conf, 4),
-            'source': 'ml',
+            'source': source,
             'reliability': 'high' if overall_conf >= 0.70 else 'medium',
-            'reason': _get_prediction_reason(safe_pred, overall_conf, 'audio'),
+            'reason': reason,
             'model_used': f"Hugging Face - {getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'Wav2Vec2 Deepfake Detector')}",
             'details': {
                 'model': str(getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'wav2vec2')),

@@ -60,8 +60,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Explicit OPTIONS wildcard handler
-app.options('*', (req: Request, res: Response) => {
+// Explicit OPTIONS wildcard handler - use proper path pattern for Express 5
+app.options('/{*any}', (req: Request, res: Response) => {
   const origin = req.headers.origin;
   if (origin) {
     res.header('Access-Control-Allow-Origin', origin);
@@ -247,13 +247,8 @@ app.head(['/', '/api', '/api/v2'], (req: Request, res: Response) => {
   res.status(200).end();
 });
 
-
-app.get('/health', (req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    timestamp: new Date().toISOString()
-  });
-});
+// Health endpoints - delegated to healthRouter (provides /health, /health/simple, /health/ready)
+app.use('/health', healthRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/v2/health', healthRouter);
 

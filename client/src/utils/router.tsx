@@ -64,7 +64,6 @@ const VideoAnalysis = lazyWithRetry(() => import('@/pages/VideoAnalysis'));
 const AudioAnalysis = lazyWithRetry(() => import('@/pages/AudioAnalysis'));
 const AIAssistant = lazyWithRetry(() => import('@/pages/AIAssistant'));
 const DetectionGuide = lazyWithRetry(() => import('@/pages/DetectionGuide'));
-const WiringVerification = lazyWithRetry(() => import('@/pages/dev/WiringVerification'));
 
 // Layout components
 // Shared components (these will be used within their respective pages)
@@ -298,20 +297,6 @@ export const router = createBrowserRouter([
         element: <Navigate to="/assistant" replace />,
       },
     ],
-  },
-
-  // Dev Verification Route (protected)
-  {
-    path: 'dev-wiring',
-    element: (
-      <ProtectedRoute>
-        <ErrorBoundary level="page">
-          <Suspense fallback={<LoadingState variant="page" message="Loading verification..." />}>
-            <WiringVerification />
-          </Suspense>
-        </ErrorBoundary>
-      </ProtectedRoute>
-    ),
   },
 
   // 404 route - must be last

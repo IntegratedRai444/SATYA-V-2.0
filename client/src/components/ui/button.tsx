@@ -4,18 +4,18 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        default: "bg-accent-cyan text-white hover:bg-accent-cyan-dark shadow-lg shadow-accent-cyan/30 hover:shadow-accent-cyan/50",
-        primary: "bg-accent-cyan text-white hover:bg-accent-cyan-dark shadow-lg shadow-accent-cyan/30 hover:shadow-accent-cyan/50",
-        secondary: "bg-transparent border-2 border-accent-cyan text-accent-cyan hover:bg-accent-cyan/10",
-        outline: "border border-accent-cyan text-text-primary hover:bg-bg-tertiary",
-        ghost: "hover:bg-bg-tertiary text-text-secondary hover:text-text-primary",
-        gradient: "bg-gradient-to-r from-accent-cyan to-accent-purple text-white shadow-lg",
-        destructive: "bg-accent-red text-white hover:bg-accent-red/90",
-        link: "text-accent-cyan underline-offset-4 hover:underline",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg shadow-primary/30 hover:shadow-primary/50",
+        primary: "bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg shadow-primary/30 hover:shadow-primary/50",
+        secondary: "bg-transparent border-2 border-primary text-primary hover:bg-primary/10",
+        outline: "border border-primary text-foreground hover:bg-muted",
+        ghost: "hover:bg-muted text-muted-foreground hover:text-foreground",
+        gradient: "bg-gradient-to-r from-primary to-violet-500 text-white shadow-lg",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
         default: "h-10 px-4 py-2",

@@ -5,7 +5,7 @@
  * PRODUCTION MODE: Direct Python execution, scalable
  */
 
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
 import multer, { FileFilterCallback } from 'multer';
 import { insertTask, getTask, updateTask, getSupabaseClient } from '../lib/supabase';
 import { pythonBridge } from '../services/python-http-bridge';
@@ -377,19 +377,31 @@ router.post('/unified/text', optionalAuth, handleTextAnalysis);
 
 /**
  * 🎯 MAIN ANALYSIS ENDPOINT - Execution Mode Aware
+ * Supports both multipart/form-data (req.file) and JSON base64 (req.body.file)
  */
 const handleAnalysis = async (req: Request, res: Response) => {
   const correlationId = (req.headers['x-request-id'] as string) || randomUUID();
   const userId = req.user?.id;
   const type = req.params.type as AnalysisModality;
-  const file = req.file as FileWithBuffer;
+
+  // Support both multipart (req.file) and JSON base64 (req.body.file)
+  const multipartFile = req.file as FileWithBuffer;
+  const jsonFile = req.body?.file;
+
+  const file = multipartFile || (jsonFile ? {
+    originalname: jsonFile.name,
+    mimetype: jsonFile.type,
+    size: Buffer.byteLength(jsonFile.content, 'base64'),
+    buffer: Buffer.from(jsonFile.content, 'base64'),
+  } as FileWithBuffer : null);
 
   logger.info(`📥 [GATEWAY] ${type?.toUpperCase() || 'UNKNOWN'} analysis requested`, {
     requestId: correlationId,
     filename: file?.originalname,
     filesize: file?.size,
     mimetype: file?.mimetype,
-    userId: userId || 'anonymous'
+    userId: userId || 'anonymous',
+    source: multipartFile ? 'multipart' : (jsonFile ? 'json_base64' : 'none')
   });
 
   try {
@@ -460,17 +472,34 @@ const handleAnalysis = async (req: Request, res: Response) => {
 
 router.post('/analysis/:type', optionalAuth, upload.single('file'), handleAnalysis);
 
-router.post('/unified/image', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
+// JSON-based endpoints for base64 file uploads (matching Python backend contract)
+router.post('/unified/image', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
   req.params.type = 'image';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/video', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
+router.post('/unified/video', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
   req.params.type = 'video';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/audio', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
+router.post('/unified/audio', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
+  req.params.type = 'audio';
+  return handleAnalysis(req, res);
+});
+
+// Multipart endpoints for direct file uploads (legacy)
+router.post('/unified/image/multipart', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
+  req.params.type = 'image';
+  return handleAnalysis(req, res);
+});
+
+router.post('/unified/video/multipart', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
+  req.params.type = 'video';
+  return handleAnalysis(req, res);
+});
+
+router.post('/unified/audio/multipart', optionalAuth, upload.single('file'), (req: Request, res: Response) => {
   req.params.type = 'audio';
   return handleAnalysis(req, res);
 });

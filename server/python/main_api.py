@@ -160,7 +160,7 @@ def import_torch_safely():
 
 # Detect GPU availability safely
 os.environ['ENABLE_ML_MODELS'] = 'true'
-os.environ['FORCE_ML_LOADING'] = 'true'
+# FORCE_ML_LOADING removed - lazy loading via DetectorSingleton handles this
 
 # Import torch safely at startup - CRITICAL for GPU detection
 torch = import_torch_safely()
@@ -213,49 +213,6 @@ async def timeout_wrapper(func, *args, timeout=900, **kwargs):
             detail=f"Analysis timed out after {timeout} seconds"
         )
 
-try:
-    from services.cache import CacheManager
-    CACHE_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"Cache service not available: {e}")
-    CACHE_AVAILABLE = False
-    CacheManager = None
-
-try:
-    from services.database import DatabaseManager
-    DATABASE_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"Database service not available: {e}")
-    DATABASE_AVAILABLE = False
-    DatabaseManager = None
-
-try:
-    from services.model_preloader import model_preloader
-    PRELOADER_AVAILABLE = True
-    logger.info("✅ Model preloader available")
-except ImportError as e:
-    logger.warning(f"Model preloader not available: {e}")
-    PRELOADER_AVAILABLE = False
-    model_preloader = None
-
-try:
-    from services.error_recovery import error_recovery
-    ERROR_RECOVERY_AVAILABLE = True
-    logger.info("✅ Error recovery service available")
-except ImportError as e:
-    logger.warning(f"Error recovery service not available: {e}")
-    ERROR_RECOVERY_AVAILABLE = False
-    error_recovery = None
-
-# WebSocket is handled by Node.js backend - not needed in Python
-
-# Node.js handles WebSocket at /api/v2/dashboard/ws
-
-WEBSOCKET_AVAILABLE = False
-
-WebSocketManager = None
-
-
 # Import CUDA fixes for Windows
 try:
     from cuda_fix import apply_cuda_fixes
@@ -272,54 +229,39 @@ if CUDA_FIX_AVAILABLE:
     except Exception as e:
         logger.error(f"❌ Failed to apply CUDA fixes: {e}")
 
-# Set DB_AVAILABLE based on database service only (remove cache dependency)
-DB_AVAILABLE = DATABASE_AVAILABLE
-
-
-# Import middleware
-# Python service is stateless - auth handled by Node gateway only
-# No Supabase auth middleware imports needed
-
-try:
-    from middleware.rate_limiter import RateLimitMiddleware
-    MIDDLEWARE_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"Middleware not available: {e}")
-    MIDDLEWARE_AVAILABLE = False
+# No database/cache/services in Python - Node.js gateway handles all of that
+# Python service is stateless ML compute only
+DB_AVAILABLE = False
+CACHE_AVAILABLE = False
+PRELOADER_AVAILABLE = False
+ERROR_RECOVERY_AVAILABLE = False
+MIDDLEWARE_AVAILABLE = False
+WEBSOCKET_AVAILABLE = False
+WebSocketManager = None
+CacheManager = None
+DatabaseManager = None
+model_preloader = None
+error_recovery = None
 
 
 # Import ML services
-
 # PRODUCTION: Enable ML models - no development bypass
 ENABLE_ML_MODELS = True
-
 ENABLE_ADVANCED_MODELS = True
-
 ENABLE_ML_OPTIMIZATION = True
-
 STRICT_MODE_ENABLED = True
 
-
 # Force enable all ML models via environment
-
 os.environ['ENABLE_ML_MODELS'] = 'true'
-
 os.environ['ENABLE_ADVANCED_MODELS'] = 'true'
-
 os.environ['ENABLE_ML_OPTIMIZATION'] = 'true'
-
 os.environ['STRICT_MODE_ENABLED'] = 'true'
 
-
 # Initialize ML_AVAILABLE flag
-
 ML_AVAILABLE = False
 
-
 if ENABLE_ML_MODELS:
-
     try:
-
         # Test basic torch import first
         torch = import_torch_safely()
         if torch is not None:
@@ -331,26 +273,18 @@ if ENABLE_ML_MODELS:
         logger.info("🔒 PRODUCTION: Using lazy loading with memory management")
         logger.info("🔒 Models will be loaded on first use to optimize memory")
         logger.info("� Fast startup - ML models ready when needed")
-        
-        # Initialize memory manager if available
-        try:
-            from services.memory_manager import get_memory_guard
-            memory_guard = get_memory_guard()
-            memory_stats = memory_guard.get_memory_usage()
-            logger.info(f"🧠 Memory manager initialized: {memory_stats['used_gb']:.2f}GB/{memory_stats['max_gb']:.1f}GB")
-        except ImportError:
-            logger.warning("⚠️ Memory manager not available - using basic loading")
-        
+
+        # Initialize memory manager
+        from services.memory_manager import get_memory_guard
+        memory_guard = get_memory_guard()
+        memory_stats = memory_guard.get_memory_usage()
+        logger.info(f"🧠 Memory manager initialized: {memory_stats['used_gb']:.2f}GB/{memory_stats['max_gb']:.1f}GB")
+
         # Import detector singleton for lazy loading
-        try:
-            from services.detector_singleton import get_detector_singleton
-            detector_singleton = get_detector_singleton()
-            logger.info("✅ Detector singleton initialized with lazy loading")
-        except ImportError as e:
-            logger.error(f"❌ Failed to initialize detector singleton: {e}")
-            ML_AVAILABLE = False
-            raise
-        
+        from services.detector_singleton import get_detector_singleton
+        detector_singleton = get_detector_singleton()
+        logger.info("✅ Detector singleton initialized with lazy loading")
+
         # Mark ML as available after successful initialization
         ML_AVAILABLE = True
         logger.info("✅ ML services initialized with lazy loading")
@@ -358,14 +292,12 @@ if ENABLE_ML_MODELS:
     # PRODUCTION: Fail fast on ML initialization failure
     except ImportError as e:
         logger.error(f"❌ CRITICAL: ML services not available: {e}")
-        logger.error(f"Import error details: {type(e).__name__}: {e}")
         ML_AVAILABLE = False
         if os.getenv('APP_ENV') == 'production':
             raise RuntimeError("PRODUCTION: ML services required but not available")
 
     except Exception as e:
         logger.error(f"❌ CRITICAL: ML initialization failed: {e}")
-        logger.error(f"Error details: {type(e).__name__}: {e}")
         import traceback
         logger.error(f"Traceback: {traceback.format_exc()}")
         ML_AVAILABLE = False
@@ -373,70 +305,26 @@ if ENABLE_ML_MODELS:
             raise RuntimeError("PRODUCTION: ML initialization failed - cannot continue")
 
 else:
-
     logger.warning("ML models disabled by ENABLE_ML_MODELS flag")
-
     ML_AVAILABLE = False
 
 
-# Import routers - ONLY analysis and health per constraints
+# Import routers - ONLY analysis and health (used by Node.js gateway)
 try:
     from routes.analysis import router as analysis_router
     from routes.health import router as health_router
-    from routes.jobs import router as jobs_router
-
     ROUTES_AVAILABLE = True
 except ImportError as e:
     ROUTES_AVAILABLE = False
+    logger.error(f"Failed to import core routes: {e}")
 
-
-# Import unified detector for consistent interface
-
-try:
-
-    from detectors.unified_detector import get_unified_detector, ModalityType
-
-    UNIFIED_DETECTOR_AVAILABLE = True
-
-    logger.info("✅ Unified detector with consistent interface available")
-
-except ImportError as e:
-
-    logger.warning(f"Unified detector not available: {e}")
-
-    UNIFIED_DETECTOR_AVAILABLE = False
-
-    get_unified_detector = None
-
-    ModalityType = None
-
-except Exception as e:
-
-    logger.warning(f"Unified detector initialization failed: {e}")
-
-    UNIFIED_DETECTOR_AVAILABLE = False
-
-    get_unified_detector = None
-
-    ModalityType = None
-
-try:
-
-    from satyaai_core import SatyaAICore, DetectorType
-
-    SATYAAI_CORE_AVAILABLE = True
-
-    logger.info("✅ SatyaAI Core with multi-modal fusion available")
-
-except ImportError as e:
-
-    logger.warning(f"SatyaAI Core not available: {e}")
-
-    SATYAAI_CORE_AVAILABLE = False
-
-    SatyaAICore = None
-
-    DetectorType = None
+# Unified detector and SatyaAI Core removed - not used in production flow
+UNIFIED_DETECTOR_AVAILABLE = False
+SATYAAI_CORE_AVAILABLE = False
+get_unified_detector = None
+ModalityType = None
+SatyaAICore = None
+DetectorType = None
 
 
 # Import monitoring
@@ -500,41 +388,6 @@ def validate_environment():
     logger.info("✅ System ready for production - NO FAKE LOGS")
 
 
-# PRODUCTION: Clean startup sequence
-def startup_sequence():
-    """Clean startup sequence for production"""
-    logger.info("🚀 SatyaAI Production Startup Sequence")
-    
-    # 1. Validate environment
-    validate_environment()
-    
-    # 2. Initialize database (required)
-    logger.info("📦 Initializing database...")
-    from services.database import get_db_manager
-    db_manager = get_db_manager()
-    
-    # 3. Initialize ML components (required)
-    logger.info("🤖 Initializing ML components...")
-    from sentinel_agent import SentinelAgent, ConfidenceLevel
-    sentinel_agent = SentinelAgent()
-    
-    # 4. Initialize unified detector (required)
-    logger.info("🔧 Initializing unified detector...")
-    from detectors.unified_detector import UnifiedDetector
-    unified_detector = UnifiedDetector()
-    
-    # 5. Initialize cache
-    logger.info("💾 Initializing cache...")
-    from services.cache import CacheManager
-    cache_manager = CacheManager()
-    
-    logger.info("✅ All components initialized successfully")
-    return {
-        'sentinel_agent': sentinel_agent,
-        'unified_detector': unified_detector,
-        'cache_manager': cache_manager,
-        'db_manager': db_manager
-    }
 
 # Application lifespan manages startup/shutdown cleanly
 
@@ -831,6 +684,17 @@ async def preflight_handler(request: Request, full_path: str):
 # Python service is stateless - auth handled by Node gateway only
 # No Supabase auth middleware - trust Node JWT validation
 
+# Simple /health endpoint for Node gateway (mounts at root, not /api/v2/health)
+@app.get("/health")
+async def health_check():
+    """Liveness probe - Server is alive and responding"""
+    return {
+        "status": "healthy",
+        "version": "2.0.0",
+        "timestamp": datetime.utcnow().isoformat(),
+        "endpoint": "/health"
+    }
+
 
 # Add rate limiting middleware if available
 
@@ -931,44 +795,135 @@ async def add_process_time_header(request: Request, call_next):
 try:
     from routes.chat import router as chat_router
     app.include_router(chat_router, prefix="/api/chat", tags=["chat"])
-    app.include_router(chat_router, prefix="/chat", tags=["chat"])
-    logger.info("✅ Chat routes mounted successfully (/api/chat, /chat)")
+    logger.info("✅ Chat routes mounted successfully (/api/chat)")
 except Exception as e:
     logger.warning(f"Failed to mount chat router: {e}")
 
 try:
     from routes.multimodal import router as multimodal_router
     app.include_router(multimodal_router, prefix="/api/multimodal", tags=["multimodal"])
-    app.include_router(multimodal_router, prefix="/multimodal", tags=["multimodal"])
-    logger.info("✅ Multimodal routes mounted successfully (/api/multimodal, /multimodal)")
+    logger.info("✅ Multimodal routes mounted successfully (/api/multimodal)")
 except Exception as e:
     logger.warning(f"Failed to mount multimodal router: {e}")
 
 try:
     from routes.analysis import router as analysis_router
     app.include_router(analysis_router, prefix="/api/v2/analysis", tags=["analysis"])
-    app.include_router(analysis_router, prefix="/analysis", tags=["analysis"])
-    app.include_router(analysis_router, prefix="/api/analysis", tags=["analysis"])
-    logger.info("✅ Analysis routes mounted successfully (/api/v2/analysis, /analysis, /api/analysis)")
+    logger.info("✅ Analysis routes mounted successfully (/api/v2/analysis)")
 except Exception as e:
     logger.warning(f"Failed to mount analysis router: {e}")
 
 try:
+    from routes.health import router as health_router
+    app.include_router(health_router, prefix="/api/v2/health", tags=["health"])
+    logger.info("✅ Health routes mounted successfully (/api/v2/health)")
+except Exception as e:
+    logger.warning(f"Failed to mount health router: {e}")
+
+try:
     from routes.feedback import router as feedback_router
     app.include_router(feedback_router, prefix="/api/feedback", tags=["feedback"])
-    app.include_router(feedback_router, prefix="/feedback", tags=["feedback"])
-    logger.info("✅ Feedback routes mounted successfully")
+    logger.info("✅ Feedback routes mounted successfully (/api/feedback)")
 except Exception as e:
     logger.warning(f"Failed to mount feedback router: {e}")
 
 try:
     from routes.models import router as models_router
     app.include_router(models_router, prefix="/api/v2/models", tags=["models"])
-    app.include_router(models_router, prefix="/models", tags=["models"])
-    app.include_router(models_router, prefix="/api/models", tags=["models"])
-    logger.info("✅ Models routes mounted successfully (/api/v2/models, /models, /api/models)")
+    logger.info("✅ Models routes mounted successfully (/api/v2/models)")
 except Exception as e:
     logger.warning(f"Failed to mount models router: {e}")
+
+# Register /api/v2/models/status endpoint directly (since models router may not exist)
+@app.get("/api/v2/models/status")
+async def models_status_endpoint(request: Request):
+    """Get status of all ML models - reflects actual loaded detectors"""
+    try:
+        app = request.app
+
+        # Check actual detector availability from SentinelAgent and DetectorSingleton
+        models = {}
+
+        # Check via SentinelAgent
+        if hasattr(app.state, 'sentinel_agent') and app.state.sentinel_agent:
+            sentinel = app.state.sentinel_agent
+            models = {
+                "image": {
+                    "available": hasattr(sentinel, 'image_detector') and sentinel.image_detector is not None,
+                    "weights": "efficientnet_b7" if hasattr(sentinel, 'image_detector') and sentinel.image_detector else "missing",
+                    "device": "cuda" if torch.cuda.is_available() else "cpu"
+                },
+                "video": {
+                    "available": hasattr(sentinel, 'video_detector') and sentinel.video_detector is not None,
+                    "weights": "xception" if hasattr(sentinel, 'video_detector') and sentinel.video_detector else "missing",
+                    "device": "cuda" if torch.cuda.is_available() else "cpu"
+                },
+                "audio": {
+                    "available": hasattr(sentinel, 'audio_detector') and sentinel.audio_detector is not None,
+                    "weights": "wav2vec2" if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector else "missing",
+                    "device": "cpu"
+                },
+                "text": {
+                    "available": hasattr(sentinel, 'text_nlp_detector') and sentinel.text_nlp_detector is not None,
+                    "weights": "roberta" if hasattr(sentinel, 'text_nlp_detector') and sentinel.text_nlp_detector else "missing",
+                    "device": "cpu"
+                }
+            }
+        else:
+            # Fallback to DetectorSingleton
+            try:
+                from services.detector_singleton import get_detector_singleton
+                singleton = get_detector_singleton()
+                models = {
+                    "image": {
+                        "available": singleton.is_detector_available('image'),
+                        "weights": "efficientnet_b7" if singleton.is_detector_available('image') else "missing",
+                        "device": "cuda" if torch.cuda.is_available() else "cpu"
+                    },
+                    "video": {
+                        "available": singleton.is_detector_available('video'),
+                        "weights": "xception" if singleton.is_detector_available('video') else "missing",
+                        "device": "cuda" if torch.cuda.is_available() else "cpu"
+                    },
+                    "audio": {
+                        "available": singleton.is_detector_available('audio'),
+                        "weights": "wav2vec2" if singleton.is_detector_available('audio') else "missing",
+                        "device": "cpu"
+                    },
+                    "text": {
+                        "available": singleton.is_detector_available('text'),
+                        "weights": "roberta" if singleton.is_detector_available('text') else "missing",
+                        "device": "cpu"
+                    }
+                }
+            except Exception:
+                models = {
+                    "image": {"available": False, "weights": "missing", "device": "cpu"},
+                    "audio": {"available": False, "weights": "missing", "device": "cpu"},
+                    "video": {"available": False, "weights": "missing", "device": "cpu"},
+                    "text": {"available": False, "weights": "missing", "device": "cpu"}
+                }
+
+        return {
+            "status": "success",
+            "models": models,
+            "ml_available": True,
+            "torch_version": torch.__version__ if torch else None,
+            "cuda_available": torch.cuda.is_available() if torch else False
+        }
+    except Exception as e:
+        logger.error(f"Models status endpoint failed: {e}")
+        return {
+            "status": "error",
+            "error": str(e),
+            "strict_mode": os.getenv('STRICT_MODE', 'false').lower() == 'true',
+            "models": {
+                "image": {"available": False, "weights": "error", "device": "cpu"},
+                "audio": {"available": False, "weights": "error", "device": "cpu"},
+                "video": {"available": False, "weights": "error", "device": "cpu"},
+                "text": {"available": False, "weights": "error", "device": "cpu"}
+            }
+        }
 
 # ============================================================================
 # EXCEPTION HANDLERS
@@ -1101,7 +1056,7 @@ def register_router(router, prefix: str, tags: list[str], router_name: str) -> N
 if ROUTES_AVAILABLE:
     route_configs = [
         (health_router, "/api/v2/health", ["Health"], "Health"),
-        (jobs_router, "/api/v2/jobs", ["Jobs"], "Job Management"),
+        (analysis_router, "/api/v2/analysis", ["Analysis"], "Analysis"),
     ]
 
     for router, prefix, tags, name in route_configs:
@@ -2001,166 +1956,19 @@ async def get_database_status():
     }
 
 
-# WebSocket implementation removed - handled by Node.js backend
-
-# All WebSocket communication should go through Node.js at /api/v2/dashboard/ws
-
-# This keeps Python focused on ML computation only
-
-
 # ===========================================================================
 
 # CANONICAL API ENDPOINTS - Forward to /api/v2 routes
 
 # ===========================================================================
 
-
-@app.post("/analyze")
-
-async def analyze_canonical(
-
-    request: Request
-
-):
-
-    """
-
-    Canonical analysis endpoint - auto-detects media type and routes appropriately.
-
-    
-    This is the main entry point for analysis requests.
-
-    Automatically detects whether the uploaded file is image, video, or audio
-
-    and forwards to the appropriate specialized endpoint.
-
-    
-    Args:
-
-        request: FastAPI request object
-
-        current_user: Authenticated user (if auth enabled)
-
-        
-    Returns:
-
-        Analysis results from the appropriate detector
-
-    """
-
-    try:
-
-        # Get form data
-
-        form = await request.form()
-
-        
-        # Extract file from form
-
-        file = None
-
-        for key, value in form.items():
-
-            if isinstance(value, UploadFile):
-
-                file = value
-
-                break
-
-        
-        if not file:
-
-            raise HTTPException(status_code=400, detail="No file provided")
-
-        
-        # Read file content
-
-        content = await file.read()
-
-        if not content or len(content) < 100:
-
-            raise HTTPException(status_code=400, detail="Invalid file")
-
-        
-        # Auto-detect file type
-
-        import magic
-
-        mime_type = magic.from_buffer(content, mime=True)
-
-        
-        logger.info(f"Canonical analysis: auto-detected type {mime_type} for file {file.filename}")
-
-        
-        # Route to appropriate endpoint based on MIME type
-
-        if mime_type.startswith('image/'):
-
-            # Forward to image analysis
-
-            from fastapi import UploadFile
-
-            from io import BytesIO
-
-            
-            # Create UploadFile object for forwarding
-
-            file_obj = UploadFile(file.filename, BytesIO(content), content_type=mime_type)
-
-            
-            # Call the existing image analysis endpoint
-
-            return await analyze_image_unified(file_obj, True, current_user)
-
-            
-        elif mime_type.startswith('video/'):
-
-            # Forward to video analysis
-
-            from fastapi import UploadFile
-
-            from io import BytesIO
-
-            
-            file_obj = UploadFile(file.filename, BytesIO(content), content_type=mime_type)
-
-            return await analyze_video_unified(file_obj, None, True, current_user)
-
-            
-        elif mime_type.startswith('audio/'):
-
-            # Forward to audio analysis
-
-            from fastapi import UploadFile
-
-            from io import BytesIO
-
-            
-            file_obj = UploadFile(file.filename, BytesIO(content), content_type=mime_type)
-
-            return await analyze_audio_unified(file_obj, current_user)
-
-            
-        else:
-
-            raise HTTPException(
-
-                status_code=400, 
-
-                detail=f"Unsupported file type: {mime_type}. Supported types: image/*, video/*, audio/*"
-
-            )
-
-            
-    except HTTPException:
-
-        raise
-
-    except Exception as e:
-
-        logger.error(f"Canonical analysis failed: {e}")
-
-        raise HTTPException(status_code=500, detail=str(e))
+# Note: Canonical /analyze endpoint removed.
+# Node.js gateway handles routing to modality-specific endpoints:
+# - POST /api/v2/analysis/unified/image
+# - POST /api/v2/analysis/unified/video
+# - POST /api/v2/analysis/unified/audio
+# - POST /api/v2/analysis/unified/text
+# Python service exposes these at /api/v2/analysis/unified/* via routes/analysis.py
 
 
 # LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
@@ -2171,143 +1979,12 @@ async def analyze_canonical(
 #     current_user: Optional[Dict] = Depends(get_current_user) if MIDDLEWARE_AVAILABLE else None
 # ):
 
-    # LEGACY ENDPOINTS REMOVED - Use /api/v2/analysis/unified/* instead
 # All legacy /analyze/* endpoints have been removed to force use of unified endpoints
+# Health endpoints are handled by routes/health.py
 
-@app.get("/health")
-async def health_check():
-    """
-    Liveness probe - Server is alive and responding
-    Returns basic server status regardless of model loading state
-    """
-    try:
-        uptime = time.time() - app.state.start_time if hasattr(app.state, 'start_time') else 0
-        
-        return JSONResponse(
-            content={
-                "status": "alive",
-                "timestamp": datetime.utcnow().isoformat(),
-                "service_uptime": uptime,
-                "python_version": sys.version,
-                "pytorch_version": torch.__version__,
-                "endpoint": "/health"
-            },
-            status_code=200,
-            media_type="application/json"
-        )
-        
-    except Exception as e:
-        logger.error(f"Health check failed: {e}")
-        return JSONResponse(
-            content={
-                "status": "dead",
-                "timestamp": datetime.utcnow().isoformat(),
-                "error": str(e),
-                "endpoint": "/health"
-            },
-            status_code=503,
-            media_type="application/json"
-        )
-
-
-@app.get("/ready")
-async def readiness_check():
-    """
-    Readiness probe - AI models are loaded and service is ready for inference
-    Returns detailed readiness status for Node.js backend
-    """
-    try:
-        torch = import_torch_safely()
-        from services.detector_singleton import DetectorSingleton
-        
-        # Get service uptime
-        uptime = time.time() - app.state.start_time if hasattr(app.state, 'start_time') else 0
-        
-        # Check model status
-        models_loaded = False
-        gpu_available = False
-        memory_ok = False
-        model_details = {}
-        
-        # Get memory info outside try block to avoid scoping issues
-        memory_info = psutil.virtual_memory()
-        
-        try:
-            # Check if models are loaded
-            detector = DetectorSingleton()
-            image_detector = detector.get_image_detector()
-            models_loaded = image_detector is not None
-            
-            # Check GPU availability
-            gpu_available = torch.cuda.is_available()
-            
-            # Check memory status
-            memory_ok = memory_info.percent < 95  # Less than 95% memory usage (temporarily increased for testing)
-            
-            # Get model details
-            if models_loaded:
-                model_details = {
-                    "image_detector": image_detector.__class__.__name__ if image_detector else None,
-                    "device": "cuda" if gpu_available else "cpu",
-                    "model_memory_mb": round(torch.cuda.memory_allocated() / 1024 / 1024, 2) if gpu_available else 0
-                }
-            else:
-                model_details = {
-                    "image_detector": None,
-                    "device": "cpu",
-                    "model_memory_mb": 0
-                }
-                
-        except Exception as e:
-            logger.warning(f"Readiness check model status failed: {e}")
-            models_loaded = False
-            memory_ok = False
-        
-        # Determine overall readiness
-        ready = models_loaded and memory_ok
-        
-        readiness_status = {
-            "ready": ready,
-            "models_loaded": models_loaded,
-            "memory_ok": memory_ok,
-            "timestamp": datetime.utcnow().isoformat(),
-            "service_uptime": uptime,
-            "gpu_available": gpu_available,
-            "system": {
-                "cpu_percent": psutil.cpu_percent(),
-                "memory_percent": memory_info.percent,
-                "memory_available_gb": memory_info.available / (1024**3),
-                "python_version": sys.version,
-                "pytorch_version": torch.__version__,
-                "cuda_devices": torch.cuda.device_count() if gpu_available else 0
-            },
-            "models": model_details,
-            "endpoint": "/ready"
-        }
-        
-        status_code = 200 if ready else 503
-        
-        return JSONResponse(
-            content=readiness_status,
-            status_code=status_code,
-            media_type="application/json"
-        )
-        
-    except Exception as e:
-        logger.error(f"Readiness check failed: {e}")
-        return JSONResponse(
-            content={
-                "ready": False,
-                "models_loaded": False,
-                "memory_ok": False,
-                "timestamp": datetime.utcnow().isoformat(),
-                "error": str(e),
-                "endpoint": "/ready"
-            },
-            status_code=503,
-            media_type="application/json"
-        )
-
+# ===========================================================================
+# AI ENGINE WARMUP ENDPOINT
+# ===========================================================================
 
 @app.get("/warmup")
 async def warmup_engine():
@@ -2318,11 +1995,11 @@ async def warmup_engine():
     try:
         logger.info("🔥 AI Engine Warmup Started")
         warmup_start = time.time()
-        
+
         # Initialize core ML components
         from services.detector_singleton import DetectorSingleton
         detector = DetectorSingleton()
-        
+
         # 🔥 PRODUCTION: Enhanced warmup reporting with explicit preload tracking
         warmup_results = {
             "text_detector": False,
@@ -2335,17 +2012,17 @@ async def warmup_engine():
             "memory_usage": 0,
             "memory_percent": 0
         }
-        
+
         # Get initial memory state
         memory_info = psutil.virtual_memory()
         warmup_results["memory_percent"] = round(memory_info.percent, 1)
         warmup_results["memory_usage"] = round(memory_info.percent, 1)
-        
+
         # 🔥 PRODUCTION: Check for force override flag
         force_image_model = os.getenv('FORCE_IMAGE_MODEL', 'false').lower() == 'true'
         if force_image_model:
             logger.warning("🚀 FORCE_IMAGE_MODEL=true - Forcing image model load")
-        
+
         # Warmup text detector (lightweight, lazy)
         try:
             if hasattr(detector, 'initialize_text_detector'):
@@ -2353,21 +2030,21 @@ async def warmup_engine():
             else:
                 from detectors.text_nlp_detector import TextNLPDetector
                 detector.text_detector = TextNLPDetector()
-            
+
             warmup_results["text_detector"] = detector.text_detector is not None
             logger.info("✅ Text detector warmed up")
         except Exception as e:
             logger.warning(f"⚠️ Text detector warmup failed: {e}")
-        
+
         # 🔥 PRODUCTION: EXPLICIT IMAGE PRELOAD DURING WARMUP
         warmup_results["image_attempted"] = True
         try:
             logger.info("🔥 Starting explicit image detector preload...")
-            
+
             # 🔥 PRODUCTION: Force image detector preload using hybrid loading
             image_preload_success = await detector.eager_load_image_detector()
             warmup_results["image_preloaded"] = image_preload_success
-            
+
             # Verify the image detector is actually available
             if detector.is_image_detector_eager_loaded():
                 warmup_results["image_detector"] = True
@@ -2378,13 +2055,13 @@ async def warmup_engine():
                 image_detector = detector.get_image_detector()
                 warmup_results["image_detector"] = image_detector is not None
                 warmup_results["image_preloaded"] = False
-                
+
                 if not warmup_results["image_detector"]:
                     warmup_results["image_failure_reason"] = "Both eager preload and force initialization failed"
                     logger.error(f"❌ Image detector warmup failed - {warmup_results['image_failure_reason']}")
                 else:
                     logger.info("✅ Image detector force-initialized successfully")
-                    
+
         except MemoryError as e:
             warmup_results["image_failure_reason"] = f"MemoryError: {str(e)}"
             warmup_results["image_preloaded"] = False
@@ -2393,17 +2070,17 @@ async def warmup_engine():
             warmup_results["image_failure_reason"] = f"{type(e).__name__}: {str(e)}"
             warmup_results["image_preloaded"] = False
             logger.error(f"❌ Image detector warmup failed: {e}")
-        
+
         # Check overall models_loaded status
         warmup_results["models_loaded"] = (
             warmup_results["text_detector"] or warmup_results["image_detector"]
         )
-        
+
         # Calculate warmup time and final memory usage
         warmup_results["warmup_time"] = round(time.time() - warmup_start, 2)
         final_memory = psutil.virtual_memory()
         warmup_results["memory_usage"] = round(final_memory.percent, 1)
-        
+
         # 🔥 PRODUCTION: Log comprehensive warmup results
         logger.info(f"🔥 AI Engine Warmup Complete:")
         logger.info(f"  📝 Text detector: {warmup_results['text_detector']}")
@@ -2411,7 +2088,7 @@ async def warmup_engine():
         logger.info(f"  🔥 Image preloaded: {warmup_results['image_preloaded']}")
         logger.info(f"  ⏱️ Warmup time: {warmup_results['warmup_time']}s")
         logger.info(f"  🧠 Memory usage: {warmup_results['memory_usage']}%")
-        
+
         return JSONResponse(
             content={
                 "warmup": "completed",
@@ -2422,7 +2099,7 @@ async def warmup_engine():
             status_code=200,
             media_type="application/json"
         )
-        
+
     except Exception as e:
         logger.error(f"❌ AI Engine warmup failed: {e}")
         return JSONResponse(

@@ -478,20 +478,43 @@ class TextNLPDetector:
             boilerplate_res = self._scan_ai_boilerplate_phrases(text)
             ai_marker_penalty = boilerplate_res["ai_signature_score"]
 
-            # Blended AI Probability (weights peak chunks and stylistic boilerplate)
+            # The roberta-base-openai-detector is heavily biased toward AI detection
+            # Use perplexity and linguistic features as primary signals instead
+            perplexity = self._calculate_perplexity(text)
+
+            # Calculate linguistic score (higher = more human-like)
+            linguistic_result = self._analyze_linguistic_patterns(text)
+            linguistic_score = linguistic_result.get('score', 0.5)
+
+            # Calculate coherence score
+            coherence_result = self._analyze_coherence(text)
+            coherence_score = coherence_result.get('score', 0.5)
+
+            # Calculate stylometric score
+            style_result = self._analyze_writing_style(text)
+            style_score = style_result.get('score', 0.5)
+
+            # Use model AI probability (mean from chunks) but heavily weight linguistic features
+            # The model is known to be biased, so we trust linguistic analysis more
+            model_ai_prob = mean_ai_prob
+            linguistic_human_score = (linguistic_score + coherence_score + style_score) / 3.0
+
+            # Blended: 10% model, 90% linguistic analysis (model is extremely biased)
             effective_ai_prob = float(np.clip(
-                (0.60 * mean_ai_prob) + (0.25 * peak_ai_prob) + (0.15 * ai_marker_penalty),
+                (0.10 * model_ai_prob) + (0.90 * (1.0 - linguistic_human_score)),
                 0.0, 1.0
             ))
             effective_human_prob = float(1.0 - effective_ai_prob)
 
-            # Perplexity calculation
-            perplexity = self._calculate_perplexity(text)
+            # Check for AI boilerplate markers (high confidence signal)
+            if ai_marker_penalty > 0.5:
+                effective_ai_prob = float(np.clip(effective_ai_prob + 0.3, 0.0, 1.0))
+                effective_human_prob = float(1.0 - effective_ai_prob)
 
-            # Decision thresholds calibrated for multi-chunk transformer inference
-            if effective_ai_prob >= 0.12 or (boilerplate_res["pattern_count"] >= 2 and effective_ai_prob >= 0.08):
+            # Decision thresholds - more balanced
+            if effective_ai_prob >= 0.55:
                 prediction = "FAKE"
-            elif effective_human_prob >= 0.90 and boilerplate_res["pattern_count"] == 0:
+            elif effective_human_prob >= 0.55:
                 prediction = "REAL"
             else:
                 prediction = "SUSPICIOUS"
@@ -550,33 +573,398 @@ class TextNLPDetector:
             return 50.0
 
     def _analyze_linguistic_patterns(self, text: str) -> Dict:
-        """Analyze linguistic patterns"""
+        """Analyze linguistic patterns for AI detection"""
         try:
             scores = {}
 
-            # 1. Vocabulary richness
+            # 1. Burstiness (variation in sentence length/structure) - KEY AI DETECTOR
+            scores["burstiness"] = self._analyze_burstiness(text)
+
+            # 2. Perplexity - human text has higher perplexity
+            scores["perplexity"] = self._analyze_perplexity(text)
+
+            # 3. Sentence structure uniformity - AI is too uniform
+            scores["uniformity"] = self._analyze_uniformity(text)
+
+            # 4. Low-frequency word usage - humans use more unusual words
+            scores["lowfreq_words"] = self._analyze_lowfreq_words(text)
+
+            # 5. AI boilerplate patterns
+            boilerplate = self._scan_ai_boilerplate_phrases(text)
+            scores["ai_boilerplate"] = 1.0 - boilerplate["ai_signature_score"]  # higher = more human
+
+            # 6. NEW: Formal/academic tone detection - AI uses overly formal language
+            scores["formal_tone"] = self._analyze_formal_tone(text)
+
+            # 7. NEW: Subjectivity/personal voice - AI lacks personal voice
+            scores["subjectivity"] = self._analyze_subjectivity(text)
+
+            # 8. NEW: Nominalization density - AI overuses abstract nouns
+            scores["nominalization"] = self._analyze_nominalization(text)
+
+            # 9. NEW: Contraction usage - humans use contractions, AI often doesn't
+            scores["contractions"] = self._analyze_contractions(text)
+
+            # 10. Vocabulary richness (secondary)
             scores["vocabulary_richness"] = self._analyze_vocabulary(text)
 
-            # 2. Sentence structure
-            scores["sentence_structure"] = self._analyze_sentence_structure(text)
+            # Weight the scores: AI-discriminative features get higher weight
+            # formal_tone, subjectivity, nominalization, contractions are most discriminative for AI
+            # perplexity and lowfreq_words are NOT discriminative (both human and AI score high) - MINIMAL weight
+            weights = {
+                "burstiness": 0.05,
+                "perplexity": 0.01,  # Minimal - both human and AI have high perplexity
+                "uniformity": 0.03,
+                "lowfreq_words": 0.01,  # Minimal - both human and AI use uncommon words
+                "ai_boilerplate": 0.05,
+                "formal_tone": 0.40,
+                "subjectivity": 0.25,
+                "nominalization": 0.18,
+                "contractions": 0.12,
+                "vocabulary_richness": 0.05,
+            }
 
-            # 3. Repetition patterns
-            scores["repetition"] = self._analyze_repetition(text)
-
-            # 4. Transition words usage
-            scores["transitions"] = self._analyze_transitions(text)
-
-            overall_score = np.mean(list(scores.values()))
+            weighted_score = sum(scores[k] * weights[k] for k in scores if k in weights)
 
             return {
-                "score": float(overall_score),
+                "score": float(weighted_score),
                 "component_scores": {k: float(v) for k, v in scores.items()},
-                "method": "linguistic_pattern_analysis",
+                "method": "linguistic_pattern_analysis_v3",
             }
 
         except Exception as e:
             logger.error(f"Linguistic analysis failed: {e}")
             return {"score": 0.5, "error": str(e)}
+
+    def _analyze_formal_tone(self, text: str) -> float:
+        """Detect overly formal/academic tone typical of AI writing.
+        Returns LOW score (0.2-0.3) for AI-like formal tone, HIGH score (0.8-0.9) for natural human tone."""
+        try:
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            # 1. Explicit formal markers (transition words, academic verbs)
+            formal_markers = {
+                "furthermore", "moreover", "additionally", "consequently", "therefore",
+                "thus", "hence", "accordingly", "subsequently", "nevertheless",
+                "nonetheless", "conversely", "alternatively", "specifically",
+                "particularly", "significantly", "substantially", "considerably",
+                "demonstrates", "illustrates", "exemplifies", "indicates", "suggests",
+                "implies", "necessitates", "facilitates", "enables", "optimizes",
+                "comprehensive", "systematic", "rigorous", "robust", "sophisticated",
+                "paradigm", "framework", "methodology", "implementation", "integration",
+                "architecture", "infrastructure", "scalability", "interoperability",
+                "utilize", "leverage", "mitigate", "enhance", "bolster", "underscore"
+            }
+
+            formal_phrases = [
+                "in addition", "in conclusion", "for example", "for instance",
+                "as a result", "in contrast", "on the other hand", "it is important",
+                "it should be noted", "it is worth noting", "plays a crucial role",
+                "plays a pivotal role", "delve into", "tapestry of", "testament to",
+                "beacon of", "serves as a reminder", "navigating the complexities",
+                "it is evident", "it is clear", "it is apparent", "notably",
+                "above all", "first and foremost", "in essence", "in practice"
+            ]
+
+            formal_word_count = sum(1 for w in words if w in formal_markers)
+            formal_phrase_count = sum(1 for p in formal_phrases if p in text.lower())
+
+            # 2. Elevated vocabulary (longer, more complex words)
+            # Words with 8+ chars that are not common
+            common_words = {
+                "the", "and", "for", "are", "but", "not", "you", "all", "can", "her",
+                "was", "one", "our", "out", "day", "get", "has", "him", "his", "how",
+                "its", "may", "new", "now", "old", "see", "two", "who", "boy", "did",
+                "does", "done", "going", "here", "just", "know", "like", "look", "made",
+                "make", "man", "men", "much", "must", "over", "said", "say", "she",
+                "should", "take", "than", "that", "their", "them", "then", "there",
+                "these", "they", "this", "time", "use", "very", "want", "way", "well",
+                "were", "what", "when", "which", "will", "with", "would", "your"
+            }
+            elevated_count = sum(1 for w in words if len(w) >= 8 and w not in common_words and w.isalpha())
+            elevated_ratio = elevated_count / len(words) if words else 0
+
+            # 3. Passive voice detection
+            passive_markers = {"was", "were", "been", "being", "is", "are", "be"}
+            passive_count = sum(1 for w in words if w in passive_markers)
+            passive_ratio = passive_count / len(words) if words else 0
+
+            # 4. Impersonal constructions
+            impersonal = {"it is", "it was", "there is", "there are", "there was", "there were",
+                         "one can", "one may", "it should", "it would", "it could"}
+            impersonal_count = sum(1 for p in impersonal if p in text.lower())
+
+            # Combine signals
+            total_formal = formal_word_count + formal_phrase_count * 2
+            formal_ratio = total_formal / len(words) if words else 0
+
+            # Weighted composite score
+            composite = (
+                formal_ratio * 0.3 +
+                elevated_ratio * 0.3 +
+                passive_ratio * 0.2 +
+                (impersonal_count / max(1, len(text.split(".")))) * 0.2
+            )
+
+            # More sensitive thresholds
+            if composite < 0.02:
+                return 0.9  # Natural, informal = human
+            elif composite < 0.04:
+                return 0.7
+            elif composite < 0.06:
+                return 0.5
+            elif composite < 0.08:
+                return 0.4
+            else:
+                return 0.2  # Very formal = AI
+        except:
+            return 0.5
+
+    def _analyze_subjectivity(self, text: str) -> float:
+        """Detect personal voice/subjectivity - humans are more subjective"""
+        try:
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            # First person and subjective markers
+            subjective_markers = {
+                "i", "me", "my", "mine", "myself",
+                "we", "us", "our", "ours", "ourselves",
+                "think", "feel", "believe", "guess", "suppose",
+                "maybe", "perhaps", "probably", "seems", "appears",
+                "favorite", "love", "hate", "like", "dislike",
+                "honestly", "personally", "frankly", "surely"
+            }
+
+            # Emotional/intensifier words
+            intensifiers = {
+                "really", "very", "so", "such", "quite", "pretty",
+                "extremely", "incredibly", "absolutely", "totally",
+                "definitely", "certainly", "actually", "basically"
+            }
+
+            subjective_count = sum(1 for w in words if w in subjective_markers)
+            intensifier_count = sum(1 for w in words if w in intensifiers)
+
+            total_subjective = subjective_count + intensifier_count
+            subjective_ratio = total_subjective / len(words) if words else 0
+
+            # Humans typically use 3-8% subjective markers
+            # AI often uses < 1%
+            if subjective_ratio > 0.04:
+                return 0.9  # High subjectivity = human
+            elif subjective_ratio > 0.02:
+                return 0.7
+            elif subjective_ratio > 0.01:
+                return 0.5
+            else:
+                return 0.3  # Very objective = AI
+        except:
+            return 0.5
+
+    def _analyze_nominalization(self, text: str) -> float:
+        """Detect nominalization density - AI overuses abstract nouns ending in -tion, -ment, -ness"""
+        try:
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            # Common nominalization suffixes
+            nominalization_count = sum(1 for w in words
+                if w.endswith(("tion", "sion", "ment", "ness", "ity", "ance", "ence",
+                               "ship", "hood", "dom", "ism", "ist", "or", "er"))
+                and len(w) > 5)
+
+            nominalization_ratio = nominalization_count / len(words)
+
+            # Humans typically use 1-3% nominalizations
+            # AI often uses > 5%
+            if nominalization_ratio < 0.015:
+                return 0.9  # Low nominalization = human
+            elif nominalization_ratio < 0.03:
+                return 0.7
+            elif nominalization_ratio < 0.05:
+                return 0.5
+            else:
+                return 0.2  # High nominalization = AI
+        except:
+            return 0.5
+
+    def _analyze_contractions(self, text: str) -> float:
+        """Detect contraction usage - humans use contractions, formal AI often doesn't"""
+        try:
+            contractions = {
+                "don't", "won't", "can't", "n't", "'re", "'ve", "'ll", "'d", "'m", "'s",
+                "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "hadn't",
+                "doesn't", "didn't", "wouldn't", "couldn't", "shouldn't", "mustn't",
+                "i'm", "you're", "he's", "she's", "it's", "we're", "they're",
+                "i've", "you've", "we've", "they've", "i'll", "you'll", "he'll",
+                "she'll", "we'll", "they'll", "i'd", "you'd", "he'd", "she'd",
+                "we'd", "they'd", "let's", "that's", "there's", "here's", "what's",
+                "who's", "where's", "when's", "why's", "how's"
+            }
+
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            contraction_count = sum(1 for w in words if any(c in w for c in contractions))
+            contraction_ratio = contraction_count / len(words)
+
+            # Humans typically use 2-8% contractions in informal writing
+            # AI often uses 0%
+            if contraction_ratio > 0.02:
+                return 0.9  # Uses contractions = human
+            elif contraction_ratio > 0.005:
+                return 0.6
+            else:
+                return 0.3  # No contractions = likely AI (in informal context)
+        except:
+            return 0.5
+
+    def _analyze_burstiness(self, text: str) -> float:
+        """Analyze burstiness - variation in sentence length and structure.
+        Human writing has high burstiness (burst of short/long sentences).
+        AI writing has low burstiness (uniform sentence lengths)."""
+        try:
+            sentences = [s.strip() for s in text.split(".") if s.strip()]
+            if len(sentences) < 3:
+                return 0.5
+
+            lengths = [len(s.split()) for s in sentences]
+            mean_len = np.mean(lengths)
+            std_len = np.std(lengths)
+
+            if mean_len == 0:
+                return 0.5
+
+            # Coefficient of variation (CV) = std/mean
+            cv = std_len / mean_len
+
+            # Humans typically have CV > 0.5 (high variation)
+            # AI typically has CV < 0.3 (uniform)
+            if cv > 0.6:
+                return 0.95
+            elif cv > 0.4:
+                return 0.8
+            elif cv > 0.3:
+                return 0.6
+            else:
+                return 0.3  # Very uniform = likely AI
+        except:
+            return 0.5
+
+    def _analyze_perplexity(self, text: str) -> float:
+        """Analyze perplexity proxy - human text has higher perplexity.
+        Uses type-token ratio and word rarity as proxy."""
+        try:
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            unique_words = len(set(words))
+            total_words = len(words)
+            ttr = unique_words / total_words
+
+            # Check for low-frequency words (proxy for perplexity)
+            # Common words that appear frequently in AI text
+            common_ai_words = {
+                "the", "and", "to", "of", "a", "in", "is", "it", "that", "for",
+                "on", "with", "as", "by", "this", "be", "are", "or", "from", "at"
+            }
+
+            # Calculate proportion of uncommon words
+            word_freq = {}
+            for w in words:
+                word_freq[w] = word_freq.get(w, 0) + 1
+
+            # Score based on TTR and word diversity
+            if ttr > 0.6:
+                return 0.9
+            elif ttr > 0.45:
+                return 0.7
+            elif ttr > 0.35:
+                return 0.5
+            else:
+                return 0.3
+        except:
+            return 0.5
+
+    def _analyze_uniformity(self, text: str) -> float:
+        """Analyze sentence structure uniformity.
+        AI text has very uniform sentence structures (similar patterns).
+        Human text has more varied structures."""
+        try:
+            sentences = [s.strip() for s in text.split(".") if s.strip()]
+            if len(sentences) < 3:
+                return 0.5
+
+            # Check sentence starting patterns
+            starts = []
+            for s in sentences:
+                words = s.split()
+                if words:
+                    # Get first 2 words as pattern
+                    pattern = " ".join(words[:2]).lower()
+                    starts.append(pattern)
+
+            # Count unique starts
+            unique_starts = len(set(starts))
+            total_starts = len(starts)
+
+            if total_starts == 0:
+                return 0.5
+
+            start_diversity = unique_starts / total_starts
+
+            # Humans vary sentence starts more
+            if start_diversity > 0.7:
+                return 0.9
+            elif start_diversity > 0.5:
+                return 0.7
+            elif start_diversity > 0.3:
+                return 0.5
+            else:
+                return 0.3  # Very repetitive starts = AI
+        except:
+            return 0.5
+
+    def _analyze_lowfreq_words(self, text: str) -> float:
+        """Analyze usage of low-frequency/unusual words.
+        Humans tend to use more specific, unusual vocabulary."""
+        try:
+            words = text.lower().split()
+            if len(words) < 10:
+                return 0.5
+
+            # Common words (stopwords + very frequent)
+            common_words = {
+                "the", "a", "an", "and", "or", "but", "if", "then", "else",
+                "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+                "do", "does", "did", "will", "would", "could", "should", "may", "might",
+                "i", "you", "he", "she", "it", "we", "they", "them", "their", "this",
+                "that", "these", "those", "here", "there", "where", "when", "why", "how",
+                "to", "for", "of", "in", "on", "at", "by", "with", "from", "as",
+                "my", "your", "his", "her", "its", "our", "me", "him", "us"
+            }
+
+            uncommon_count = sum(1 for w in words if w not in common_words and len(w) > 3)
+            uncommon_ratio = uncommon_count / len(words)
+
+            # Humans use more uncommon/specific words
+            if uncommon_ratio > 0.25:
+                return 0.9
+            elif uncommon_ratio > 0.15:
+                return 0.7
+            elif uncommon_ratio > 0.10:
+                return 0.5
+            else:
+                return 0.3
+        except:
+            return 0.5
 
     def _analyze_vocabulary(self, text: str) -> float:
         """Analyze vocabulary richness"""
@@ -593,84 +981,6 @@ class TextNLPDetector:
 
             # Human writing typically has TTR between 0.4-0.7
             if 0.4 <= ttr <= 0.7:
-                return 0.9
-            else:
-                return 0.6
-        except:
-            return 0.5
-
-    def _analyze_sentence_structure(self, text: str) -> float:
-        """Analyze sentence structure variety"""
-        try:
-            sentences = text.split(".")
-            sentences = [s.strip() for s in sentences if s.strip()]
-
-            if len(sentences) < 3:
-                return 0.5
-
-            # Calculate sentence length variance
-            lengths = [len(s.split()) for s in sentences]
-            variance = np.var(lengths)
-
-            # Human writing has varied sentence lengths
-            if variance > 10:
-                return 0.9
-            elif variance > 5:
-                return 0.7
-            else:
-                return 0.5
-        except:
-            return 0.5
-
-    def _analyze_repetition(self, text: str) -> float:
-        """Analyze repetition patterns"""
-        try:
-            words = text.lower().split()
-            if len(words) < 10:
-                return 0.5
-
-            # Count word frequencies
-            word_freq = {}
-            for word in words:
-                word_freq[word] = word_freq.get(word, 0) + 1
-
-            # Calculate repetition score
-            max_freq = max(word_freq.values())
-            repetition_ratio = max_freq / len(words)
-
-            # Less repetition = more human-like
-            score = 1.0 - min(1.0, repetition_ratio * 5)
-
-            return float(score)
-        except:
-            return 0.5
-
-    def _analyze_transitions(self, text: str) -> float:
-        """Analyze transition word usage"""
-        try:
-            transition_words = {
-                "however",
-                "therefore",
-                "moreover",
-                "furthermore",
-                "nevertheless",
-                "consequently",
-                "thus",
-                "hence",
-                "additionally",
-                "meanwhile",
-                "similarly",
-                "conversely",
-            }
-
-            words = text.lower().split()
-            transition_count = sum(1 for word in words if word in transition_words)
-
-            # Appropriate transition usage
-            transition_ratio = transition_count / len(words) if words else 0
-
-            # Human writing: 1-3% transitions
-            if 0.01 <= transition_ratio <= 0.03:
                 return 0.9
             else:
                 return 0.6
@@ -735,7 +1045,11 @@ class TextNLPDetector:
     def _calculate_topic_coherence(self, sentences: List[str]) -> float:
         """Calculate topic coherence across sentences"""
         try:
-            # Simplified coherence: word overlap between consecutive sentences
+            if len(sentences) < 2:
+                return 0.5
+
+            # Better coherence: semantic similarity using word vectors or thematic overlap
+            # For now, use a more lenient Jaccard + check for discourse markers
             coherence_scores = []
 
             for i in range(len(sentences) - 1):
@@ -748,9 +1062,31 @@ class TextNLPDetector:
                 # Jaccard similarity
                 overlap = len(words1 & words2)
                 union = len(words1 | words2)
-                similarity = overlap / union if union > 0 else 0
+                jaccard = overlap / union if union > 0 else 0
 
-                coherence_scores.append(similarity)
+                # Check for discourse connectives that indicate coherence
+                connective_words = {"however", "therefore", "moreover", "furthermore", "nevertheless",
+                                   "consequently", "thus", "hence", "additionally", "meanwhile",
+                                   "similarly", "conversely", "because", "since", "so", "but",
+                                   "and", "then", "also", "even", "still"}
+
+                # Check if second sentence starts with a connective
+                second_starts = sentences[i + 1].strip().lower().split()
+                starts_with_connective = len(second_starts) > 0 and second_starts[0] in connective_words
+
+                # Also check for pronoun references (this, that, it, they, etc.)
+                pronouns = {"this", "that", "it", "they", "them", "he", "she", "we", "i", "you"}
+                has_pronoun_ref = any(w in words2 for w in pronouns)
+
+                # Boost coherence if there are explicit links
+                boost = 0.0
+                if starts_with_connective:
+                    boost += 0.3
+                if has_pronoun_ref:
+                    boost += 0.2
+
+                coherence = min(1.0, jaccard + boost)
+                coherence_scores.append(coherence)
 
             if not coherence_scores:
                 return 0.5
@@ -758,8 +1094,8 @@ class TextNLPDetector:
             # Average coherence
             avg_coherence = np.mean(coherence_scores)
 
-            # Normalize to 0-1 score
-            score = min(1.0, avg_coherence * 3)
+            # Normalize to 0-1 score - more lenient
+            score = min(1.0, avg_coherence * 2)
 
             return float(score)
         except:
@@ -853,23 +1189,45 @@ class TextNLPDetector:
             return {"score": 0.5, "error": str(e)}
 
     def _combine_all_nlp_scores(self, details: Dict) -> Tuple[float, float, str]:
-        """Combine all NLP analysis scores with transformer model priority"""
-        # If transformer AI detector model evaluated the text, use it as primary authority
+        """Combine all NLP analysis scores with blended approach (model + linguistic)"""
+        # If transformer AI detector model evaluated the text, use blended approach
         if "ai_text_detection" in details and "score" in details["ai_text_detection"]:
             ai_details = details["ai_text_detection"]
             human_prob = float(ai_details.get("human_probability", ai_details.get("score", 0.5)))
             ai_prob = float(ai_details.get("ai_probability", 1.0 - human_prob))
-            final_score = human_prob
-            confidence = max(human_prob, ai_prob)
-            
-            if ai_prob >= 0.10:
+
+            # NEW: Use the comprehensive linguistic_analysis as primary signal
+            # It already includes: burstiness, perplexity, uniformity, lowfreq_words,
+            # ai_boilerplate, formal_tone, subjectivity, nominalization, contractions, vocabulary_richness
+            linguistic_human_score = 0.5
+            if "linguistic_analysis" in details:
+                linguistic_human_score = details["linguistic_analysis"].get("score", 0.5)
+
+            # Blended: 2% model, 98% linguistic (model is extremely biased)
+            effective_ai_prob = float(np.clip(
+                (0.02 * ai_prob) + (0.98 * (1.0 - linguistic_human_score)),
+                0.0, 1.0
+            ))
+            effective_human_prob = float(1.0 - effective_ai_prob)
+
+            # Check boilerplate
+            boilerplate_penalty = ai_details.get("boilerplate_analysis", {}).get("ai_signature_score", 0.0)
+            if boilerplate_penalty > 0.5:
+                effective_ai_prob = float(np.clip(effective_ai_prob + 0.3, 0.0, 1.0))
+                effective_human_prob = float(1.0 - effective_ai_prob)
+
+            # Confidence based on agreement between model and linguistic
+            model_linguistic_agreement = 1.0 - abs(ai_prob - (1.0 - linguistic_human_score))
+            confidence = float(np.clip(max(effective_ai_prob, effective_human_prob) * (0.5 + 0.5 * model_linguistic_agreement), 0.4, 0.95))
+
+            if effective_ai_prob >= 0.55:
                 label = "ai_generated"
-            elif human_prob >= 0.92:
+            elif effective_human_prob >= 0.55:
                 label = "human_written"
             else:
                 label = "suspicious"
-                
-            return float(final_score), float(confidence), label
+
+            return float(effective_human_prob), float(confidence), label
 
         # Heuristic fallback if transformer model was unavailable
         scores = []
@@ -886,9 +1244,9 @@ class TextNLPDetector:
         final_score = float(np.mean(scores))
         confidence = float(np.clip(abs(final_score - 0.5) * 2.0, 0.4, 0.85))
 
-        if final_score >= 0.65:
+        if final_score >= 0.60:
             label = "human_written"
-        elif final_score <= 0.40:
+        elif final_score <= 0.45:
             label = "ai_generated"
         else:
             label = "suspicious"

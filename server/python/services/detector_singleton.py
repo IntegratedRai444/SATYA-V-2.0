@@ -6,6 +6,7 @@ Lazy loading with memory guards and resource optimization
 
 import logging
 import os
+import asyncio
 from typing import Optional, Dict, Any
 from threading import Lock
 
@@ -20,15 +21,19 @@ except ImportError:
     MEMORY_MANAGER_AVAILABLE = False
     logger.warning("⚠️ Memory manager not available - using basic singleton")
 
+# Concurrency control: max 2 detectors loaded simultaneously for 8GB RAM systems
+MAX_CONCURRENT_DETECTORS = int(os.getenv('MAX_CONCURRENT_DETECTORS', '2'))
+
 class DetectorSingleton:
     """
     Thread-safe singleton for ML detectors
     Hybrid loading strategy: Image models preload eagerly, others load lazily
+    Concurrency control: max 2 detectors loaded simultaneously for 8GB RAM systems
     """
-    
+
     _instance = None
     _lock = Lock()
-    
+
     def __new__(cls):
         if cls._instance is None:
             with cls._lock:
@@ -36,27 +41,29 @@ class DetectorSingleton:
                     cls._instance = super().__new__(cls)
                     cls._instance._initialized = False
         return cls._instance
-    
+
     def __init__(self):
         if self._initialized:
             return
-            
-        # � PRODUCTION: Lazy loading with memory management
+
+        # 🔒 PRODUCTION: Lazy loading with memory management + concurrency control
         self._detectors = {}
         self._config = {}
         self._eager_loaded = set()  # Track eagerly loaded models
+        self._active_detectors = set()  # Track currently active (in-use) detectors
+        self._concurrency_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DETECTORS)
         self._initialized = True
-        
+
         # Initialize memory guard if available
         if MEMORY_MANAGER_AVAILABLE:
             self._memory_guard = get_memory_guard()
-            logger.info(f"🔒 DetectorSingleton initialized with memory management")
+            logger.info(f"🔒 DetectorSingleton initialized with memory management (max concurrent: {MAX_CONCURRENT_DETECTORS})")
         else:
             self._memory_guard = None
             logger.warning("⚠️ DetectorSingleton initialized without memory management")
-        
+
         # PRODUCTION: No eager loading - all models lazy loaded
-        logger.info("🔒 PRODUCTION: All models will be lazy-loaded on first use")
+        logger.info(f"🔒 PRODUCTION: All models will be lazy-loaded on first use (max {MAX_CONCURRENT_DETECTORS} concurrent)")
     
     def is_ready(self) -> bool:
         """Check if ML system is ready for production use"""
@@ -68,11 +75,13 @@ class DetectorSingleton:
     
     def get_detector(self, detector_type: str, config: Optional[Dict[str, Any]] = None):
         """
-        Get detector with lazy loading and memory management
+        Get detector with lazy loading and memory management (sync version - blocks)
+        For async contexts, use await get_detector_async()
         """
         if detector_type in self._detectors:
+            self._active_detectors.add(detector_type)
             return self._detectors[detector_type]
-        
+
         # Check memory availability before loading
         if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
             estimated_sizes = {
@@ -81,20 +90,81 @@ class DetectorSingleton:
                 'audio': 0.25,  # GB
                 'text': 0.20    # GB
             }
-            
+
             required_memory = estimated_sizes.get(detector_type, 0.25)
             if not self._memory_guard.can_load_model(detector_type, required_memory):
                 logger.warning(f"⚠️ Low memory warning for {detector_type} detector, proceeding with optimized loading")
-        
+
         # Lazy load the detector
         detector = self._load_detector_lazy(detector_type, config)
         if detector:
             self._detectors[detector_type] = detector
+            self._active_detectors.add(detector_type)
             if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
                 self._memory_guard.register_model(detector_type, detector, 0.25)
 
-        
         return detector
+
+    async def get_detector_async(self, detector_type: str, config: Optional[Dict[str, Any]] = None):
+        """
+        Get detector with lazy loading, memory management, and concurrency control (async version)
+        Limits concurrent detectors to MAX_CONCURRENT_DETECTORS
+        """
+        if detector_type in self._detectors:
+            self._active_detectors.add(detector_type)
+            return self._detectors[detector_type]
+
+        # Check memory availability before loading
+        if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
+            estimated_sizes = {
+                'image': 0.25,  # GB
+                'video': 0.25,  # GB
+                'audio': 0.25,  # GB
+                'text': 0.20    # GB
+            }
+
+            required_memory = estimated_sizes.get(detector_type, 0.25)
+            if not self._memory_guard.can_load_model(detector_type, required_memory):
+                logger.warning(f"⚠️ Low memory warning for {detector_type} detector, proceeding with optimized loading")
+
+        # Acquire semaphore to limit concurrent detector loads
+        async with self._concurrency_semaphore:
+            # Double-check after acquiring semaphore (another task may have loaded it)
+            if detector_type in self._detectors:
+                self._active_detectors.add(detector_type)
+                return self._detectors[detector_type]
+
+            logger.info(f"🔒 Loading {detector_type} detector (concurrency slot acquired)")
+
+            # Lazy load the detector
+            detector = self._load_detector_lazy(detector_type, config)
+            if detector:
+                self._detectors[detector_type] = detector
+                self._active_detectors.add(detector_type)
+                if MEMORY_MANAGER_AVAILABLE and self._memory_guard:
+                    self._memory_guard.register_model(detector_type, detector, 0.25)
+                logger.info(f"✅ {detector_type} detector loaded successfully")
+
+        return detector
+
+    def release_detector(self, detector_type: str):
+        """Release a detector from active set (call after analysis completes)"""
+        self._active_detectors.discard(detector_type)
+        logger.debug(f"🔓 Released {detector_type} detector (active: {list(self._active_detectors)})")
+
+    def get_active_detectors(self) -> list:
+        """Get list of currently active detectors"""
+        return list(self._active_detectors)
+
+    def get_concurrency_status(self) -> Dict[str, Any]:
+        """Get current concurrency status"""
+        return {
+            "max_concurrent": MAX_CONCURRENT_DETECTORS,
+            "active_detectors": list(self._active_detectors),
+            "active_count": len(self._active_detectors),
+            "loaded_detectors": list(self._detectors.keys()),
+            "available_slots": MAX_CONCURRENT_DETECTORS - len(self._active_detectors)
+        }
     
     @property
     def image_detector(self):

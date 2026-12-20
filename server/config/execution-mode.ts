@@ -40,7 +40,7 @@ export function getExecutionConfig(): ExecutionConfig {
   return {
     mode: 'production',
     directPython: true,
-    timeoutMs: 600000,
+    timeoutMs: 900000, // 15 minutes - matches pythonConfig.requestTimeout
     retryAttempts: 3,
   };
 }

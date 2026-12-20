@@ -108,38 +108,11 @@ router.get('/', authenticateToken, async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/v2/models/:id - Get specific model information
-router.get('/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    
-    const model = availableModels.find(m => m.id === id);
-    
-    if (!model) {
-      return res.status(404).json({
-        success: false,
-        error: 'Model not found'
-      });
-    }
-
-    res.json({
-      success: true,
-      data: model
-    });
-  } catch (error) {
-    logger.error('Error fetching model:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Internal server error'
-    });
-  }
-});
-
-// GET /api/v2/models/status - Proxy to Python backend
+// GET /api/v2/models/status - Proxy to Python backend (must come before /:id)
 router.get('/status', async (req: Request, res: Response) => {
   try {
     const pythonUrl = process.env.PYTHON_SERVICE_URL || process.env.PYTHON_SERVER_URL || process.env.PYTHON_URL || process.env.PYTHON_API_URL || 'http://localhost:8000';
-    const response = await fetch(`${pythonUrl}/models/status`, {
+    const response = await fetch(`${pythonUrl}/api/v2/models/status`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json'

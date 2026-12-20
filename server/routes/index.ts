@@ -12,7 +12,6 @@ import { getSystemMetrics } from './system-metrics';
 import { createApiError } from '../middleware/api-version';
 import { authenticateToken, optionalAuth } from '../middleware/auth.middleware';
 import { authRouter } from './auth';
-import { websocketRouter } from './websocket';
 import { statsRouter } from './stats';
 import fs from 'fs';
 import path from 'path';
@@ -91,9 +90,6 @@ v2Router.use('/models', modelsRouter);
 
 // System metrics route (PROTECTED - for admin monitoring)
 v2Router.use('/system', authenticateToken, getSystemMetrics);
-
-// WebSocket route (PROTECTED)
-v2Router.use('/ws', authenticateToken, websocketRouter);
 
 // Versioned API routes
 router.use('/', v2Router);

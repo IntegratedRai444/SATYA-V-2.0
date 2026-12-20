@@ -32,7 +32,7 @@ interface ComponentStatus {
 }
 
 // Simple health check (fast, no external calls)
-router.get('/health/simple', (req: Request, res: Response) => {
+router.get('/simple', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
@@ -41,7 +41,7 @@ router.get('/health/simple', (req: Request, res: Response) => {
   });
 });
 
-router.get('/health', async (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   const startTime = performance.now();
   
   try {
@@ -134,31 +134,48 @@ async function checkSystemResources(): Promise<ComponentStatus> {
 
 async function checkMLModels(): Promise<ComponentStatus> {
   try {
-    const possiblePaths = [
-      path.join(process.cwd(), 'python', 'models'),
-      path.join(process.cwd(), 'server', 'python', 'models'),
-      path.join(__dirname, '../python/models'),
-      path.join(__dirname, '../../server/python/models'),
-      path.join(__dirname, '../../../server/python/models')
-    ];
-    const modelPath = possiblePaths.find(p => fs.existsSync(p)) || possiblePaths[0];
-    const modelFiles = [
-      'haarcascade_frontalface_default.xml',
-      'models--dima806--deepfake_vs_real_image_detection',
-      'dfdc_efficientnet_b7',
-      'xception'
-    ];
-    
-    const modelsFound = modelFiles.filter(file => 
-      fs.existsSync(path.join(modelPath, file))
-    );
-    
-    return {
-      status: modelsFound.length >= 2 ? 'healthy' : 'degraded',
-      models_available: modelsFound.length,
-      total_models: modelFiles.length,
-      models_found: modelsFound
-    };
+    // Check ML models via Python backend (actual detector status)
+    const serviceUrl = process.env.PYTHON_SERVICE_URL || process.env.PYTHON_SERVER_URL || process.env.PYTHON_URL || process.env.PYTHON_API_URL || 'http://localhost:8000';
+    const modelsUrl = `${serviceUrl}/api/v2/models/status`;
+
+    try {
+      const response = await (axios as any).get(modelsUrl, { timeout: 2000 });
+
+      if (response.status === 200 && response.data) {
+        const models = response.data.models || {};
+        const availableCount = Object.values(models).filter((m: any) => m.available === true).length;
+        const totalCount = Object.keys(models).length;
+
+        return {
+          status: availableCount > 0 ? 'healthy' : 'degraded',
+          models_available: availableCount,
+          total_models: totalCount,
+          models: models
+        };
+      } else {
+        return {
+          status: 'degraded',
+          error: 'Python backend returned non-200 status'
+        };
+      }
+    } catch (error: unknown) {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ECONNREFUSED') {
+        return {
+          status: 'unhealthy',
+          error: 'Python service connection refused'
+        };
+      }
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ECONNABORTED') {
+        return {
+          status: 'degraded',
+          error: 'Python service request timeout'
+        };
+      }
+      return {
+        status: 'error',
+        error: (error as Error).message
+      };
+    }
   } catch (error) {
     return {
       status: 'error',

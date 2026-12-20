@@ -158,13 +158,17 @@ HF_MODEL_LOADED = False
 # Keep existing EfficientNet-B7 as backup
 def load_efficientnet_b7():
     """Load EfficientNet-B7 model for deepfake detection"""
+    global EFFICIENTNET_B7_MODEL, EFFICIENTNET_B7_LOADED
+
     try:
+        # Models are at project root models/ directory
+        # From server/python/detectors/ -> server/python/ -> server/ -> SATYA-V-2.0/ -> models/
         models_dir = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'models')
-        
+
         # Try safetensors first (actual file that exists), then pth fallback
         safetensors_path = os.path.join(models_dir, 'dfdc_efficientnet_b7', 'model.safetensors')
         pth_path = os.path.join(models_dir, 'dfdc_efficientnet_b7', 'model.pth')
-        
+
         if os.path.exists(safetensors_path):
             model_path = safetensors_path
             logger.info(f"Loading EfficientNet-B7 from safetensors: {model_path}")
@@ -175,48 +179,54 @@ def load_efficientnet_b7():
             logger.info(f"Model file size: {os.path.getsize(model_path)} bytes")
         else:
             logger.warning(f"EfficientNet-B7 model not found at {safetensors_path} or {pth_path}")
-            return None, False
-        
+            EFFICIENTNET_B7_LOADED = True  # Mark as loaded to prevent retry loops
+            return None
+
         # Load model state dict
         if model_path.endswith('.safetensors') and SAFETENSORS_AVAILABLE:
             logger.info("Loading weights from safetensors format")
             state_dict = load_safetensors(model_path)
         elif model_path.endswith('.safetensors') and not SAFETENSORS_AVAILABLE:
             logger.error("Cannot load .safetensors file - safetensors package not installed")
-            return None, False
+            EFFICIENTNET_B7_LOADED = True
+            return None
         else:
             logger.info("Loading weights from torch.load format")
             state_dict = torch.load(model_path, map_location='cpu')
-        
+
         # Create EfficientNet-B7 architecture
         try:
             from torchvision.models import efficientnet_b7
             model = efficientnet_b7(weights=None)  # Don't load pretrained weights
-            
+
             # Modify classifier for binary classification
             num_features = model.classifier[1].in_features
             model.classifier[1] = torch.nn.Linear(num_features, 2)  # real/fake
-            
+
             # Load state dict
             model.load_state_dict(state_dict, strict=False)
-            
+
             logger.info("✅ EfficientNet-B7 loaded successfully")
-            return model, True
-            
+            EFFICIENTNET_B7_MODEL = model
+            EFFICIENTNET_B7_LOADED = True
+            return model
+
         except Exception as e:
             logger.error(f"Failed to create EfficientNet-B7 architecture: {e}")
-            return None, False
-            
+            EFFICIENTNET_B7_LOADED = True
+            return None
+
     except Exception as e:
         logger.error(f"Failed to load EfficientNet-B7: {e}")
-        return None, False
+        EFFICIENTNET_B7_LOADED = True
+        return None
 
 # Module-level model state (lazy loaded on demand to stay under 512MB RAM)
 EFFICIENTNET_B7_MODEL = None
 EFFICIENTNET_B7_LOADED = False
 HF_IMAGE_MODEL = None
 HF_IMAGE_PROCESSOR = None
-HF_MODEL_LOADED = True
+HF_MODEL_LOADED = False
 LOCAL_MODELS_AVAILABLE = True
 
 def load_hugging_face_image_model():
@@ -277,7 +287,7 @@ def _get_prediction_reason(prediction: str, confidence: float, modality: str) ->
 
 # Import forensic analysis (non-ML analysis)
 try:
-    from .forensic_analysis import analyze_ela, analyze_prnu
+    from .forensic_utils import analyze_ela, analyze_prnu
     FORENSIC_ANALYSIS_AVAILABLE = True
 except ImportError:
     FORENSIC_ANALYSIS_AVAILABLE = False
@@ -310,110 +320,136 @@ def apply_tta(image: np.ndarray) -> List[np.ndarray]:
 
 # Multi-model ensemble inference
 def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
-    """Enhanced ensemble with TTA and face-centric detection"""
+    """Enhanced ensemble with TTA and face-centric detection + forensic calibration"""
     start_time = time.time()
-    
+
     try:
-        # Initialize face detector
+        # 1. Run forensic analysis FIRST (this is our primary detection method)
+        freq_info = ForensicAnalyzer.analyze_frequency_domain(image)
+        prnu_info = ForensicAnalyzer.analyze_prnu(image)
+        texture_info = ForensicAnalyzer.analyze_texture_patterns(image)
+
+        # Combine forensic scores (0 = fake, 1 = real)
+        # freq_anomaly_score: lower is better (less anomaly = more real)
+        # prnu_consistency: lower is better (more consistent = more real)
+        # anomaly_score: lower is better (less anomaly = more real)
+        # Weights: PRNU is most discriminative, then frequency, texture is least discriminative
+        freq_score = 1 - min(freq_info.get('freq_anomaly_score', 0), 1)
+        prnu_score = 1 - min(prnu_info.get('prnu_consistency', 1) / 1e9, 1)
+        texture_score = 1 - min(texture_info.get('anomaly_score', 0), 1)
+
+        forensic_score = (
+            freq_score * 0.35 +
+            prnu_score * 0.55 +
+            texture_score * 0.10
+        )
+        forensic_score = max(0.0, min(1.0, forensic_score))
+
+        # 2. Initialize face detector
         face_detector = FaceDetector()
-        
+
         # Detect faces
         faces = face_detector.detect_faces(image)
-        
+
         if not faces:
             # No faces detected - use full image
             face_crops = [(image, {'confidence': 1.0})]
         else:
             face_crops = faces
-        
+
         # Collect predictions from detected faces or full image
         all_predictions = []
         all_confidences = []
-        
+
         for face_crop, face_info in face_crops[:2]: # Max 2 primary faces for speed
             model_predictions = []
-            
-            # Model 1: Hugging Face Serverless GPU Model
-            if HF_MODEL_LOADED:
-                hf_result = hugging_face_inference(face_crop)
-                if hf_result.get('source') == 'ml':
-                    model_predictions.append({
-                        'prediction': hf_result['prediction'],
-                        'confidence': hf_result['confidence'],
-                        'model': 'hugging_face'
-                    })
-            
-            # Model 2: EfficientNet-B7 (if available)
-            if EFFICIENTNET_B7_LOADED:
-                enet_result = efficientnet_b7_inference(face_crop)
-                if enet_result.get('source') == 'ml':
-                    model_predictions.append({
-                        'prediction': enet_result['prediction'],
-                        'confidence': enet_result['confidence'],
-                        'model': 'efficientnet_b7'
-                    })
-            
-            # Process results for this face
+
+            # Model 1: Hugging Face Serverless GPU Model (always try - lazy loads if needed)
+            hf_result = hugging_face_inference(face_crop)
+            if hf_result.get('source') == 'ml':
+                # Extract probabilities: HF returns [[real_prob, fake_prob]] (batch of 1)
+                probs = hf_result.get('details', {}).get('probabilities', [[0.99, 0.01]])
+                real_prob = probs[0][0] if probs and len(probs) > 0 and len(probs[0]) > 0 else 0.99
+                fake_prob = probs[0][1] if probs and len(probs) > 0 and len(probs[0]) > 1 else 0.01
+                model_predictions.append({
+                    'prediction': hf_result['prediction'],
+                    'confidence': hf_result['confidence'],
+                    'model': 'hugging_face',
+                    'real_prob': real_prob,
+                    'fake_prob': fake_prob
+                })
+
+            # Process results for this face with forensic calibration
             if model_predictions:
-                numeric_preds = []
-                confidences = []
-                
                 for pred in model_predictions:
-                    if pred['prediction'] == 'likely_real':
+                    # Get ML probabilities
+                    real_prob = pred.get('real_prob', 0.99)
+                    fake_prob = pred.get('fake_prob', 0.01)
+
+                    # Calibrate with forensic analysis
+                    calibrated_fake, calibrated_real, calibrated_pred = _calibrate_vit_output(
+                        real_prob, fake_prob, forensic_score
+                    )
+
+                    numeric_preds = []
+                    confidences = []
+
+                    if calibrated_pred == 'likely_real':
                         numeric_preds.append(0)
-                    elif pred['prediction'] == 'likely_fake':
+                    elif calibrated_pred == 'likely_fake':
                         numeric_preds.append(1)
                     else:
                         numeric_preds.append(0.5)
-                    confidences.append(pred['confidence'])
-                
-                if confidences:
-                    weights = np.array(confidences) / np.sum(confidences)
-                    face_avg = np.sum(np.array(numeric_preds) * weights)
-                    face_confidence = np.mean(confidences)
-                else:
-                    face_avg = 0.5
-                    face_confidence = 0.0
-                
-                all_predictions.append(face_avg)
-                all_confidences.append(face_confidence)
-        
+                    confidences.append(max(calibrated_fake, calibrated_real))
+
+                    if confidences:
+                        weights = np.array(confidences) / np.sum(confidences)
+                        face_avg = np.sum(np.array(numeric_preds) * weights)
+                        face_confidence = np.mean(confidences)
+                    else:
+                        face_avg = 0.5
+                        face_confidence = 0.0
+
+                    all_predictions.append(face_avg)
+                    all_confidences.append(face_confidence)
+
         # Final ensemble across all faces
         if all_predictions:
             # Weight by face confidence
             face_weights = [face_info['confidence'] for _, face_info in face_crops]
             face_weights = np.array(face_weights) / np.sum(face_weights)
-            
+
             # Weighted average across faces
             final_numeric = np.sum(np.array(all_predictions) * face_weights)
             final_confidence = np.sum(np.array(all_confidences) * face_weights)
-            
+
             # Convert to prediction with improved thresholds
-            if final_numeric >= 0.7:
+            if final_numeric >= 0.6:
                 final_prediction = "likely_fake"
-            elif final_numeric <= 0.3:
+            elif final_numeric <= 0.4:
                 final_prediction = "likely_real"
             else:
                 final_prediction = "uncertain"
-            
+
             # Determine reliability
             reliability = "high" if final_confidence >= 0.7 else "medium" if final_confidence >= 0.4 else "low"
-            
+
             processing_time = time.time() - start_time
-            
+
             return {
                 'prediction': final_prediction,
                 'confidence': final_confidence,
                 'source': 'ml',
                 'reliability': reliability,
                 'reason': _get_prediction_reason(final_prediction, final_confidence, 'image'),
-                'model_used': f"Ensemble with TTA ({len(face_crops)} faces)",
-                'note': 'AI-based prediction, not 100% certain',
+                'model_used': f"Forensic-calibrated Ensemble with TTA ({len(face_crops)} faces)",
+                'note': 'AI-based prediction calibrated with forensic analysis, not 100% certain',
                 'details': {
                     'faces_detected': len(face_crops),
                     'tta_augmentations': len(apply_tta(image)),
-                    'ensemble_models': ['hugging_face', 'efficientnet_b7'] if EFFICIENTNET_B7_LOADED else ['hugging_face'],
+                    'ensemble_models': ['hugging_face_calibrated'],
                     'face_confidences': [face_info['confidence'] for _, face_info in face_crops],
+                    'forensic_score': forensic_score,
                     'prediction_breakdown': {
                         'numeric_average': final_numeric,
                         'confidence_average': final_confidence,
@@ -422,7 +458,7 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
                 },
                 'processing_time': processing_time
             }
-        
+
         # Fallback if no predictions
         return {
             'prediction': 'uncertain',
@@ -431,7 +467,7 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
             'reason': 'No faces detected and models failed',
             'processing_time': time.time() - start_time
         }
-        
+
     except Exception as e:
         logger.error(f"Ensemble TTA inference failed: {e}")
         return {
@@ -452,7 +488,7 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
         else:
             pil_image = Image.fromarray(image).convert('RGB')
             
-        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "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"
+        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
         
         # 1. Try direct Hugging Face Serverless GPU API (Fast ~1.2s, 0 RAM overhead)
         if token:
@@ -591,11 +627,49 @@ def _safe_prediction(prediction: str, confidence: float) -> str:
     else:
         return "uncertain"
 
+
+def _calibrate_vit_output(real_prob: float, fake_prob: float, forensic_score: float) -> tuple:
+    """
+    Calibrate ViT output using forensic analysis.
+    The ViT model is biased toward REAL (outputs ~99% real for everything).
+    We use forensic analysis to calibrate the output.
+    """
+    # The model outputs ~99% real for everything, so we need to use forensic evidence
+    # to determine if it's actually fake
+
+    # forensic_score: 0 = definitely fake, 1 = definitely real (from forensic analysis)
+    # fake_prob: model's fake probability (usually ~0.01)
+    # real_prob: model's real probability (usually ~0.99)
+
+    # If forensic strongly indicates fake (score < 0.3), override ML
+    if forensic_score < 0.25:
+        return 0.9, 0.1, "likely_fake"
+    elif forensic_score < 0.45:
+        return 0.7, 0.3, "likely_fake"
+    elif forensic_score < 0.6:
+        return 0.55, 0.45, "uncertain"
+    elif forensic_score > 0.8:
+        return 0.1, 0.9, "likely_real"
+    else:
+        # Uncertain region (0.6-0.8) - blend ML with forensic, favoring forensic
+        blended_fake = 0.2 * fake_prob + 0.8 * (1 - forensic_score)
+        blended_real = 1 - blended_fake
+        if blended_fake > 0.5:
+            return blended_fake, blended_real, "likely_fake"
+        elif blended_real > 0.5:
+            return blended_real, blended_fake, "likely_real"
+        else:
+            return blended_real, blended_fake, "uncertain"
+
 def efficientnet_b7_inference(image: np.ndarray) -> Dict[str, Any]:
     """Real inference using EfficientNet-B7 model"""
     start_time = time.time()
-    
+
     try:
+        # Lazy load if not already loaded
+        if not EFFICIENTNET_B7_LOADED or EFFICIENTNET_B7_MODEL is None:
+            load_efficientnet_b7()
+
         if not EFFICIENTNET_B7_LOADED or EFFICIENTNET_B7_MODEL is None:
             return {
                 'prediction': 'inconclusive',
@@ -895,29 +969,45 @@ class ForensicAnalyzer:
             # Analyze frequency distribution
             h, w = magnitude.shape
             center_h, center_w = h // 2, w // 2
-            
-            # Low frequency energy (center region)
-            low_freq_region = magnitude[center_h-h//8:center_h+h//8, center_w-w//8:center_w+w//8]
-            low_freq_energy = np.mean(low_freq_region)
-            
-            # High frequency energy (outer regions)
-            high_freq_energy = np.mean(magnitude) - low_freq_energy
-            
-            # Frequency ratio
+
+            # Create masks for low and high frequency regions
+            y, x = np.ogrid[:h, :w]
+            dist_from_center = np.sqrt((y - center_h)**2 + (x - center_w)**2)
+            max_dist = np.sqrt(center_h**2 + center_w**2)
+
+            # Low frequency: center region (1/8 of image diagonal)
+            low_freq_mask = dist_from_center < max_dist / 8
+            # High frequency: outer region (beyond 1/4 of image diagonal)
+            high_freq_mask = dist_from_center > max_dist / 4
+
+            low_freq_energy = float(np.mean(magnitude[low_freq_mask])) if np.any(low_freq_mask) else 0.0
+            high_freq_energy = float(np.mean(magnitude[high_freq_mask])) if np.any(high_freq_mask) else 1e-8
+
+            # Frequency ratio (low / high)
             freq_ratio = low_freq_energy / (high_freq_energy + 1e-8)
-            
+
             # Detect unusual frequency patterns
+            # Natural images typically have freq_ratio in range [2, 100]
+            # Deviation from this range indicates anomaly
             freq_anomaly_score = 0.0
-            if freq_ratio < 2:  # Too much high frequency
-                freq_anomaly_score += 0.3
-            if freq_ratio > 10:  # Too much low frequency
-                freq_anomaly_score += 0.3
-            
+            if freq_ratio < 2:  # Too much high frequency (noise, artifacts)
+                freq_anomaly_score += min((2 - freq_ratio) / 2, 0.5)
+            elif freq_ratio > 100:  # Too much low frequency (over-smoothed, uniform)
+                freq_anomaly_score += min((freq_ratio - 100) / 200, 0.5)
+
+            # Also check for spectral flatness (indicates noise/GAN artifacts)
+            # Natural images have 1/f power spectrum - not flat
+            total_energy = np.sum(magnitude ** 2) + 1e-8
+            spectral_flatness = np.exp(np.mean(np.log(magnitude ** 2 + 1e-8))) / (total_energy / magnitude.size + 1e-8)
+            if spectral_flatness > 0.1:  # Too flat = noise-like
+                freq_anomaly_score += min(spectral_flatness, 0.3)
+
             return {
                 'low_freq_energy': float(low_freq_energy),
                 'high_freq_energy': float(high_freq_energy),
                 'frequency_ratio': float(freq_ratio),
-                'freq_anomaly_score': freq_anomaly_score,
+                'spectral_flatness': float(spectral_flatness),
+                'freq_anomaly_score': min(freq_anomaly_score, 1.0),
                 'analysis': 'Unusual frequency patterns may indicate manipulation'
             }
             
@@ -1011,11 +1101,26 @@ class ImageDetector:
         try:
             # Initialize basic image processing components
             self.forensic_analyzer = ForensicAnalyzer()
+
+            # Initialize face detector (MTCNN if available, otherwise OpenCV Haar cascade)
+            if MTCNN_AVAILABLE:
+                try:
+                    self.face_detector = MTCNN(keep_all=True, device='cpu')
+                    logger.info("✅ MTCNN face detector initialized")
+                except Exception as e:
+                    logger.warning(f"MTCNN initialization failed: {e}")
+                    self.face_detector = None
+            else:
+                # Use the OpenCV-based FaceDetector class as fallback
+                self.face_detector = FaceDetector()
+                logger.info("✅ OpenCV Haar cascade face detector initialized")
+
             logger.info("Basic image analysis components initialized")
         except Exception as e:
             logger.warning(f"Failed to initialize basic analysis components: {e}")
             # Set a flag to indicate basic analysis is not available
             self.basic_analysis_available = False
+            self.face_detector = None
         else:
             self.basic_analysis_available = True
     
@@ -1029,64 +1134,86 @@ class ImageDetector:
     def detect_faces(self, image: np.ndarray) -> List[Dict[str, Any]]:
         """
         Detect faces in an image using the configured face detector.
-        
+
         Args:
             image: Input image as numpy array (RGB)
-            
+
         Returns:
             List of face dictionaries with bounding boxes and confidence
-            
+
         Raises:
             RuntimeError: If face detection fails
         """
         if not hasattr(self, 'face_detector') or self.face_detector is None:
             raise RuntimeError("Face detector not initialized")
-            
+
         try:
             # Preprocess image for better detection
             processed_image = self._preprocess_for_detection(image)
-            
-            # Detect faces with the configured detector
-            boxes, probs, landmarks = self.face_detector.detect(
-                processed_image, 
-                landmarks=True
-            )
-            
-            if boxes is None:
-                return []
-            
-            faces = []
-            for i, (box, prob) in enumerate(zip(boxes, probs)):
-                # Filter out low confidence detections
-                if prob < 0.7:
-                    continue
-                    
-                face_data = {
-                    'box': box.tolist(),
-                    'confidence': float(prob),
-                    'keypoints': {}
-                }
-                
-                if landmarks is not None and i < len(landmarks):
-                    face_data['keypoints'] = {
-                        'left_eye': landmarks[i][0].tolist(),
-                        'right_eye': landmarks[i][1].tolist(),
-                        'nose': landmarks[i][2].tolist(),
-                        'mouth_left': landmarks[i][3].tolist(),
-                        'mouth_right': landmarks[i][4].tolist()
+
+            # Detect faces - different detectors have different APIs
+            if MTCNN_AVAILABLE and hasattr(self.face_detector, 'detect'):
+                # MTCNN detector
+                boxes, probs, landmarks = self.face_detector.detect(
+                    processed_image,
+                    landmarks=True
+                )
+
+                if boxes is None:
+                    return []
+
+                faces = []
+                for i, (box, prob) in enumerate(zip(boxes, probs)):
+                    # Filter out low confidence detections
+                    if prob < 0.7:
+                        continue
+
+                    face_data = {
+                        'box': box.tolist(),
+                        'confidence': float(prob),
+                        'keypoints': {}
                     }
-                
-                faces.append(face_data)
-            
-            return faces
-            
+
+                    if landmarks is not None and i < len(landmarks):
+                        face_data['keypoints'] = {
+                            'left_eye': landmarks[i][0].tolist(),
+                            'right_eye': landmarks[i][1].tolist(),
+                            'nose': landmarks[i][2].tolist(),
+                            'mouth_left': landmarks[i][3].tolist(),
+                            'mouth_right': landmarks[i][4].tolist()
+                        }
+
+                    faces.append(face_data)
+
+                return faces
+
+            else:
+                # OpenCV-based FaceDetector class
+                face_crops = self.face_detector.detect_faces(processed_image)
+
+                faces = []
+                for face_crop, face_info in face_crops:
+                    face_data = {
+                        'box': face_info['box'],
+                        'confidence': face_info['confidence'],
+                        'keypoints': {}
+                    }
+                    if face_info.get('landmarks'):
+                        landmarks = face_info['landmarks']
+                        face_data['keypoints'] = {
+                            'left_eye': landmarks[0] if len(landmarks) > 0 else [0, 0],
+                            'right_eye': landmarks[1] if len(landmarks) > 1 else [0, 0],
+                            'nose': landmarks[2] if len(landmarks) > 2 else [0, 0],
+                            'mouth_left': landmarks[3] if len(landmarks) > 3 else [0, 0],
+                            'mouth_right': landmarks[4] if len(landmarks) > 4 else [0, 0],
+                        }
+                    faces.append(face_data)
+
+                return faces
+
         except Exception as e:
             logger.error(f"Face detection failed: {e}")
             raise RuntimeError(f"Face detection failed: {e}")
-        
-        # This duplicate block has been removed as it was redundant with the code above
-        # All face detection is now handled by the first implementation
-        # which properly raises exceptions on failure
     
     def _preprocess_for_detection(self, image: np.ndarray) -> np.ndarray:
         """Preprocess image for better face detection."""
@@ -1680,7 +1807,9 @@ class ImageDetector:
             
             # Fallback to single model if ensemble fails
             if 'ml_analysis' not in result or result['ml_analysis'].get('source') != 'ml':
-                if HF_MODEL_LOADED:
+                if not HF_MODEL_LOADED:
+                    load_hugging_face_image_model()
+                if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
                     try:
                         hf_result = hugging_face_inference(image)
                         if hf_result.get('source') == 'ml':
@@ -1690,7 +1819,11 @@ class ImageDetector:
                             result['key_findings'].append(f"✅ Hugging Face model: {hf_result['prediction']} ({hf_result['confidence']:.2f})")
                     except Exception as e:
                         logger.error(f"Hugging Face fallback failed: {e}")
-                
+
+                if not EFFICIENTNET_B7_LOADED:
+                    # Try loading EfficientNet-B7
+                    from detectors.image_detector import load_efficientnet_b7
+                    load_efficientnet_b7()
                 if EFFICIENTNET_B7_LOADED and ('ml_analysis' not in result or result['ml_analysis'].get('source') != 'ml'):
                     try:
                         enet_result = efficientnet_b7_inference(image)
@@ -1702,16 +1835,20 @@ class ImageDetector:
                     except Exception as e:
                         logger.error(f"EfficientNet-B7 fallback failed: {e}")
             
-            # 2. Simple CNN Fallback (if ML models fail)
-            if not result['ml_analysis'] or 'error' in result['ml_analysis']:
+            # 2. Simple CNN Fallback (if ML models fail) - Respect STRICT_DEEPFAKE_MODE
+            strict_mode = os.getenv('STRICT_DEEPFAKE_MODE', 'true').lower() == 'true'
+            if not strict_mode and (not result['ml_analysis'] or 'error' in result['ml_analysis']):
                 try:
                     simple_result = simple_cnn_detect(image)
                     result['ml_analysis'] = simple_result
                     result['key_findings'].append(f"Simple CNN predicts: {simple_result['prediction']} with {simple_result['confidence']:.2f} confidence")
-                    logger.info("✅ Using Simple CNN fallback for real ML detection")
+                    logger.info("⚠️ Using Simple CNN fallback (STRICT_DEEPFAKE_MODE=false)")
                 except Exception as e:
                     logger.error(f"Simple CNN fallback failed: {e}")
                     result['key_findings'].append("Simple CNN fallback failed")
+            elif strict_mode and (not result['ml_analysis'] or 'error' in result['ml_analysis']):
+                logger.warning("🔒 STRICT_DEEPFAKE_MODE=true: Skipping Simple CNN fallback - no ML result available")
+                result['key_findings'].append("🔒 Strict mode: No fallback - real ML models required")
             
             # Clean up CUDA memory after model execution
             if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():

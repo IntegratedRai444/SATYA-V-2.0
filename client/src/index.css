@@ -63,87 +63,87 @@
 
 :root {
   /* Satya Deepfake Detection System - Dark Theme */
-  --background: 10 10% 15%; /* Dark blue/purple background */
+  --background: 220 15% 6%; /* #0a0a0a */
   --foreground: 0 0% 100%; /* #ffffff */
 
   /* Card */
-  --card: 15 15% 25%; /* Dark blue/purple card */
+  --card: 220 15% 10%; /* #1a1a1a */
   --card-foreground: 0 0% 100%;
 
   /* Popover */
-  --popover: 15 15% 25%;
+  --popover: 220 15% 10%;
   --popover-foreground: 0 0% 100%;
 
-  /* Primary (Blue) */
-  --primary: 59 130% 246%; /* Blue accent */
+  /* Primary (Cyan/Blue - #00a8ff) */
+  --primary: 199 100% 50%; /* #00a8ff */
   --primary-foreground: 0 0% 100%;
 
   /* Secondary (Dark Gray) */
-  --secondary: 15 15% 25%;
+  --secondary: 220 10% 12%; /* #1e1e1e */
   --secondary-foreground: 0 0% 100%;
 
-  /* Accent (Blue) */
-  --accent: 59 130% 246%;
+  /* Accent (Cyan) */
+  --accent: 199 100% 50%;
   --accent-foreground: 0 0% 100%;
 
   /* Destructive (Red) */
-  --destructive: 0 84% 60%; /* Red accent */
+  --destructive: 0 84% 60%; /* #ef4444 */
   --destructive-foreground: 0 0% 100%;
 
   /* Muted */
-  --muted: 15 15% 25%;
+  --muted: 220 10% 15%;
   --muted-foreground: 0 0% 70%;
 
   /* Border & Input */
-  --border: 15 15% 25%;
-  --input: 15 15% 25%;
-  --ring: 59 130% 246%;
+  --border: 220 10% 20%; /* #333333 */
+  --input: 220 10% 15%;
+  --ring: 199 100% 50%;
 
   /* Sidebar */
-  --sidebar-background: 15 15% 20%;
+  --sidebar-background: 220 15% 8%; /* #141414 */
   --sidebar-foreground: 0 0% 100%;
-  --sidebar-primary: 59 130% 246%;
+  --sidebar-primary: 199 100% 50%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 59 130% 246%;
+  --sidebar-accent: 199 100% 50%;
   --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-border: 0 0% 20%; /* #333333 */
+  --sidebar-border: 220 10% 20%;
   --sidebar-ring: 199 100% 50%;
 
   /* Border Radius */
   --radius: 0.5rem;
 
-  /* Chart Colors (Blue theme) */
-  --chart-1: 59 130% 246%; /* Blue accent */
-  --chart-2: 59 130% 60%;
-  --chart-3: 59 130% 70%;
-  --chart-4: 160 100% 50%; /* Green */
+  /* Chart Colors (Cyan/Blue theme) */
+  --chart-1: 199 100% 50%; /* Cyan */
+  --chart-2: 199 80% 55%;
+  --chart-3: 199 60% 60%;
+  --chart-4: 160 100% 40%; /* Green */
   --chart-5: 30 100% 50%; /* Orange */
-  --chart-6: 0 100% 63%; /* Red */
+  --chart-6: 0 84% 60%; /* Red */
 
-  /* SatyaAI Custom Colors - Simplified */
-  --primary-accent: 59 130% 246%; /* Blue instead of cyan */
-  --secondary-accent: 47 130% 246%;
-  --success: 160 100% 50%; /* Green */
-  --warning: 30 100% 50%; /* Orange */
-  --error: 0 100% 63%; /* Red */
+  /* SatyaAI Custom Colors */
+  --primary-accent: 199 100% 50%; /* Cyan */
+  --secondary-accent: 270 80% 60%; /* Purple */
+  --success: 142 76% 36%; /* Green */
+  --warning: 38 92% 50%; /* Orange */
+  --error: 0 84% 60%; /* Red */
 
   /* Background Shades */
-  --bg-primary: 0 0% 4%; /* #0a0a0a */
-  --bg-secondary: 0 0% 10%; /* #1a1a1a */
-  --bg-tertiary: 0 0% 17%; /* #2a2a2a */
-  --bg-card: 0 0% 12%; /* #1e1e1e */
-  --bg-sidebar: 0 0% 8%; /* #141414 */
+  --bg-primary: 220 15% 4%; /* #0a0a0a */
+  --bg-secondary: 220 10% 10%; /* #1a1a1a */
+  --bg-tertiary: 220 10% 17%; /* #2a2a2a */
+  --bg-card: 220 10% 12%; /* #1e1e1e */
+  --bg-sidebar: 220 15% 8%; /* #141414 */
 
   /* Text Shades */
   --text-primary: 0 0% 100%; /* #ffffff */
   --text-secondary: 0 0% 70%; /* #b3b3b3 */
   --text-muted: 0 0% 40%; /* #666666 */
-  --text-accent: 59 130% 50%; /* Blue accent */
+  --text-accent: 199 100% 50%; /* Cyan */
 
   /* Border Shades */
-  --border-primary: 0 0% 20%; /* #333333 */
-  --border-secondary: 0 0% 27%; /* #444444 */
-  --border-accent: 59 130% 50%; /* Blue accent */
+  --border-primary: 220 10% 20%; /* #333333 */
+  --border-secondary: 220 10% 27%; /* #444444 */
+  --border-accent: 199 100% 50%; /* Cyan */
 }
 
 @layer base {

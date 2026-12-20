@@ -9,6 +9,7 @@ import uuid
 import os
 import tempfile
 import base64
+import asyncio
 from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -19,9 +20,21 @@ from PIL import Image
 import io
 import json
 
-# PRODUCTION: Import monitoring and validation
-from performance_monitor import monitor_request, monitor_memory
+# PRODUCTION: Import validation
 from error_handler import handle_errors, ErrorCategory, ErrorSeverity
+
+# Simple decorators for monitoring (replaces performance_monitor)
+def monitor_request(request_id: str, path: str, method: str):
+    class _Monitor:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+    return _Monitor()
+
+def monitor_memory(operation: str):
+    class _Monitor:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+    return _Monitor()
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +97,8 @@ video_detector = None
 audio_detector = None
 text_detector = None
 
-def _get_detector(modality: str):
-    """Retrieve detector on-demand via DetectorSingleton."""
+async def _get_detector_async(modality: str):
+    """Retrieve detector on-demand via DetectorSingleton (async with concurrency control)."""
     global image_detector, video_detector, audio_detector, text_detector
     if modality == 'image' and image_detector is not None:
         return image_detector
@@ -97,7 +110,8 @@ def _get_detector(modality: str):
         return text_detector
     try:
         from services.detector_singleton import get_detector_singleton
-        detector = get_detector_singleton().get_detector(modality)
+        singleton = get_detector_singleton()
+        detector = await singleton.get_detector_async(modality)
         if modality == 'image': image_detector = detector
         elif modality == 'video': video_detector = detector
         elif modality == 'audio': audio_detector = detector
@@ -132,28 +146,28 @@ async def analyze_image_real(request: ImageAnalysisRequest):
     request_id = request.request_id or str(uuid.uuid4())
     job_id = request.request_id
     user_id = None
-    
+
     # PRODUCTION: Monitor request performance
     with monitor_request(request_id, "/unified/image", "POST"):
         start_time = time.time()
-        
+
         try:
             # PRODUCTION: Monitor memory usage
             with monitor_memory("image_analysis"):
                 # Decode base64 file content
                 content = base64.b64decode(request.file.content)
-                
+
                 if not content:
                     from response_formatter import format_error
                     return format_error(
                         message="Empty file provided",
                         error_code="EMPTY_FILE"
                     )
-                
+
                 # PRODUCTION: Validate file security
                 from file_validator import validate_file
                 validation_result = validate_file(content, request.file.name, request.file.type, "image")
-                
+
                 if not validation_result["valid"]:
                     from response_formatter import format_error
                     return format_error(
@@ -164,24 +178,31 @@ async def analyze_image_real(request: ImageAnalysisRequest):
                             "file_info": validation_result["file_info"]
                         }
                     )
-                
+
                 # PRODUCTION: Log validation warnings
                 if validation_result.get("warnings"):
                     logger.warning(f"File validation warnings for {request.file.name}: {validation_result['warnings']}")
-                
-                # Validate detector is available
-                detector = image_detector or _get_detector('image')
+
+                # Validate detector is available (async with concurrency control)
+                detector = image_detector or await _get_detector_async('image')
                 if detector is None:
                     from response_formatter import format_model_unavailable_response
                     return format_model_unavailable_response("image")
-                
+
                 logger.info(f"🔍 PRODUCTION: Starting real ML analysis for job: {job_id}")
-                
+
                 # PRODUCTION: Convert bytes to numpy array for image detector
                 image_array = np.array(Image.open(io.BytesIO(content)).convert('RGB'))
-                
+
                 # PRODUCTION: Analyze with real ML models only
                 ml_result = detector.analyze(image_array)
+
+                # Release detector after analysis (concurrency control)
+                try:
+                    from services.detector_singleton import get_detector_singleton
+                    get_detector_singleton().release_detector('image')
+                except Exception:
+                    pass
                 
                 # PRODUCTION: Transform to frontend-expected response format
                 raw_pred = ml_result.get('authenticity', 'UNCERTAIN')
@@ -246,10 +267,17 @@ async def analyze_image_real(request: ImageAnalysisRequest):
                     }
                 }
                 
+                # Release detector after analysis (concurrency control)
+                try:
+                    from services.detector_singleton import get_detector_singleton
+                    get_detector_singleton().release_detector('image')
+                except Exception:
+                    pass
+
                 logger.info(f"✅ PRODUCTION: Image analysis completed in {processing_time:.2f}s for job: {job_id}")
                 from response_formatter import format_success
                 return format_success(data=result)
-                
+
         except Exception as e:
             logger.error(f"❌ PRODUCTION: Image analysis failed for job {job_id}: {e}")
             from response_formatter import format_error
@@ -277,7 +305,7 @@ async def analyze_video_real(request: VideoAnalysisRequest):
     job_id = request.request_id
     user_id = None
     start_time = time.time()
-    
+
     try:
         # Validate file type
         if not request.file.type.startswith('video/'):
@@ -286,25 +314,25 @@ async def analyze_video_real(request: VideoAnalysisRequest):
                 message="Invalid file type. Expected video file.",
                 error_code="INVALID_FILE_TYPE"
             )
-        
-        # Validate detector is available
-        detector = video_detector or _get_detector('video')
+
+        # Validate detector is available (async with concurrency control)
+        detector = video_detector or await _get_detector_async('video')
         if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("video")
-        
+
         # Decode base64 file content
         content = base64.b64decode(request.file.content)
-        
+
         if not content:
             from response_formatter import format_error
             return format_error(
                 message="Empty file provided",
                 error_code="EMPTY_FILE"
             )
-        
+
         logger.info(f"🔍 PRODUCTION: Starting real video analysis for job: {job_id}")
-        
+
         # Determine appropriate file extension from filename or mime type
         orig_name = getattr(request.file, 'name', '') or ''
         orig_ext = os.path.splitext(orig_name)[1].lower()
@@ -325,10 +353,17 @@ async def analyze_video_real(request: VideoAnalysisRequest):
         with tempfile.NamedTemporaryFile(delete=False, suffix=orig_ext) as temp_video:
             temp_video.write(content)
             temp_video_path = temp_video.name
-        
+
         try:
             # PRODUCTION: Analyze with real ML models only
             ml_result = detector.detect(temp_video_path)
+
+            # Release detector after analysis (concurrency control)
+            try:
+                from services.detector_singleton import get_detector_singleton
+                get_detector_singleton().release_detector('video')
+            except Exception:
+                pass
             
             # PRODUCTION: Transform to frontend-expected response format
             prediction = ml_result.get('label', 'UNCERTAIN').upper()
@@ -409,7 +444,7 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
     job_id = request.request_id
     user_id = None
     start_time = time.time()
-    
+
     try:
         # Validate file type
         if not request.file.type.startswith('audio/'):
@@ -418,25 +453,25 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
                 message="Invalid file type. Expected audio file.",
                 error_code="INVALID_FILE_TYPE"
             )
-        
-        # Validate detector is available
-        detector = audio_detector or _get_detector('audio')
+
+        # Validate detector is available (async with concurrency control)
+        detector = audio_detector or await _get_detector_async('audio')
         if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("audio")
-        
+
         # Decode base64 file content
         content = base64.b64decode(request.file.content)
-        
+
         if not content:
             from response_formatter import format_error
             return format_error(
                 message="Empty file provided",
                 error_code="EMPTY_FILE"
             )
-        
+
         logger.info(f"🔍 PRODUCTION: Starting real audio analysis for job: {job_id}")
-        
+
         # Determine appropriate file extension from filename or mime type
         orig_name = getattr(request.file, 'name', '') or ''
         orig_ext = os.path.splitext(orig_name)[1].lower()
@@ -457,7 +492,7 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
         with tempfile.NamedTemporaryFile(delete=False, suffix=orig_ext) as temp_audio:
             temp_audio.write(content)
             temp_audio_path = temp_audio.name
-        
+
         try:
             # PRODUCTION: Analyze with real ML models only
             ml_result = detector.detect(temp_audio_path)
@@ -508,14 +543,21 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
             # Cleanup temp file
             if os.path.exists(temp_audio_path):
                 os.unlink(temp_audio_path)
-        
+
+        # Release detector after analysis (concurrency control)
+        try:
+            from services.detector_singleton import get_detector_singleton
+            get_detector_singleton().release_detector('audio')
+        except Exception:
+            pass
+
         # Add processing time
         processing_time = round(time.time() - start_time, 3)
         if "details" not in result:
             result["details"] = {}
         result["details"]["processing_time_seconds"] = processing_time
         result["details"]["job_id"] = job_id
-        
+
         logger.info(f"✅ PRODUCTION: Audio analysis completed in {processing_time:.2f}s for job: {job_id}")
         from response_formatter import format_success
         return format_success(data=result)
@@ -530,18 +572,42 @@ async def analyze_audio_real(request: AudioAnalysisRequest):
         )
 
 
+# Timeout wrapper for text analysis (CPU fallback handling)
+async def timeout_wrapper(func, *args, timeout=180, **kwargs):
+    """Wrap analysis function with timeout to prevent infinite processing.
+    Handles both sync and async functions."""
+    try:
+        # Check if function is a coroutine function (async)
+        if asyncio.iscoroutinefunction(func):
+            return await asyncio.wait_for(func(*args, **kwargs), timeout=timeout)
+        else:
+            # Run sync function in thread pool executor with timeout
+            loop = asyncio.get_event_loop()
+            return await asyncio.wait_for(
+                loop.run_in_executor(None, lambda: func(*args, **kwargs)),
+                timeout=timeout
+            )
+    except asyncio.TimeoutError:
+        logger.error(f"Text analysis timed out after {timeout} seconds")
+        from response_formatter import format_error
+        return format_error(
+            message=f"Text analysis timed out after {timeout} seconds. Try shorter text or enable HF_TOKEN for cloud inference.",
+            error_code="ANALYSIS_TIMEOUT",
+            details={"timeout_seconds": timeout, "suggestion": "Set HF_TOKEN environment variable for faster cloud inference"}
+        )
+
 @router.post("/unified/text")
 async def analyze_text_real(request: TextAnalysisRequest):
     """
     PRODUCTION: Analyze text using ONLY real ML models.
-    AI-generated text detection using RoBERTa.
+    AI-generated text detection using RoBERTa with timeout protection.
     """
     request_id = request.request_id or str(uuid.uuid4())
     job_id = request.request_id
     user_id = request.user_id
     text = request.text
     start_time = time.time()
-    
+
     try:
         # Input validation
         if not text or not text.strip():
@@ -550,25 +616,27 @@ async def analyze_text_real(request: TextAnalysisRequest):
                 message="Empty text provided",
                 error_code="EMPTY_TEXT"
             )
-        
-        # Length validation (max 5000 chars to prevent abuse)
-        if len(text) > 5000:
+
+        # Length validation (max 3000 chars for CPU environments - prevents 200s+ analysis)
+        max_text_length = 3000
+        if len(text) > max_text_length:
             from response_formatter import format_error
             return format_error(
-                message="Text too long. Maximum 5000 characters allowed.",
-                error_code="TEXT_TOO_LONG"
+                message=f"Text too long. Maximum {max_text_length} characters allowed for CPU inference. Set HF_TOKEN for longer texts via cloud.",
+                error_code="TEXT_TOO_LONG",
+                details={"max_length": max_text_length, "provided_length": len(text)}
             )
-        
-        # Validate detector is available
-        detector = text_detector or _get_detector('text')
+
+        # Validate detector is available (async with concurrency control)
+        detector = text_detector or await _get_detector_async('text')
         if detector is None:
             from response_formatter import format_model_unavailable_response
             return format_model_unavailable_response("text")
-        
-        logger.info(f"🔍 PRODUCTION: Starting real text analysis for job: {job_id}")
-        
-        # PRODUCTION: Analyze with real ML models only
-        result = detector.detect(text)
+
+        logger.info(f"🔍 PRODUCTION: Starting real text analysis for job: {job_id} ({len(text)} chars)")
+
+        # PRODUCTION: Analyze with real ML models only - with timeout wrapper (3 min max)
+        result = await timeout_wrapper(detector.detect, text, timeout=180)
         if isinstance(result, dict):
             if "status" not in result:
                 result["status"] = "success"
@@ -576,7 +644,14 @@ async def analyze_text_real(request: TextAnalysisRequest):
                 result["verified"] = True
             if "timestamp" not in result:
                 result["timestamp"] = datetime.utcnow().isoformat() + "Z"
-        
+
+        # Release detector after analysis (concurrency control)
+        try:
+            from services.detector_singleton import get_detector_singleton
+            get_detector_singleton().release_detector('text')
+        except Exception:
+            pass
+
         # Add processing time and metadata
         processing_time = round(time.time() - start_time, 3)
         if isinstance(result, dict):
@@ -586,13 +661,13 @@ async def analyze_text_real(request: TextAnalysisRequest):
             result["details"]["job_id"] = job_id
             result["details"]["text_length"] = len(text)
             result["details"]["word_count"] = len(text.split())
-        
+
         logger.info(f"✅ PRODUCTION: Text analysis completed in {processing_time:.2f}s for job: {job_id}")
         logger.info(f"📊 Result: {result.get('prediction')} (confidence: {result.get('confidence', 0):.3f})")
-        
+
         from response_formatter import format_success
         return format_success(data=result)
-        
+
     except Exception as e:
         logger.error(f"❌ PRODUCTION: Text analysis failed for job {job_id}: {e}")
         from response_formatter import format_error

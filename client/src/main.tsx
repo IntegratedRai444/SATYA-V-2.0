@@ -133,9 +133,8 @@ root.render(
                     <RealtimeProvider>
                       <BatchProcessingProvider>
                         <AnalyticsWrapper>
-                          <RouterProvider router={router}>
-                            <Toaster />
-                          </RouterProvider>
+                          <RouterProvider router={router} />
+                          <Toaster />
                         </AnalyticsWrapper>
                       </BatchProcessingProvider>
                     </RealtimeProvider>

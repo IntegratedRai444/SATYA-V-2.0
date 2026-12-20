@@ -32,17 +32,65 @@ except ImportError:
         }
 
 
-@router.get("/health")
-async def health():
-    """Basic health check"""
+@router.get("/")
+async def health(request: Request):
+    """Basic health check - returns healthy if service is running (lazy-loaded models ready on demand)"""
+    app = request.app
+
+    # Check if core services are available
+    ml_ready = hasattr(app.state, "sentinel_agent") and app.state.sentinel_agent is not None
+    detector_singleton_ready = False
+    try:
+        from services.detector_singleton import get_detector_singleton
+        singleton = get_detector_singleton()
+        detector_singleton_ready = singleton is not None
+    except Exception:
+        pass
+
+    # Service is healthy if it can accept requests (models load lazily on first use)
+    overall_status = "healthy" if (ml_ready or detector_singleton_ready) else "degraded"
+
     return {
-        "status": "healthy",
+        "status": overall_status,
         "version": "2.0.0",
-        "ml_models_loaded": True
+        "ml_models_loaded": ml_ready,
+        "lazy_loading": True,
+        "message": "Models load on first request" if overall_status == "degraded" else "Ready"
     }
 
 
-@router.get("/health/detailed")
+@router.get("/ready")
+async def readiness(request: Request):
+    """Readiness probe - checks if service can handle requests (models load on demand)"""
+    app = request.app
+
+    # Check core components
+    checks = {
+        "sentinel_agent": hasattr(app.state, "sentinel_agent") and app.state.sentinel_agent is not None,
+        "detector_singleton": False,
+        "memory_guard": False,
+    }
+
+    try:
+        from services.detector_singleton import get_detector_singleton
+        singleton = get_detector_singleton()
+        checks["detector_singleton"] = singleton is not None
+        checks["memory_guard"] = singleton._memory_guard is not None if singleton else False
+    except Exception as e:
+        logger.warning(f"Detector singleton check failed: {e}")
+
+    # Ready if core infrastructure is up (models lazy-load)
+    ready = checks["sentinel_agent"] and checks["detector_singleton"]
+
+    return {
+        "ready": ready,
+        "status": "ready" if ready else "not_ready",
+        "checks": checks,
+        "message": "Service ready - models load on demand" if ready else "Core components initializing"
+    }
+
+
+@router.get("/detailed")
 async def detailed_health_check(request: Request):
     """Detailed health check with system metrics"""
 
@@ -128,8 +176,12 @@ async def detailed_health_check(request: Request):
     if model_status.get('status') != 'success':
         overall_health = 'unhealthy'
     
+    # Calculate service health ratio
+    healthy_services = sum(1 for s in services.values() if s.get('status') in ['available', 'connected'])
+    total_services = len(services)
+
     logger.info(f"[HEALTH CHECK] ML Service: {ml_service_healthy}, Models: {model_status.get('status')}")
-    
+
     return {
         "status": overall_health,
         "version": "2.0.0",
