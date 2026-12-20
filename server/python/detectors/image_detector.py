@@ -260,30 +260,30 @@ def load_hugging_face_image_model():
 
 
 # Prediction reasoning function
-def _get_prediction_reason(prediction: str, confidence: float, modality: str) -> str:
+def _get_prediction_reason(prediction: str, confidence: float, modality: str = "image") -> str:
     """Generate human-readable reason for prediction"""
-    if prediction == "inconclusive":
-        return f"Medium confidence ({confidence:.2f}) - uncertain authenticity"
-    elif prediction == "fake":
+    if prediction in ("inconclusive", "uncertain"):
+        return f"Moderate confidence ({confidence:.2f}) - uncertain authenticity"
+    elif "fake" in prediction:
         if modality == "image":
-            return f"High confidence ({confidence:.2f}) - potential manipulation detected"
+            return f"Confidence ({confidence:.2f}) - potential manipulation detected"
         elif modality == "text":
-            return f"High confidence ({confidence:.2f}) - AI-generated content detected"
+            return f"Confidence ({confidence:.2f}) - AI-generated content detected"
         elif modality == "audio":
-            return f"Low confidence ({confidence:.2f}) - audio artifacts detected"
+            return f"Confidence ({confidence:.2f}) - audio artifacts detected"
         else:
-            return f"High confidence ({confidence:.2f}) - suspicious content"
-    elif prediction == "real":
+            return f"Confidence ({confidence:.2f}) - suspicious content"
+    elif "real" in prediction:
         if modality == "image":
-            return f"Low confidence ({confidence:.2f}) - appears authentic"
+            return f"Confidence ({confidence:.2f}) - appears authentic"
         elif modality == "text":
-            return f"High confidence ({confidence:.2f}) - human-written content detected"
+            return f"Confidence ({confidence:.2f}) - human-written content detected"
         elif modality == "audio":
-            return f"High confidence ({confidence:.2f}) - clear audio detected"
+            return f"Confidence ({confidence:.2f}) - authentic audio detected"
         else:
-            return f"Low confidence ({confidence:.2f}) - appears authentic"
+            return f"Confidence ({confidence:.2f}) - appears authentic"
     else:
-        return f"Confidence: {confidence:.2f} - unknown prediction"
+        return f"Confidence ({confidence:.2f}) - unknown prediction"
 
 # Import forensic analysis (non-ML analysis)
 try:
@@ -318,145 +318,110 @@ def apply_tta(image: np.ndarray) -> List[np.ndarray]:
     
     return augmentations
 
+# Cached face detector singleton to avoid reloading Haar cascade per call
+_GLOBAL_FACE_DETECTOR = None
+
+def _get_face_detector() -> FaceDetector:
+    global _GLOBAL_FACE_DETECTOR
+    if _GLOBAL_FACE_DETECTOR is None:
+        _GLOBAL_FACE_DETECTOR = FaceDetector()
+    return _GLOBAL_FACE_DETECTOR
+
 # Multi-model ensemble inference
 def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
-    """Enhanced ensemble with TTA and face-centric detection + forensic calibration"""
+    """Deepfake detection using full-frame ViT, adding padded face crops only for wide scenes."""
     start_time = time.time()
 
     try:
-        # 1. Run forensic analysis FIRST (this is our primary detection method)
-        freq_info = ForensicAnalyzer.analyze_frequency_domain(image)
-        prnu_info = ForensicAnalyzer.analyze_prnu(image)
-        texture_info = ForensicAnalyzer.analyze_texture_patterns(image)
+        # 1. Always score the FULL image first (matches ViT training distribution; avoids destructive Haar over-cropping)
+        h_img, w_img = image.shape[:2]
+        img_area = float(max(1, h_img * w_img))
 
-        # Combine forensic scores (0 = fake, 1 = real)
-        # freq_anomaly_score: lower is better (less anomaly = more real)
-        # prnu_consistency: lower is better (more consistent = more real)
-        # anomaly_score: lower is better (less anomaly = more real)
-        # Weights: PRNU is most discriminative, then frequency, texture is least discriminative
-        freq_score = 1 - min(freq_info.get('freq_anomaly_score', 0), 1)
-        prnu_score = 1 - min(prnu_info.get('prnu_consistency', 1) / 1e9, 1)
-        texture_score = 1 - min(texture_info.get('anomaly_score', 0), 1)
-
-        forensic_score = (
-            freq_score * 0.35 +
-            prnu_score * 0.55 +
-            texture_score * 0.10
-        )
-        forensic_score = max(0.0, min(1.0, forensic_score))
-
-        # 2. Initialize face detector
-        face_detector = FaceDetector()
-
-        # Detect faces
+        face_detector = _get_face_detector()
         faces = face_detector.detect_faces(image)
 
-        if not faces:
-            # No faces detected - use full image
-            face_crops = [(image, {'confidence': 1.0})]
-        else:
-            face_crops = faces
+        # Only run additional crop inference when detected face is small (<35% of frame, i.e., wide scene)
+        candidates = [(image, {'confidence': 1.0, 'kind': 'full_frame'})]
+        for face_crop, face_info in faces[:2]:
+            box = face_info.get('box')
+            if box:
+                x1, y1, x2, y2 = box
+                crop_ratio = ((x2 - x1) * (y2 - y1)) / img_area
+                if crop_ratio < 0.35:
+                    # Expand padding generously around small face so ViT retains hair/boundary context
+                    bw, bh = (x2 - x1), (y2 - y1)
+                    px, py = int(bw * 0.45), int(bh * 0.45)
+                    cx1, cy1 = max(0, x1 - px), max(0, y1 - py)
+                    cx2, cy2 = min(w_img, x2 + px), min(h_img, y2 + py)
+                    wide_crop = image[cy1:cy2, cx1:cx2]
+                    if wide_crop.size > 0:
+                        candidates.append((wide_crop, {'confidence': 0.7, 'kind': 'face_crop'}))
 
-        # Collect predictions from detected faces or full image
-        all_predictions = []
-        all_confidences = []
+        # 2. Run real ML inference
+        all_fake_probs = []
+        all_real_probs = []
+        weights_raw = []
+        model_used_name = 'dima806/deepfake_vs_real_image_detection'
 
-        for face_crop, face_info in face_crops[:2]: # Max 2 primary faces for speed
-            model_predictions = []
-
-            # Model 1: Hugging Face Serverless GPU Model (always try - lazy loads if needed)
-            hf_result = hugging_face_inference(face_crop)
+        for target_img, meta in candidates:
+            hf_result = hugging_face_inference(target_img)
             if hf_result.get('source') == 'ml':
-                # Extract probabilities: HF returns [[real_prob, fake_prob]] (batch of 1)
-                probs = hf_result.get('details', {}).get('probabilities', [[0.99, 0.01]])
-                real_prob = probs[0][0] if probs and len(probs) > 0 and len(probs[0]) > 0 else 0.99
-                fake_prob = probs[0][1] if probs and len(probs) > 0 and len(probs[0]) > 1 else 0.01
-                model_predictions.append({
-                    'prediction': hf_result['prediction'],
-                    'confidence': hf_result['confidence'],
-                    'model': 'hugging_face',
-                    'real_prob': real_prob,
-                    'fake_prob': fake_prob
-                })
+                details = hf_result.get('details', {})
+                real_prob = details.get('real_probability')
+                fake_prob = details.get('fake_probability')
+                if real_prob is None or fake_prob is None:
+                    probs = details.get('probabilities', [0.5, 0.5])
+                    if probs and isinstance(probs[0], (list, tuple)):
+                        probs = probs[0]
+                    real_prob = float(probs[0]) if len(probs) > 0 else 0.5
+                    fake_prob = float(probs[1]) if len(probs) > 1 else (1.0 - real_prob)
+                else:
+                    real_prob = float(real_prob)
+                    fake_prob = float(fake_prob)
 
-            # Process results for this face with forensic calibration
-            if model_predictions:
-                for pred in model_predictions:
-                    # Get ML probabilities
-                    real_prob = pred.get('real_prob', 0.99)
-                    fake_prob = pred.get('fake_prob', 0.01)
+                all_real_probs.append(real_prob)
+                all_fake_probs.append(fake_prob)
+                weights_raw.append(float(meta.get('confidence', 1.0)))
+                model_used_name = hf_result.get('model_used', model_used_name)
 
-                    # Calibrate with forensic analysis
-                    calibrated_fake, calibrated_real, calibrated_pred = _calibrate_vit_output(
-                        real_prob, fake_prob, forensic_score
-                    )
+        # 3. Weighted aggregation
+        if all_fake_probs:
+            weights = np.array(weights_raw, dtype=np.float64)
+            weight_sum = np.sum(weights)
+            weights = weights / weight_sum if weight_sum > 0 else np.ones(len(all_fake_probs)) / len(all_fake_probs)
 
-                    numeric_preds = []
-                    confidences = []
+            final_fake_prob = float(np.sum(np.array(all_fake_probs) * weights))
+            final_real_prob = float(np.sum(np.array(all_real_probs) * weights))
+            final_confidence = max(final_fake_prob, final_real_prob)
 
-                    if calibrated_pred == 'likely_real':
-                        numeric_preds.append(0)
-                    elif calibrated_pred == 'likely_fake':
-                        numeric_preds.append(1)
-                    else:
-                        numeric_preds.append(0.5)
-                    confidences.append(max(calibrated_fake, calibrated_real))
-
-                    if confidences:
-                        weights = np.array(confidences) / np.sum(confidences)
-                        face_avg = np.sum(np.array(numeric_preds) * weights)
-                        face_confidence = np.mean(confidences)
-                    else:
-                        face_avg = 0.5
-                        face_confidence = 0.0
-
-                    all_predictions.append(face_avg)
-                    all_confidences.append(face_confidence)
-
-        # Final ensemble across all faces
-        if all_predictions:
-            # Weight by face confidence
-            face_weights = [face_info['confidence'] for _, face_info in face_crops]
-            face_weights = np.array(face_weights) / np.sum(face_weights)
-
-            # Weighted average across faces
-            final_numeric = np.sum(np.array(all_predictions) * face_weights)
-            final_confidence = np.sum(np.array(all_confidences) * face_weights)
-
-            # Convert to prediction with improved thresholds
-            if final_numeric >= 0.6:
+            if final_fake_prob >= 0.55:
                 final_prediction = "likely_fake"
-            elif final_numeric <= 0.4:
+            elif final_real_prob >= 0.55:
                 final_prediction = "likely_real"
             else:
                 final_prediction = "uncertain"
 
-            # Determine reliability
-            reliability = "high" if final_confidence >= 0.7 else "medium" if final_confidence >= 0.4 else "low"
-
+            reliability = "high" if final_confidence >= 0.75 else "medium" if final_confidence >= 0.55 else "low"
             processing_time = time.time() - start_time
 
             return {
                 'prediction': final_prediction,
-                'confidence': final_confidence,
+                'confidence': round(final_confidence, 4),
                 'source': 'ml',
                 'reliability': reliability,
                 'reason': _get_prediction_reason(final_prediction, final_confidence, 'image'),
-                'model_used': f"Forensic-calibrated Ensemble with TTA ({len(face_crops)} faces)",
-                'note': 'AI-based prediction calibrated with forensic analysis, not 100% certain',
+                'model_used': model_used_name,
+                'note': 'Vision Transformer prediction (full-frame primary, padded face crop only for wide scenes)',
                 'details': {
-                    'faces_detected': len(face_crops),
-                    'tta_augmentations': len(apply_tta(image)),
-                    'ensemble_models': ['hugging_face_calibrated'],
-                    'face_confidences': [face_info['confidence'] for _, face_info in face_crops],
-                    'forensic_score': forensic_score,
-                    'prediction_breakdown': {
-                        'numeric_average': final_numeric,
-                        'confidence_average': final_confidence,
-                        'face_count': len(face_crops)
-                    }
+                    'faces_detected': len(faces),
+                    'regions_evaluated': len(all_fake_probs),
+                    'real_probability': round(final_real_prob, 4),
+                    'fake_probability': round(final_fake_prob, 4),
+                    'probabilities': [round(final_real_prob, 4), round(final_fake_prob, 4)],
+                    'ensemble_models': ['dima806_vit'],
+                    'face_confidences': [float(fi.get('confidence', 1.0)) for _, fi in faces[:2]],
                 },
-                'processing_time': processing_time
+                'processing_time': round(processing_time, 3)
             }
 
         # Fallback if no predictions
@@ -464,18 +429,18 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
             'prediction': 'uncertain',
             'confidence': 0.0,
             'source': 'fallback',
-            'reason': 'No faces detected and models failed',
-            'processing_time': time.time() - start_time
+            'reason': 'ML model inference returned no predictions',
+            'processing_time': round(time.time() - start_time, 3)
         }
 
     except Exception as e:
-        logger.error(f"Ensemble TTA inference failed: {e}")
+        logger.error(f"Ensemble inference failed: {e}")
         return {
             'prediction': 'uncertain',
             'confidence': 0.0,
             'error': str(e),
             'source': 'fallback',
-            'processing_time': time.time() - start_time
+            'processing_time': round(time.time() - start_time, 3)
         }
 def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
     """Real inference using Hugging Face deepfake detection model (Cloud GPU API + Local fallback)"""
@@ -488,100 +453,56 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
         else:
             pil_image = Image.fromarray(image).convert('RGB')
             
-        token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
-        
-        # 1. Try direct Hugging Face Serverless GPU API (Fast ~1.2s, 0 RAM overhead)
-        if token:
-            buf = io.BytesIO()
-            pil_image.save(buf, format='JPEG', quality=95)
-            image_bytes = buf.getvalue()
-            
-            api_endpoints = [
-                "https://router.huggingface.co/hf-inference/models/dima806/deepfake_vs_real_image_detection",
-                "https://api-inference.huggingface.co/models/dima806/deepfake_vs_real_image_detection"
-            ]
-            
-            headers = {
-                "Authorization": f"Bearer {token.strip()}",
-                "Content-Type": "image/jpeg"
-            }
-            
-            for api_url in api_endpoints:
-                try:
-                    response = requests.post(api_url, headers=headers, data=image_bytes, timeout=8)
-                    if response.status_code == 200:
-                        data = response.json()
-                        # data format: [{'label': 'Real', 'score': 0.84}, {'label': 'Fake', 'score': 0.16}]
-                        if isinstance(data, list) and len(data) > 0 and 'label' in data[0]:
-                            top_pred = data[0]
-                            label_name = str(top_pred.get('label', '')).lower()
-                            score = float(top_pred.get('score', 0.5))
-                            
-                            real_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'real'), 1.0 - score if 'fake' in label_name else score)
-                            fake_score = next((float(item['score']) for item in data if str(item.get('label', '')).lower() == 'fake'), 1.0 - score if 'real' in label_name else score)
-                            
-                            prediction = "fake" if 'fake' in label_name else "real" if 'real' in label_name else "inconclusive"
-                            if score < 0.55:
-                                prediction = "inconclusive"
-                                
-                            processing_time = round(time.time() - start_time, 3)
-                            safe_prediction = _safe_prediction(prediction, score)
-                            reliability = "high" if score >= 0.7 else "medium" if score >= 0.5 else "low"
-                            
-                            logger.info(f"🖼️ HF CLOUD GPU INFERENCE: {prediction} ({score:.3f}) in {processing_time}s via {api_url}")
-                            
-                            return {
-                                'prediction': safe_prediction,
-                                'confidence': score,
-                                'source': 'ml',
-                                'reliability': reliability,
-                                'reason': _get_prediction_reason(safe_prediction, score, 'image'),
-                                'model_used': 'Hugging Face ViT - dima806/deepfake_vs_real_image_detection (Cloud GPU)',
-                                'note': 'Real Vision Transformer neural network prediction',
-                                'details': {
-                                    'model': 'dima806/deepfake_vs_real_image_detection',
-                                    'device': 'Hugging Face Cloud GPU',
-                                    'probabilities': [real_score, fake_score],
-                                    'real_probability': real_score,
-                                    'fake_probability': fake_score,
-                                    'raw_response': data
-                                },
-                                'processing_time': processing_time
-                            }
-                    elif response.status_code == 503:
-                        logger.warning(f"HF Model loading at {api_url}: {response.text}")
-                    else:
-                        logger.warning(f"HF API {api_url} returned status {response.status_code}: {response.text[:120]}")
-                except Exception as api_err:
-                    logger.warning(f"HF Cloud API attempt failed for {api_url}: {api_err}")
+        token = (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "").strip()
+        if token.lower() in ("test", "none", "null", "dummy", "placeholder"):
+            token = ""
 
-        # 2. Local Model Inference (if model is already loaded in PyTorch or load on demand)
+        # 1. Prefer local PyTorch ViT model when available (fast, offline, deterministic, 0 API errors)
         if HF_IMAGE_MODEL is None or HF_IMAGE_PROCESSOR is None:
             load_hugging_face_image_model()
 
         if HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
             inputs = HF_IMAGE_PROCESSOR(pil_image, return_tensors="pt")
-            device = torch.device("cuda" if (torch.cuda.is_available()) else "cpu")
+            device = next(HF_IMAGE_MODEL.parameters()).device
             inputs = {k: v.to(device) for k, v in inputs.items()}
-            
+
             with torch.no_grad():
                 outputs = HF_IMAGE_MODEL(**inputs)
                 logits = outputs.logits
-                probabilities = F.softmax(logits, dim=-1)
-                confidence, predicted_class = torch.max(probabilities, dim=-1)
-                
-            confidence = float(confidence.item())
-            predicted_class = int(predicted_class.item())
-            id2label = getattr(HF_IMAGE_MODEL.config, 'id2label', {})
-            label = str(id2label.get(predicted_class, 'inconclusive')).lower()
-            prediction = "real" if 'real' in label else "fake" if 'fake' in label else "inconclusive"
+                probabilities = F.softmax(logits, dim=-1)[0]
+
+            probs_list = probabilities.detach().cpu().numpy().tolist()
+            id2label = getattr(HF_IMAGE_MODEL.config, 'id2label', {0: 'Real', 1: 'Fake'})
+
+            real_score = None
+            fake_score = None
+            for idx, p in enumerate(probs_list):
+                lbl = str(id2label.get(idx, id2label.get(str(idx), ''))).lower()
+                if 'real' in lbl or 'bonafide' in lbl or 'authentic' in lbl:
+                    real_score = float(p)
+                elif 'fake' in lbl or 'deepfake' in lbl or 'spoof' in lbl or 'manipulat' in lbl:
+                    fake_score = float(p)
+
+            if real_score is None and fake_score is not None:
+                real_score = float(1.0 - fake_score)
+            elif fake_score is None and real_score is not None:
+                fake_score = float(1.0 - real_score)
+            elif real_score is None and fake_score is None:
+                real_score = float(probs_list[0]) if len(probs_list) > 0 else 0.5
+                fake_score = float(probs_list[1]) if len(probs_list) > 1 else (1.0 - real_score)
+
+            confidence = max(real_score, fake_score)
             if confidence < 0.55:
                 prediction = "inconclusive"
-                
+            elif fake_score >= real_score:
+                prediction = "fake"
+            else:
+                prediction = "real"
+
             processing_time = round(time.time() - start_time, 3)
             safe_prediction = _safe_prediction(prediction, confidence)
-            reliability = "high" if confidence >= 0.7 else "medium"
-            
+            reliability = "high" if confidence >= 0.75 else "medium" if confidence >= 0.55 else "low"
+
             return {
                 'prediction': safe_prediction,
                 'confidence': confidence,
@@ -593,12 +514,71 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
                 'details': {
                     'model': 'dima806/deepfake_vs_real_image_detection',
                     'device': str(device),
-                    'probabilities': probabilities.cpu().numpy().tolist(),
-                    'predicted_class_id': predicted_class,
+                    'probabilities': [round(real_score, 4), round(fake_score, 4)],
+                    'real_probability': round(real_score, 4),
+                    'fake_probability': round(fake_score, 4),
+                    'predicted_class_id': int(np.argmax(probs_list)),
                     'model_labels': id2label
                 },
                 'processing_time': processing_time
             }
+
+        # 2. Fallback: direct Hugging Face Serverless GPU API (only if valid token provided)
+        if token:
+            buf = io.BytesIO()
+            pil_image.save(buf, format='JPEG', quality=95)
+            image_bytes = buf.getvalue()
+
+            api_endpoints = [
+                "https://router.huggingface.co/hf-inference/models/dima806/deepfake_vs_real_image_detection",
+                "https://api-inference.huggingface.co/models/dima806/deepfake_vs_real_image_detection"
+            ]
+
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "image/jpeg"
+            }
+
+            for api_url in api_endpoints:
+                try:
+                    response = requests.post(api_url, headers=headers, data=image_bytes, timeout=8)
+                    if response.status_code == 200:
+                        data = response.json()
+                        if isinstance(data, list) and len(data) > 0 and 'label' in data[0]:
+                            top_pred = data[0]
+                            label_name = str(top_pred.get('label', '')).lower()
+                            score = float(top_pred.get('score', 0.5))
+
+                            real_score = next((float(item['score']) for item in data if 'real' in str(item.get('label', '')).lower()), 1.0 - score if 'fake' in label_name else score)
+                            fake_score = next((float(item['score']) for item in data if 'fake' in str(item.get('label', '')).lower()), 1.0 - score if 'real' in label_name else score)
+
+                            confidence = max(real_score, fake_score)
+                            prediction = "inconclusive" if confidence < 0.55 else ("fake" if fake_score >= real_score else "real")
+
+                            processing_time = round(time.time() - start_time, 3)
+                            safe_prediction = _safe_prediction(prediction, confidence)
+                            reliability = "high" if confidence >= 0.75 else "medium" if confidence >= 0.55 else "low"
+
+                            return {
+                                'prediction': safe_prediction,
+                                'confidence': confidence,
+                                'source': 'ml',
+                                'reliability': reliability,
+                                'reason': _get_prediction_reason(safe_prediction, confidence, 'image'),
+                                'model_used': 'Hugging Face ViT - dima806/deepfake_vs_real_image_detection (Cloud GPU)',
+                                'note': 'Real Vision Transformer neural network prediction',
+                                'details': {
+                                    'model': 'dima806/deepfake_vs_real_image_detection',
+                                    'device': 'Hugging Face Cloud GPU',
+                                    'probabilities': [round(real_score, 4), round(fake_score, 4)],
+                                    'real_probability': round(real_score, 4),
+                                    'fake_probability': round(fake_score, 4),
+                                    'raw_response': data
+                                },
+                                'processing_time': processing_time
+                            }
+                except Exception as api_err:
+                    logger.warning(f"HF Cloud API attempt failed for {api_url}: {api_err}")
             
         return {
             'prediction': 'inconclusive',
@@ -630,36 +610,20 @@ def _safe_prediction(prediction: str, confidence: float) -> str:
 
 def _calibrate_vit_output(real_prob: float, fake_prob: float, forensic_score: float) -> tuple:
     """
-    Calibrate ViT output using forensic analysis.
-    The ViT model is biased toward REAL (outputs ~99% real for everything).
-    We use forensic analysis to calibrate the output.
+    Return consistently ordered (fake_prob, real_prob, label) without letting
+    unvalidated heuristics override a real ML classifier.
     """
-    # The model outputs ~99% real for everything, so we need to use forensic evidence
-    # to determine if it's actually fake
+    total = real_prob + fake_prob
+    if total > 0:
+        real_prob = float(real_prob / total)
+        fake_prob = float(fake_prob / total)
 
-    # forensic_score: 0 = definitely fake, 1 = definitely real (from forensic analysis)
-    # fake_prob: model's fake probability (usually ~0.01)
-    # real_prob: model's real probability (usually ~0.99)
-
-    # If forensic strongly indicates fake (score < 0.3), override ML
-    if forensic_score < 0.25:
-        return 0.9, 0.1, "likely_fake"
-    elif forensic_score < 0.45:
-        return 0.7, 0.3, "likely_fake"
-    elif forensic_score < 0.6:
-        return 0.55, 0.45, "uncertain"
-    elif forensic_score > 0.8:
-        return 0.1, 0.9, "likely_real"
+    if fake_prob >= 0.55:
+        return fake_prob, real_prob, "likely_fake"
+    elif real_prob >= 0.55:
+        return fake_prob, real_prob, "likely_real"
     else:
-        # Uncertain region (0.6-0.8) - blend ML with forensic, favoring forensic
-        blended_fake = 0.2 * fake_prob + 0.8 * (1 - forensic_score)
-        blended_real = 1 - blended_fake
-        if blended_fake > 0.5:
-            return blended_fake, blended_real, "likely_fake"
-        elif blended_real > 0.5:
-            return blended_real, blended_fake, "likely_real"
-        else:
-            return blended_real, blended_fake, "uncertain"
+        return fake_prob, real_prob, "uncertain"
 
 def efficientnet_b7_inference(image: np.ndarray) -> Dict[str, Any]:
     """Real inference using EfficientNet-B7 model"""
@@ -940,8 +904,17 @@ class ForensicAnalyzer:
             prnu_std = float(np.std(noise_residual))
             prnu_skewness = float(np.mean((noise_residual - prnu_mean)**3)) / (prnu_std**3 + 1e-8)
             
-            # PRNU consistency score (lower is more consistent)
-            prnu_consistency = prnu_std / (np.abs(prnu_mean) + 1e-8)
+            # PRNU spatial consistency using block noise std coefficient of variation (bounded & stable)
+            h, w = noise_residual.shape
+            block = 32
+            block_stds = []
+            for y in range(0, h - block + 1, block):
+                for x in range(0, w - block + 1, block):
+                    block_stds.append(float(np.std(noise_residual[y:y+block, x:x+block])))
+            if len(block_stds) >= 4:
+                prnu_consistency = float(np.std(block_stds) / (np.mean(block_stds) + 1e-8))
+            else:
+                prnu_consistency = 0.5
             
             return {
                 'prnu_mean': prnu_mean,
@@ -1775,7 +1748,7 @@ class ImageDetector:
                 'detailed_analysis': {}
             }
             
-            # Use enhanced ensemble with TTA for improved accuracy
+            # Use face-centric ViT inference
             if LOCAL_MODELS_AVAILABLE:
                 try:
                     ensemble_result = ensemble_inference_with_tta(image)
@@ -1783,57 +1756,20 @@ class ImageDetector:
                         result['ml_analysis'] = ensemble_result
                         result['authenticity'] = ensemble_result['prediction'].upper()
                         result['confidence'] = ensemble_result['confidence']
-                        result['key_findings'].append(f"✅ Enhanced ensemble: {ensemble_result['prediction']} ({ensemble_result['confidence']:.2f})")
-                        result['key_findings'].append(f"👥 Faces detected: {ensemble_result['details']['faces_detected']}")
-                        result['key_findings'].append(f"🔄 TTA augmentations: {ensemble_result['details']['tta_augmentations']}")
-                        result['key_findings'].append(f"🎯 Models used: {ensemble_result['details']['ensemble_models']}")
-                        result['key_findings'].append(f"📊 Reliability: {ensemble_result['reliability']}")
-                        logger.info("✅ Using enhanced ensemble with TTA for maximum accuracy")
+                        logger.info(f"✅ ViT inference: {ensemble_result['prediction']} ({ensemble_result['confidence']:.3f})")
                 except Exception as e:
-                    logger.error(f"Enhanced ensemble failed: {e}")
-                    result['key_findings'].append("❌ Enhanced ensemble failed - using basic ensemble")
-                    
-                    # Fallback to basic ensemble
-                    try:
-                        basic_result = ensemble_inference(image)
-                        if basic_result.get('source') == 'ml':
-                            result['ml_analysis'] = basic_result
-                            result['authenticity'] = basic_result['prediction'].upper()
-                            result['confidence'] = basic_result['confidence']
-                            result['key_findings'].append(f"✅ Basic ensemble: {basic_result['prediction']} ({basic_result['confidence']:.2f})")
-                    except Exception as e2:
-                        logger.error(f"Basic ensemble also failed: {e2}")
-                        result['key_findings'].append("❌ All ensemble methods failed")
+                    logger.error(f"Face-centric ViT inference failed: {e}")
             
-            # Fallback to single model if ensemble fails
-            if 'ml_analysis' not in result or result['ml_analysis'].get('source') != 'ml':
-                if not HF_MODEL_LOADED:
-                    load_hugging_face_image_model()
-                if HF_MODEL_LOADED and HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
-                    try:
-                        hf_result = hugging_face_inference(image)
-                        if hf_result.get('source') == 'ml':
-                            result['ml_analysis'] = hf_result
-                            result['authenticity'] = hf_result['prediction'].upper()
-                            result['confidence'] = hf_result['confidence']
-                            result['key_findings'].append(f"✅ Hugging Face model: {hf_result['prediction']} ({hf_result['confidence']:.2f})")
-                    except Exception as e:
-                        logger.error(f"Hugging Face fallback failed: {e}")
-
-                if not EFFICIENTNET_B7_LOADED:
-                    # Try loading EfficientNet-B7
-                    from detectors.image_detector import load_efficientnet_b7
-                    load_efficientnet_b7()
-                if EFFICIENTNET_B7_LOADED and ('ml_analysis' not in result or result['ml_analysis'].get('source') != 'ml'):
-                    try:
-                        enet_result = efficientnet_b7_inference(image)
-                        if enet_result.get('source') == 'ml':
-                            result['ml_analysis'] = enet_result
-                            result['authenticity'] = enet_result['prediction'].upper()
-                            result['confidence'] = enet_result['confidence']
-                            result['key_findings'].append(f"✅ EfficientNet-B7: {enet_result['prediction']} ({enet_result['confidence']:.2f})")
-                    except Exception as e:
-                        logger.error(f"EfficientNet-B7 fallback failed: {e}")
+            # Fallback to direct single-pass HF ViT if face-centric path failed
+            if not result['ml_analysis'] or result['ml_analysis'].get('source') != 'ml':
+                try:
+                    hf_result = hugging_face_inference(image)
+                    if hf_result.get('source') == 'ml':
+                        result['ml_analysis'] = hf_result
+                        result['authenticity'] = hf_result['prediction'].upper()
+                        result['confidence'] = hf_result['confidence']
+                except Exception as e:
+                    logger.error(f"Hugging Face fallback failed: {e}")
             
             # 2. Simple CNN Fallback (if ML models fail) - Respect STRICT_DEEPFAKE_MODE
             strict_mode = os.getenv('STRICT_DEEPFAKE_MODE', 'true').lower() == 'true'
@@ -1880,25 +1816,29 @@ class ImageDetector:
             result['authenticity'] = authenticity
             result['confidence'] = confidence
 
-            # 5. Synthesize clean, human-readable forensic key findings
+            # 5. Synthesize truthful, data-driven forensic key findings
             findings = []
-            faces_found = result.get('ml_analysis', {}).get('details', {}).get('faces_detected', 1)
-            is_fake = (authenticity == 'FAKE')
-            is_real = (authenticity == 'REAL')
+            ml_details = result.get('ml_analysis', {}).get('details', {})
+            faces_found = ml_details.get('faces_detected', 0)
+            model_name = result.get('ml_analysis', {}).get('model_used', 'Vision Classifier')
+            forensic_score = result.get('forensic_analysis', {}).get('overall_forensic_score')
+            ela_score = result.get('forensic_analysis', {}).get('ela_analysis', {}).get('ela_score')
+            prnu_val = result.get('forensic_analysis', {}).get('prnu_analysis', {}).get('prnu_consistency')
 
-            if is_fake:
-                findings.append(f"⚠️ Deepfake Vision Classifier detected synthetic facial artifacts (confidence: {confidence * 100:.1f}%)")
-                findings.append("🔍 Error Level Analysis (ELA) identified compression inconsistencies around facial boundaries")
-                findings.append("📊 Frequency domain (FFT) analysis revealed unnatural high-frequency generative noise")
-                findings.append(f"👥 Analyzed {faces_found} facial region(s) across multi-scale augmentations")
-            elif is_real:
-                findings.append(f"✅ Deepfake Vision Classifier confirmed authentic facial texture (confidence: {confidence * 100:.1f}%)")
-                findings.append("🛡️ Error Level Analysis (ELA) exhibits uniform natural compression gradients")
-                findings.append("📸 Frequency spectrum (PRNU) is consistent with authentic optical camera sensors")
-                findings.append(f"👥 Analyzed {faces_found} facial region(s) with high structural stability")
+            if authenticity == 'FAKE':
+                findings.append(f"⚠️ {model_name} predicted FAKE ({confidence * 100:.1f}% confidence)")
+            elif authenticity == 'REAL':
+                findings.append(f"✅ {model_name} predicted REAL ({confidence * 100:.1f}% confidence)")
             else:
-                findings.append("ℹ️ Analysis returned uncertain authenticity rating under standard threshold")
-                findings.append("🔍 Compression artifacts or low resolution limit neural certainty")
+                findings.append(f"ℹ️ {model_name} returned UNCERTAIN ({confidence * 100:.1f}% confidence)")
+
+            findings.append(f"👥 Faces detected: {faces_found}")
+            if ela_score is not None:
+                findings.append(f"🔍 ELA score: {float(ela_score):.3f}")
+            if prnu_val is not None:
+                findings.append(f"📸 PRNU block-noise CV: {float(prnu_val):.3f}")
+            if forensic_score is not None:
+                findings.append(f"📊 Overall forensic score: {float(forensic_score):.3f}")
 
             result['key_findings'] = findings
 

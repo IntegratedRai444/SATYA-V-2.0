@@ -1,452 +1,233 @@
 #!/usr/bin/env python3
 """
-Test accuracy of all detectors on REAL benchmark datasets
+Unified Benchmark Accuracy Evaluator for SatyaAI Detectors.
+Evaluates Image (Kaggle Test + Whab), Text (TuringBench), Audio (if files exist),
+and Video (if files exist), reporting accuracy, balanced accuracy, F1, and ROC-AUC.
 """
 
-import os
-import sys
+import argparse
 import json
-import numpy as np
-from pathlib import Path
-from tqdm import tqdm
-from collections import defaultdict
+import os
+import random
+import sys
 import warnings
+from collections import defaultdict
+from pathlib import Path
+
+os.environ.setdefault("HF_HOME", os.path.expanduser("~/.cache/huggingface"))
 warnings.filterwarnings("ignore")
 
-# Add parent to path
-sys.path.insert(0, str(Path(__file__).parent))
+import numpy as np
+from PIL import Image
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    precision_recall_fscore_support,
+    roc_auc_score,
+)
+from tqdm import tqdm
 
+sys.path.insert(0, str(Path(__file__).parent))
 from sentinel_agent import SentinelAgent
-from detectors.image_detector import ImageDetector
-from detectors.audio_detector import AudioDetector
-from detectors.text_nlp_detector import TextNLPDetector as TextDetector
-from detectors.video_detector import VideoDetector
 
 DATASETS_DIR = Path(__file__).parent / "datasets"
 
-def load_image_dataset(dataset_dir: Path):
-    """Load image dataset from downloaded files."""
+
+def compute_metrics(y_true, y_pred, y_prob_fake):
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
+    real_acc = float(cm[0, 0] / max(1, cm[0].sum()))
+    fake_acc = float(cm[1, 1] / max(1, cm[1].sum()))
+    prec, rec, f1, _ = precision_recall_fscore_support(y_true, y_pred, average="binary", zero_division=0)
+    auc = float(roc_auc_score(y_true, y_prob_fake)) if len(set(y_true)) > 1 else None
+    return {
+        "total_samples": len(y_true),
+        "total_real": int(cm[0].sum()),
+        "total_fake": int(cm[1].sum()),
+        "real_correct": int(cm[0, 0]),
+        "fake_correct": int(cm[1, 1]),
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "balanced_accuracy": round(0.5 * (real_acc + fake_acc), 4),
+        "real_accuracy": round(real_acc, 4),
+        "fake_accuracy": round(fake_acc, 4),
+        "precision": round(float(prec), 4),
+        "recall": round(float(rec), 4),
+        "f1": round(float(f1), 4),
+        "roc_auc": round(auc, 4) if auc is not None else None,
+        "confusion_matrix": cm.tolist(),
+    }
+
+
+def evaluate_kaggle_images(detector, max_per_class: int = 100, seed: int = 42):
+    test_dir = DATASETS_DIR / "kaggle_deepfake_real" / "Dataset" / "Test"
+    if not test_dir.exists():
+        return {"status": "skipped", "reason": "kaggle_deepfake_real/Dataset/Test not found"}
+
+    rng = random.Random(seed)
+    real_files = sorted((test_dir / "Real").glob("*.jpg"))
+    fake_files = sorted((test_dir / "Fake").glob("*.jpg"))
+    rng.shuffle(real_files)
+    rng.shuffle(fake_files)
+
+    samples = [(p, 0) for p in real_files[:max_per_class]] + [(p, 1) for p in fake_files[:max_per_class]]
+    rng.shuffle(samples)
+
+    y_true, y_pred, y_prob = [], [], []
+    for p, gt in tqdm(samples, desc="Image (Kaggle Test)"):
+        img = np.array(Image.open(p).convert("RGB"))
+        res = detector.analyze(img, detect_faces=False, analyze_forensics=False)
+        auth = str(res.get("authenticity", "")).upper()
+        ml_det = res.get("ml_analysis", {}).get("details", {})
+        fake_p = ml_det.get("fake_probability")
+        if fake_p is None:
+            conf = float(res.get("confidence", 0.5))
+            fake_p = conf if auth == "FAKE" else (1.0 - conf if auth == "REAL" else 0.5)
+        y_true.append(gt)
+        y_prob.append(float(fake_p))
+        y_pred.append(1 if (auth == "FAKE" or (auth not in ("REAL", "FAKE") and fake_p >= 0.5)) else 0)
+
+    metrics = compute_metrics(y_true, y_pred, y_prob)
+    metrics["status"] = "completed"
+    metrics["dataset"] = "kaggle_deepfake_real/Test"
+    return metrics
+
+
+def evaluate_text_turingbench(detector, max_samples: int = 500):
+    tb_dir = DATASETS_DIR / "turingbench"
+    if not tb_dir.exists():
+        return {"status": "skipped", "reason": "turingbench not found"}
+
     samples = []
-    meta_files = list(dataset_dir.glob("sample_*/meta.json"))
-    for meta_file in meta_files:
-        with open(meta_file) as f:
+    for meta_file in sorted(tb_dir.glob("sample_*/meta.json"))[:max_samples]:
+        with open(meta_file, encoding="utf-8", errors="replace") as f:
             meta = json.load(f)
-        # Find the image file
-        sample_dir = meta_file.parent
-        img_files = list(sample_dir.glob("image.*"))
-        if img_files:
-            meta["image_path"] = str(img_files[0])
-            samples.append(meta)
-    return samples
+        text = meta.get("Generation", meta.get("text", ""))
+        lbl = str(meta.get("label", "")).lower()
+        if not text or not lbl:
+            continue
+        gt = 0 if lbl == "human" else 1
+        samples.append((text, gt, lbl))
 
-def load_text_dataset(dataset_dir: Path):
-    """Load text dataset from downloaded files."""
+    if not samples:
+        return {"status": "skipped", "reason": "no valid samples in turingbench"}
+
+    y_true, y_pred, y_prob = [], [], []
+    for text, gt, _ in tqdm(samples, desc="Text (TuringBench)"):
+        res = detector.detect(text)
+        label = str(res.get("label", "")).lower()
+        auth_score = float(res.get("authenticity_score", 0.5))  # higher = more human
+        ai_prob = 1.0 - auth_score
+        pred = 1 if (label == "ai_generated" or (label != "human_written" and ai_prob >= 0.5)) else 0
+        y_true.append(gt)
+        y_pred.append(pred)
+        y_prob.append(ai_prob)
+
+    metrics = compute_metrics(y_true, y_pred, y_prob)
+    metrics["status"] = "completed"
+    metrics["dataset"] = "turingbench"
+    return metrics
+
+
+def evaluate_audio_if_present(detector, max_samples: int = 100):
+    audio_dirs = [DATASETS_DIR / "asvspoof2019", DATASETS_DIR / "spoof_asvspoof2015", DATASETS_DIR / "spoof_asvspoof2017"]
     samples = []
-    meta_files = list(dataset_dir.glob("sample_*/meta.json"))
-    for meta_file in meta_files:
-        with open(meta_file) as f:
-            meta = json.load(f)
-        samples.append(meta)
-    return samples
+    for d in audio_dirs:
+        if not d.exists():
+            continue
+        for mf in sorted(d.glob("sample_*/meta.json")):
+            meta = json.loads(mf.read_text(encoding="utf-8", errors="replace"))
+            af = list(mf.parent.glob("audio.*"))
+            if af:
+                lbl = str(meta.get("label", meta.get("class", ""))).lower()
+                if lbl in ("bonafide", "bona-fide", "0", "real"):
+                    samples.append((str(af[0]), 0))
+                elif lbl in ("spoof", "1", "fake"):
+                    samples.append((str(af[0]), 1))
+    if not samples:
+        return {"status": "skipped", "reason": "no audio files found in datasets/asvspoof*"}
 
-def load_audio_dataset(dataset_dir: Path):
-    """Load audio dataset from downloaded files."""
+    y_true, y_pred, y_prob = [], [], []
+    for path, gt in tqdm(samples[:max_samples], desc="Audio"):
+        res = detector.detect(path)
+        pred_str = str(res.get("prediction", "")).upper()
+        mean_fp = float(res.get("details", {}).get("mean_fake_probability", 0.5))
+        pred = 1 if pred_str == "FAKE" else (0 if pred_str == "REAL" else (1 if mean_fp >= 0.5 else 0))
+        y_true.append(gt)
+        y_pred.append(pred)
+        y_prob.append(mean_fp)
+
+    metrics = compute_metrics(y_true, y_pred, y_prob)
+    metrics["status"] = "completed"
+    return metrics
+
+
+def evaluate_video_if_present(detector, max_samples: int = 50):
+    ff_dir = DATASETS_DIR / "faceforensics"
     samples = []
-    meta_files = list(dataset_dir.glob("sample_*/meta.json"))
-    for meta_file in meta_files:
-        with open(meta_file) as f:
-            meta = json.load(f)
-        sample_dir = meta_file.parent
-        audio_files = list(sample_dir.glob("audio.*"))
-        if audio_files:
-            meta["audio_path"] = str(audio_files[0])
-            samples.append(meta)
-    return samples
+    if ff_dir.exists():
+        for mf in sorted(ff_dir.glob("sample_*/meta.json")):
+            meta = json.loads(mf.read_text(encoding="utf-8", errors="replace"))
+            vf = list(mf.parent.glob("video.*"))
+            if vf:
+                lbl = str(meta.get("label", meta.get("class", ""))).lower()
+                if lbl in ("0", "real"):
+                    samples.append((str(vf[0]), 0))
+                elif lbl in ("1", "fake"):
+                    samples.append((str(vf[0]), 1))
+    if not samples:
+        return {"status": "skipped", "reason": "no video files found in datasets/faceforensics"}
 
-def load_video_dataset(dataset_dir: Path):
-    """Load video dataset from downloaded files."""
-    samples = []
-    meta_files = list(dataset_dir.glob("sample_*/meta.json"))
-    for meta_file in meta_files:
-        with open(meta_file) as f:
-            meta = json.load(f)
-        sample_dir = meta_file.parent
-        video_files = list(sample_dir.glob("video.*"))
-        if video_files:
-            meta["video_path"] = str(video_files[0])
-            samples.append(meta)
-    return samples
+    y_true, y_pred, y_prob = [], [], []
+    for path, gt in tqdm(samples[:max_samples], desc="Video"):
+        res = detector.detect(path)
+        pred_str = str(res.get("prediction", "")).upper()
+        mean_fp = float(res.get("details", {}).get("mean_fake_probability", 0.5))
+        pred = 1 if pred_str == "FAKE" else (0 if pred_str == "REAL" else (1 if mean_fp >= 0.5 else 0))
+        y_true.append(gt)
+        y_pred.append(pred)
+        y_prob.append(mean_fp)
 
-def evaluate_image(samples, detector):
-    """Evaluate image detector on real dataset."""
-    results = {"real_correct": 0, "fake_correct": 0, "total_real": 0, "total_fake": 0, "predictions": []}
+    metrics = compute_metrics(y_true, y_pred, y_prob)
+    metrics["status"] = "completed"
+    return metrics
 
-    for sample in tqdm(samples, desc="Evaluating images"):
-        try:
-            # Load image
-            from PIL import Image
-            img = Image.open(sample["image_path"]).convert("RGB")
-            img_array = np.array(img)
-
-            # Get ground truth
-            # Dataset labels: 0=real, 1=fake
-            gt_label = sample.get("label", sample.get("class", None))
-            if gt_label is None:
-                continue
-
-            gt = "real" if gt_label in [0, "0", "real", "REAL"] else "fake"
-
-            # Run detection
-            result = detector.analyze(img_array)
-            pred = result.get("authenticity", "").upper()
-            conf = result.get("confidence", 0)
-
-            if pred == "REAL":
-                pred_label = "real"
-            elif pred == "FAKE":
-                pred_label = "fake"
-            else:
-                pred_label = "uncertain"
-
-            results["predictions"].append({
-                "ground_truth": gt,
-                "prediction": pred_label,
-                "confidence": conf,
-                "correct": pred_label == gt
-            })
-
-            if gt == "real":
-                results["total_real"] += 1
-                if pred_label == "real":
-                    results["real_correct"] += 1
-            else:
-                results["total_fake"] += 1
-                if pred_label == "fake":
-                    results["fake_correct"] += 1
-
-        except Exception as e:
-            print(f"Error on sample: {e}")
-            continue
-
-    # Calculate metrics
-    total = results["total_real"] + results["total_fake"]
-    if total > 0:
-        results["accuracy"] = (results["real_correct"] + results["fake_correct"]) / total
-        results["real_accuracy"] = results["real_correct"] / results["total_real"] if results["total_real"] > 0 else 0
-        results["fake_accuracy"] = results["fake_correct"] / results["total_fake"] if results["total_fake"] > 0 else 0
-
-    return results
-
-def evaluate_text(samples, detector):
-    """Evaluate text detector on real dataset."""
-    results = {"real_correct": 0, "fake_correct": 0, "total_real": 0, "total_fake": 0, "predictions": []}
-
-    for sample in tqdm(samples, desc="Evaluating text"):
-        try:
-            # Try multiple keys for text content (TuringBench uses 'Generation')
-            text = sample.get("text", sample.get("content", sample.get("human", sample.get("chatgpt", sample.get("Generation", "")))))
-            if not text:
-                continue
-
-            # Get ground truth - TuringBench labels: "human" = real, everything else = AI/fake
-            gt = sample.get("label", sample.get("source", sample.get("class", ""))).lower()
-            if gt == "human":
-                gt = "real"
-            elif gt in ["grover_base", "grover_large", "grover_mega", "pplm_gpt2", "transfo_xl",
-                       "xlnet_base", "xlnet_large", "xlm", "gpt2_small", "gpt2_medium", "gpt2_large",
-                       "gpt2_xl", "gpt2_pytorch", "gpt1", "gpt2", "gpt3", "fair_wmt19", "fair_wmt20"]:
-                gt = "fake"
-            else:
-                print(f"  Unknown label: {gt}, skipping")
-                continue
-
-            # Run detection
-            result = detector.analyze_text(text)
-            # Text detector returns: label (human_written/ai_generated/suspicious), prediction (HUMAN_WRITTEN/AI_GENERATED/SUSPICIOUS), authenticity_score
-            label = result.get("label", "").lower()
-            pred = result.get("prediction", "").upper()
-            authenticity_score = result.get("authenticity_score", 0.5)
-            conf = result.get("confidence", 0)
-
-            # Determine prediction from label field (most reliable)
-            if label == "human_written":
-                pred_label = "real"
-            elif label == "ai_generated":
-                pred_label = "fake"
-            elif label == "suspicious":
-                # Suspicious leans toward AI/fake but with lower confidence
-                pred_label = "fake" if authenticity_score < 0.5 else "uncertain"
-            elif "HUMAN" in pred:
-                pred_label = "real"
-            elif "AI" in pred:
-                pred_label = "fake"
-            elif "SUSPICIOUS" in pred:
-                pred_label = "fake" if authenticity_score < 0.5 else "uncertain"
-            elif authenticity_score > 0.5:
-                pred_label = "real"
-            elif authenticity_score < 0.5:
-                pred_label = "fake"
-            else:
-                pred_label = "uncertain"
-
-            results["predictions"].append({
-                "ground_truth": gt,
-                "prediction": pred_label,
-                "confidence": conf,
-                "correct": pred_label == gt
-            })
-
-            if gt == "real":
-                results["total_real"] += 1
-                if pred_label == "real":
-                    results["real_correct"] += 1
-            else:
-                results["total_fake"] += 1
-                if pred_label == "fake":
-                    results["fake_correct"] += 1
-
-        except Exception as e:
-            print(f"Error on sample: {e}")
-            continue
-
-    # Calculate metrics
-    total = results["total_real"] + results["total_fake"]
-    if total > 0:
-        results["accuracy"] = (results["real_correct"] + results["fake_correct"]) / total
-        results["real_accuracy"] = results["real_correct"] / results["total_real"] if results["total_real"] > 0 else 0
-        results["fake_accuracy"] = results["fake_correct"] / results["total_fake"] if results["total_fake"] > 0 else 0
-
-    return results
-
-def evaluate_audio(samples, detector):
-    """Evaluate audio detector on real dataset."""
-    results = {"real_correct": 0, "fake_correct": 0, "total_real": 0, "total_fake": 0, "predictions": []}
-
-    for sample in tqdm(samples, desc="Evaluating audio"):
-        try:
-            audio_path = sample.get("audio_path")
-            if not audio_path or not os.path.exists(audio_path):
-                continue
-
-            # Load audio
-            import librosa
-            audio, sr = librosa.load(audio_path, sr=16000)
-
-            # Get ground truth
-            gt = sample.get("label", sample.get("class", "")).lower()
-            if gt in ["bonafide", "0", "real"]:
-                gt = "real"
-            elif gt in ["spoof", "1", "fake"]:
-                gt = "fake"
-            else:
-                continue
-
-            # Run detection
-            result = detector.detect(audio, sample_rate=sr)
-            pred = result.get("prediction", "").upper()
-            conf = result.get("confidence", 0)
-
-            if pred == "REAL":
-                pred_label = "real"
-            elif pred == "FAKE":
-                pred_label = "fake"
-            else:
-                pred_label = "uncertain"
-
-            results["predictions"].append({
-                "ground_truth": gt,
-                "prediction": pred_label,
-                "confidence": conf,
-                "correct": pred_label == gt
-            })
-
-            if gt == "real":
-                results["total_real"] += 1
-                if pred_label == "real":
-                    results["real_correct"] += 1
-            else:
-                results["total_fake"] += 1
-                if pred_label == "fake":
-                    results["fake_correct"] += 1
-
-        except Exception as e:
-            print(f"Error on sample: {e}")
-            continue
-
-    # Calculate metrics
-    total = results["total_real"] + results["total_fake"]
-    if total > 0:
-        results["accuracy"] = (results["real_correct"] + results["fake_correct"]) / total
-        results["real_accuracy"] = results["real_correct"] / results["total_real"] if results["total_real"] > 0 else 0
-        results["fake_accuracy"] = results["fake_correct"] / results["total_fake"] if results["total_fake"] > 0 else 0
-
-    return results
-
-def evaluate_video(samples, detector):
-    """Evaluate video detector on real dataset."""
-    results = {"real_correct": 0, "fake_correct": 0, "total_real": 0, "total_fake": 0, "predictions": []}
-
-    for sample in tqdm(samples, desc="Evaluating video"):
-        try:
-            video_path = sample.get("video_path")
-            if not video_path or not os.path.exists(video_path):
-                continue
-
-            # Get ground truth
-            gt = sample.get("label", sample.get("class", "")).lower()
-            if gt in ["0", "real"]:
-                gt = "real"
-            elif gt in ["1", "fake"]:
-                gt = "fake"
-            else:
-                continue
-
-            # Run detection
-            result = detector.detect(video_path)
-            pred = result.get("prediction", "").upper()
-            conf = result.get("confidence", 0)
-
-            if pred == "REAL":
-                pred_label = "real"
-            elif pred == "FAKE":
-                pred_label = "fake"
-            else:
-                pred_label = "uncertain"
-
-            results["predictions"].append({
-                "ground_truth": gt,
-                "prediction": pred_label,
-                "confidence": conf,
-                "correct": pred_label == gt
-            })
-
-            if gt == "real":
-                results["total_real"] += 1
-                if pred_label == "real":
-                    results["real_correct"] += 1
-            else:
-                results["total_fake"] += 1
-                if pred_label == "fake":
-                    results["fake_correct"] += 1
-
-        except Exception as e:
-            print(f"Error on sample: {e}")
-            continue
-
-    # Calculate metrics
-    total = results["total_real"] + results["total_fake"]
-    if total > 0:
-        results["accuracy"] = (results["real_correct"] + results["fake_correct"]) / total
-        results["real_accuracy"] = results["real_correct"] / results["total_real"] if results["total_real"] > 0 else 0
-        results["fake_accuracy"] = results["fake_correct"] / results["total_fake"] if results["total_fake"] > 0 else 0
-
-    return results
-
-def print_results(modality, results):
-    """Print evaluation results."""
-    print(f"\n{'='*60}")
-    print(f"{modality.upper()} DETECTOR ACCURACY")
-    print(f"{'='*60}")
-    print(f"Overall Accuracy: {results.get('accuracy', 0):.2%}")
-    print(f"Real Accuracy:    {results.get('real_accuracy', 0):.2%} ({results.get('real_correct', 0)}/{results.get('total_real', 0)})")
-    print(f"Fake Accuracy:    {results.get('fake_accuracy', 0):.2%} ({results.get('fake_correct', 0)}/{results.get('total_fake', 0)})")
-    print(f"Total Samples:    {results.get('total_real', 0) + results.get('total_fake', 0)}")
-
-    # Confusion matrix
-    preds = results.get("predictions", [])
-    if preds:
-        cm = defaultdict(lambda: defaultdict(int))
-        for p in preds:
-            cm[p["ground_truth"]][p["prediction"]] += 1
-        print(f"\nConfusion Matrix:")
-        print(f"                 Pred Real  Pred Fake  Pred Uncertain")
-        for gt in ["real", "fake"]:
-            row = f"  GT {gt:5s}  "
-            for pred in ["real", "fake", "uncertain"]:
-                row += f"  {cm[gt][pred]:8d}  "
-            print(row)
 
 def main():
-    print("="*70)
-    print("REAL BENCHMARK ACCURACY TESTING")
-    print("="*70)
+    parser = argparse.ArgumentParser(description="Benchmark SatyaAI detectors")
+    parser.add_argument("--image-per-class", type=int, default=100)
+    parser.add_argument("--text-max", type=int, default=500)
+    parser.add_argument("--offline", action="store_true", help="Use cached HF models only")
+    args = parser.parse_args()
 
-    # Initialize SentinelAgent (loads all detectors)
-    print("\nInitializing detectors...")
+    if args.offline:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
     agent = SentinelAgent()
     agent.initialize_detectors()
-    print("✅ All detectors initialized")
 
-    # Get individual detectors
-    image_detector = agent.image_detector
-    text_detector = agent.text_nlp_detector
-    audio_detector = agent.audio_detector
-    video_detector = agent.video_detector
+    results = {
+        "image_kaggle": evaluate_kaggle_images(agent.image_detector, max_per_class=args.image_per_class),
+        "text_turingbench": evaluate_text_turingbench(agent.text_nlp_detector, max_samples=args.text_max),
+        "audio": evaluate_audio_if_present(agent.audio_detector),
+        "video": evaluate_video_if_present(agent.video_detector),
+    }
 
-    all_results = {}
+    print("\n" + "=" * 70)
+    print("BENCHMARK ACCURACY SUMMARY")
+    print("=" * 70)
+    for name, res in results.items():
+        if res.get("status") == "completed":
+            print(
+                f"{name:20s} | Acc: {res['accuracy']:.2%} | BalAcc: {res['balanced_accuracy']:.2%} | "
+                f"Real: {res['real_accuracy']:.2%} | Fake: {res['fake_accuracy']:.2%} | AUC: {res['roc_auc']}"
+            )
+        else:
+            print(f"{name:20s} | SKIPPED ({res.get('reason')})")
 
-    # Test Image
-    print("\n" + "="*70)
-    print("TESTING IMAGE DETECTOR")
-    print("="*70)
-
-    for ds_name in ["whab_deepfake"]:
-        ds_dir = DATASETS_DIR / ds_name
-        if ds_dir.exists():
-            print(f"\nLoading {ds_name}...")
-            samples = load_image_dataset(ds_dir)
-            print(f"Loaded {len(samples)} samples")
-
-            if samples:
-                results = evaluate_image(samples[:100], image_detector)  # Limit for speed
-                print_results("Image", results)
-                all_results[f"image_{ds_name}"] = results
-
-    # Test Text
-    print("\n" + "="*70)
-    print("TESTING TEXT DETECTOR")
-    print("="*70)
-
-    for ds_name in ["turingbench"]:
-        ds_dir = DATASETS_DIR / ds_name
-        if ds_dir.exists():
-            print(f"\nLoading {ds_name}...")
-            samples = load_text_dataset(ds_dir)
-            print(f"Loaded {len(samples)} samples")
-
-            if samples:
-                results = evaluate_text(samples[:100], text_detector)
-                print_results("Text", results)
-                all_results[f"text_{ds_name}"] = results
-
-    # Test Audio (if available)
-    print("\n" + "="*70)
-    print("TESTING AUDIO DETECTOR")
-    print("="*70)
-    # Skip audio for now due to torchcodec issues on Windows
-
-    # Test Video (if available)
-    print("\n" + "="*70)
-    print("TESTING VIDEO DETECTOR")
-    print("="*70)
-    # Skip video for now
-
-    # Summary
-    print("\n" + "="*70)
-    print("FINAL ACCURACY SUMMARY")
-    print("="*70)
-
-    for modality, results in all_results.items():
-        acc = results.get('accuracy', 0)
-        real_acc = results.get('real_accuracy', 0)
-        fake_acc = results.get('fake_accuracy', 0)
-        print(f"{modality:30s} | Acc: {acc:.2%} | Real: {real_acc:.2%} | Fake: {fake_acc:.2%}")
-
-    # Save results
     output_file = DATASETS_DIR / "accuracy_results.json"
-    with open(output_file, "w") as f:
-        json.dump(all_results, f, indent=2)
-    print(f"\nResults saved to: {output_file}")
+    output_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"\nSaved benchmark results to: {output_file}")
+
 
 if __name__ == "__main__":
     main()

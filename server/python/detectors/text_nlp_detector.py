@@ -126,28 +126,24 @@ class TextNLPDetector:
             "models": {
                 "ai_text_detector": {
                     "enabled": True,
-                    "model_name": "roberta-base-openai-detector",
-                    "fallback_model": "distilbert-base-uncased-finetuned-sst-2-english",
+                    "model_name": "fakespot-ai/roberta-base-ai-text-detection-v1",
+                    "fallback_model": "roberta-base-openai-detector",
                 },
                 "sentiment": {
-                    "enabled": True,
+                    "enabled": False,  # Disabled to save ~500MB RAM (unused in AI detection scoring)
                     "model_name": "cardiffnlp/twitter-roberta-base-sentiment-latest",
                 },
                 "ner": {
-                    "enabled": True,  # RE-ENABLED: NER pipeline
-                    "model_name": "dslim/bert-base-NER",  # LIGHTER model
-                },
-                "classification": {
-                    "enabled": True,
-                    "model_name": "microsoft/DialoGPT-medium",
+                    "enabled": False,  # Disabled to save ~450MB RAM (unused in AI detection scoring)
+                    "model_name": "dslim/bert-base-NER",
                 },
             },
             "analysis": {
                 "enable_linguistic": True,
-                "enable_sentiment": True,
+                "enable_sentiment": False,
                 "enable_coherence": True,
-                "enable_entities": True,
-                "enable_fact_check": False,  # Disabled for performance
+                "enable_entities": False,
+                "enable_fact_check": False,
             },
             "thresholds": {
                 "human_written": 0.65,
@@ -178,18 +174,27 @@ class TextNLPDetector:
         try:
             logger.info("📦 Loading explicit NLP models...")
 
-            # 1. AI-generated text detector - core model
-            model_name = self.config.get("models", {}).get("ai_text_detector", {}).get("model_name", "roberta-base-openai-detector")
-            try:
-                self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-                self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
-                self.model.eval()
-                self.models_loaded = True
-                _GLOBAL_AI_TOKENIZER = self.tokenizer
-                _GLOBAL_AI_MODEL = self.model
-                logger.info(f"✅ AI text detector loaded: {model_name}")
-            except Exception as e:
-                logger.error(f"❌ Failed to load AI text detector '{model_name}': {e}")
+            # 1. AI-generated text detector - core model (with fallback)
+            ai_cfg = self.config.get("models", {}).get("ai_text_detector", {})
+            model_candidates = [
+                ai_cfg.get("model_name", "fakespot-ai/roberta-base-ai-text-detection-v1"),
+                ai_cfg.get("fallback_model", "roberta-base-openai-detector"),
+            ]
+            loaded_ok = False
+            for candidate_name in dict.fromkeys(m for m in model_candidates if m):
+                try:
+                    self.tokenizer = AutoTokenizer.from_pretrained(candidate_name)
+                    self.model = AutoModelForSequenceClassification.from_pretrained(candidate_name)
+                    self.model.eval()
+                    self.models_loaded = True
+                    _GLOBAL_AI_TOKENIZER = self.tokenizer
+                    _GLOBAL_AI_MODEL = self.model
+                    logger.info(f"✅ AI text detector loaded: {candidate_name}")
+                    loaded_ok = True
+                    break
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to load AI text detector '{candidate_name}': {e}")
+            if not loaded_ok:
                 self.models_loaded = False
                 return False
 
@@ -441,8 +446,16 @@ class TextNLPDetector:
             chunks = self._extract_text_chunks(text, chunk_size_words=160, overlap_words=40)
             chunk_results = []
             
-            id2label = getattr(self.model.config, 'id2label', {0: 'Fake', 1: 'Real'})
-            is_zero_fake = 'fake' in str(id2label.get(0, '')).lower()
+            id2label = getattr(self.model.config, 'id2label', {0: 'Human', 1: 'AI'})
+            ai_idx = None
+            for k, v in id2label.items():
+                lbl = str(v).lower()
+                if any(t in lbl for t in ('fake', 'ai', 'chatgpt', 'machine', 'generated', 'bot', 'synthetic')):
+                    ai_idx = int(k)
+                    break
+            if ai_idx is None:
+                ai_idx = 1 if len(id2label) > 1 else 0
+            human_idx = 0 if ai_idx != 0 else (1 if len(id2label) > 1 else 0)
 
             for chunk in chunks:
                 inputs = self.tokenizer(
@@ -454,13 +467,8 @@ class TextNLPDetector:
                     outputs = self.model(**inputs)
                     logits = outputs.logits
                     probabilities = torch.softmax(logits, dim=1)
-
-                    if is_zero_fake:
-                        ai_p = probabilities[0][0].item()
-                        human_p = probabilities[0][1].item()
-                    else:
-                        human_p = probabilities[0][0].item()
-                        ai_p = probabilities[0][1].item()
+                    ai_p = probabilities[0][ai_idx].item()
+                    human_p = probabilities[0][human_idx].item()
                         
                 chunk_results.append({
                     "ai_prob": float(ai_p),
@@ -494,24 +502,21 @@ class TextNLPDetector:
             style_result = self._analyze_writing_style(text)
             style_score = style_result.get('score', 0.5)
 
-            # Use model AI probability (mean from chunks) but heavily weight linguistic features
-            # The model is known to be biased, so we trust linguistic analysis more
+            # Trust the fine-tuned transformer model as the primary signal (85%),
+            # with linguistic heuristics as a light secondary regularizer (15%).
             model_ai_prob = mean_ai_prob
             linguistic_human_score = (linguistic_score + coherence_score + style_score) / 3.0
 
-            # Blended: 10% model, 90% linguistic analysis (model is extremely biased)
             effective_ai_prob = float(np.clip(
-                (0.10 * model_ai_prob) + (0.90 * (1.0 - linguistic_human_score)),
+                (0.85 * model_ai_prob) + (0.15 * (1.0 - linguistic_human_score)),
                 0.0, 1.0
             ))
+            # Mild bump for explicit AI boilerplate phrases
+            if ai_marker_penalty >= 0.5:
+                effective_ai_prob = float(np.clip(effective_ai_prob + 0.15, 0.0, 1.0))
             effective_human_prob = float(1.0 - effective_ai_prob)
 
-            # Check for AI boilerplate markers (high confidence signal)
-            if ai_marker_penalty > 0.5:
-                effective_ai_prob = float(np.clip(effective_ai_prob + 0.3, 0.0, 1.0))
-                effective_human_prob = float(1.0 - effective_ai_prob)
-
-            # Decision thresholds - more balanced
+            # Balanced decision thresholds
             if effective_ai_prob >= 0.55:
                 prediction = "FAKE"
             elif effective_human_prob >= 0.55:
@@ -529,6 +534,8 @@ class TextNLPDetector:
             return {
                 "human_probability": float(effective_human_prob),
                 "ai_probability": float(effective_ai_prob),
+                "model_ai_probability": float(model_ai_prob),
+                "model_human_probability": float(mean_human_prob),
                 "mean_ai_probability": float(mean_ai_prob),
                 "peak_ai_probability": float(peak_ai_prob),
                 "chunks_evaluated": len(chunks),
@@ -1190,35 +1197,34 @@ class TextNLPDetector:
 
     def _combine_all_nlp_scores(self, details: Dict) -> Tuple[float, float, str]:
         """Combine all NLP analysis scores with blended approach (model + linguistic)"""
-        # If transformer AI detector model evaluated the text, use blended approach
+        # If transformer AI detector model evaluated the text, trust it as primary signal
         if "ai_text_detection" in details and "score" in details["ai_text_detection"]:
             ai_details = details["ai_text_detection"]
-            human_prob = float(ai_details.get("human_probability", ai_details.get("score", 0.5)))
-            ai_prob = float(ai_details.get("ai_probability", 1.0 - human_prob))
+            # Use raw transformer probability so heuristics aren't double-counted
+            model_ai_prob = ai_details.get("model_ai_probability")
+            if model_ai_prob is None:
+                human_prob = float(ai_details.get("human_probability", ai_details.get("score", 0.5)))
+                model_ai_prob = float(ai_details.get("ai_probability", 1.0 - human_prob))
+            else:
+                model_ai_prob = float(model_ai_prob)
 
-            # NEW: Use the comprehensive linguistic_analysis as primary signal
-            # It already includes: burstiness, perplexity, uniformity, lowfreq_words,
-            # ai_boilerplate, formal_tone, subjectivity, nominalization, contractions, vocabulary_richness
             linguistic_human_score = 0.5
             if "linguistic_analysis" in details:
-                linguistic_human_score = details["linguistic_analysis"].get("score", 0.5)
+                linguistic_human_score = float(details["linguistic_analysis"].get("score", 0.5))
 
-            # Blended: 2% model, 98% linguistic (model is extremely biased)
+            # 85% transformer model, 15% linguistic features
             effective_ai_prob = float(np.clip(
-                (0.02 * ai_prob) + (0.98 * (1.0 - linguistic_human_score)),
+                (0.85 * model_ai_prob) + (0.15 * (1.0 - linguistic_human_score)),
                 0.0, 1.0
             ))
+
+            # Mild bump for explicit AI boilerplate phrases
+            boilerplate_penalty = ai_details.get("boilerplate_analysis", {}).get("ai_signature_score", 0.0)
+            if boilerplate_penalty >= 0.5:
+                effective_ai_prob = float(np.clip(effective_ai_prob + 0.15, 0.0, 1.0))
             effective_human_prob = float(1.0 - effective_ai_prob)
 
-            # Check boilerplate
-            boilerplate_penalty = ai_details.get("boilerplate_analysis", {}).get("ai_signature_score", 0.0)
-            if boilerplate_penalty > 0.5:
-                effective_ai_prob = float(np.clip(effective_ai_prob + 0.3, 0.0, 1.0))
-                effective_human_prob = float(1.0 - effective_ai_prob)
-
-            # Confidence based on agreement between model and linguistic
-            model_linguistic_agreement = 1.0 - abs(ai_prob - (1.0 - linguistic_human_score))
-            confidence = float(np.clip(max(effective_ai_prob, effective_human_prob) * (0.5 + 0.5 * model_linguistic_agreement), 0.4, 0.95))
+            confidence = float(np.clip(max(effective_ai_prob, effective_human_prob), 0.5, 0.99))
 
             if effective_ai_prob >= 0.55:
                 label = "ai_generated"

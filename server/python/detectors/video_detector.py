@@ -108,6 +108,14 @@ class VideoDetector:
         
         self.initialized = True
         self.loaded = self.image_detector is not None and self.image_detector.loaded
+        self._face_cascade = None
+        if hasattr(cv2, 'CascadeClassifier') and hasattr(cv2, 'data') and hasattr(cv2.data, 'haarcascades'):
+            try:
+                cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+                if not cascade.empty():
+                    self._face_cascade = cascade
+            except Exception:
+                self._face_cascade = None
         
         if self.loaded:
             logger.info("✅ Video Detector initialized with REAL TEMPORAL ML MODELS")
@@ -201,41 +209,39 @@ class VideoDetector:
                 cap.release()
 
     def _extract_face_crop(self, frame: np.ndarray) -> Optional[np.ndarray]:
-        """Detect and extract primary face region for high-resolution inspection"""
+        """Detect and extract primary face region using cached Haar cascade"""
         try:
-            if hasattr(cv2, 'CascadeClassifier') and hasattr(cv2, 'data') and hasattr(cv2.data, 'haarcascades'):
-                cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-                if not cascade.empty():
-                    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-                    faces = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(40, 40))
-                    if len(faces) > 0:
-                        # Choose largest face
-                        x, y, w, h = max(faces, key=lambda b: b[2] * b[3])
-                        pad_x, pad_y = int(w * 0.15), int(h * 0.15)
-                        y1 = max(0, y - pad_y)
-                        y2 = min(frame.shape[0], y + h + pad_y)
-                        x1 = max(0, x - pad_x)
-                        x2 = min(frame.shape[1], x + w + pad_x)
-                        return frame[y1:y2, x1:x2]
+            if self._face_cascade is not None:
+                gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(40, 40))
+                if len(faces) > 0:
+                    x, y, w, h = max(faces, key=lambda b: b[2] * b[3])
+                    pad_x, pad_y = int(w * 0.15), int(h * 0.15)
+                    y1 = max(0, y - pad_y)
+                    y2 = min(frame.shape[0], y + h + pad_y)
+                    x1 = max(0, x - pad_x)
+                    x2 = min(frame.shape[1], x + w + pad_x)
+                    return frame[y1:y2, x1:x2]
         except Exception:
             pass
         return None
 
     def _analyze_frame(self, frame: np.ndarray, timestamp: float) -> Dict[str, Any]:
-        """Analyze frame and facial crop using the image detector"""
+        """Analyze frame using the image detector (avoids destructive double face-cropping)."""
         try:
-            # Check for face crop first to analyze manipulated facial blending
-            face_crop = self._extract_face_crop(frame)
-            target_image = face_crop if face_crop is not None and face_crop.size > 0 else frame
-            has_face = face_crop is not None
-            
-            result = self.image_detector.analyze(target_image)
+            # ImageDetector handles full-frame scoring + padded crops for small faces automatically
+            has_face = self._extract_face_crop(frame) is not None
+            result = self.image_detector.analyze(frame, detect_faces=False, analyze_forensics=False)
             
             auth = str(result.get('authenticity', '')).upper()
             ml_analysis = result.get("ml_analysis", {})
+            ml_details = ml_analysis.get("details", {})
             pred_raw = str(ml_analysis.get('prediction', auth)).lower()
-            
-            if 'fake' in pred_raw or auth == 'FAKE':
+
+            if 'fake_probability' in ml_details:
+                fake_prob = float(ml_details['fake_probability'])
+                prediction = 'fake' if fake_prob >= 0.55 else ('real' if fake_prob <= 0.45 else 'uncertain')
+            elif 'fake' in pred_raw or auth == 'FAKE':
                 prediction = 'fake'
                 fake_prob = float(result.get('confidence', ml_analysis.get('confidence', 0.85)))
             elif 'real' in pred_raw or auth == 'REAL':
@@ -282,10 +288,20 @@ class VideoDetector:
                 'error': 'No frames analyzed'
             }
         
-        fake_probs = [r['fake_probability'] for r in frame_results]
+        # Exclude errored/fallback frames so failures don't bias the mean to 0.5
+        valid_frames = [r for r in frame_results if r.get('source') != 'fallback']
+        if not valid_frames:
+            return {
+                'prediction': 'UNCERTAIN',
+                'confidence': 0.0,
+                'source': 'fallback',
+                'error': 'All frames failed ML inference'
+            }
+
+        fake_probs = [r['fake_probability'] for r in valid_frames]
         mean_fake_prob = float(np.mean(fake_probs))
         peak_fake_prob = float(np.max(fake_probs))
-        flagged_frames = [r for r in frame_results if r['prediction'] == 'fake']
+        flagged_frames = [r for r in valid_frames if r['prediction'] == 'fake']
         flagged_count = len(flagged_frames)
 
         # Average temporal motion jitter from optical flow
@@ -294,19 +310,18 @@ class VideoDetector:
         else:
             mean_jitter = 0.0
 
-        # Blended authenticity calculation:
-        # If at least 25% of sampled frames are fake OR peak fake probability is severe (>0.85), flag video
-        is_spliced = (peak_fake_prob >= 0.80 and flagged_count >= 2) or (flagged_count / len(frame_results) >= 0.25)
+        # Balanced spliced-deepfake criteria
+        is_spliced = (peak_fake_prob >= 0.85 and flagged_count >= 2) or (flagged_count / len(valid_frames) >= 0.30)
         
-        if is_spliced or mean_fake_prob >= 0.50:
+        if is_spliced or mean_fake_prob >= 0.55:
             final_pred = "FAKE"
-            final_confidence = float(np.clip(max(peak_fake_prob, mean_fake_prob + (mean_jitter * 0.1)), 0.65, 0.98))
-        elif mean_fake_prob <= 0.30 and peak_fake_prob < 0.55:
+            final_confidence = float(np.clip(max(mean_fake_prob, peak_fake_prob if is_spliced else mean_fake_prob), 0.55, 0.99))
+        elif mean_fake_prob <= 0.45:
             final_pred = "REAL"
-            final_confidence = float(np.clip((1.0 - mean_fake_prob) - (mean_jitter * 0.05), 0.60, 0.96))
+            final_confidence = float(np.clip(1.0 - mean_fake_prob, 0.55, 0.99))
         else:
             final_pred = "UNCERTAIN"
-            final_confidence = 0.55
+            final_confidence = max(mean_fake_prob, 1.0 - mean_fake_prob)
 
         # Key findings summary
         key_findings = []

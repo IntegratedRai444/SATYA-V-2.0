@@ -176,7 +176,7 @@ const Dashboard: React.FC = () => {
     if (liveAccuracy.hasData && liveAccuracy.accuracy > 0) {
       return `${liveAccuracy.accuracy}%`;
     }
-    return "93.4%";
+    return "—";
   }, [liveAccuracy.hasData, liveAccuracy.accuracy]);
 
   // Real detection activity data calculated from scan history
@@ -951,12 +951,12 @@ const Dashboard: React.FC = () => {
                 <CheckCircle className="w-6 h-6 text-green-400" />
               </div>
               <div className="flex-1">
-                <p className="text-[12px] text-gray-400 font-medium">Model Benchmark / Accuracy</p>
+                <p className="text-[12px] text-gray-400 font-medium">Avg Scan Confidence</p>
               </div>
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-[48px] font-bold text-white leading-none">{displayAccuracy}</span>
-              <span className="text-[13px] text-green-400 font-semibold">{liveAccuracy.hasData ? 'Live Avg' : 'Calibrated'}</span>
+              <span className="text-[13px] text-green-400 font-semibold">{liveAccuracy.hasData ? 'Live Avg' : 'No Scans Yet'}</span>
             </div>
           </Card>
         </div>

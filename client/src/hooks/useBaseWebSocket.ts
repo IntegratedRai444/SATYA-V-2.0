@@ -113,8 +113,11 @@ export function useBaseWebSocket(options: BaseWebSocketOptions = {}) {
         }
     }, [onMessage]);
 
-    // Handle WebSocket connection
+    // Handle WebSocket connection (disabled unless VITE_ENABLE_WEBSOCKET=true)
     const connect = useCallback(async () => {
+        if (import.meta.env.VITE_ENABLE_WEBSOCKET !== 'true') {
+            return;
+        }
         if (connectionAttemptedRef.current || !isMountedRef.current) return;
         connectionAttemptedRef.current = true;
 

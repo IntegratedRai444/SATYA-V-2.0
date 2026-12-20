@@ -93,7 +93,7 @@ class RandomGaussianBlur:
 
 
 class DeepfakeDataset(Dataset):
-    """PyTorch Dataset for Kaggle Deepfake-and-Real-Images (0 = Real, 1 = Fake)."""
+    """PyTorch Dataset for Kaggle Deepfake-and-Real-Images + optional extra Real/Fake folders (0 = Real, 1 = Fake)."""
 
     def __init__(
         self,
@@ -102,19 +102,23 @@ class DeepfakeDataset(Dataset):
         transform=None,
         max_samples_per_class: Optional[int] = None,
         seed: int = 42,
+        extra_real_dirs: Optional[List[str]] = None,
+        extra_fake_dirs: Optional[List[str]] = None,
     ):
         self.root_dir = Path(root_dir)
         self.split = split
         self.transform = transform
         self.max_samples_per_class = max_samples_per_class
         self.seed = seed
+        self.extra_real_dirs = extra_real_dirs or []
+        self.extra_fake_dirs = extra_fake_dirs or []
         self.samples: List[Tuple[str, int]] = []
         self._load_samples()
 
     def _list_images(self, folder: Path) -> List[Path]:
         if not folder.exists():
             return []
-        files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXTS]
+        files = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in IMG_EXTS]
         files.sort()
         return files
 
@@ -122,6 +126,12 @@ class DeepfakeDataset(Dataset):
         split_dir = self.root_dir / self.split
         real_files = self._list_images(split_dir / "Real")
         fake_files = self._list_images(split_dir / "Fake")
+
+        if self.split == "Train":
+            for d in self.extra_real_dirs:
+                real_files.extend(self._list_images(Path(d)))
+            for d in self.extra_fake_dirs:
+                fake_files.extend(self._list_images(Path(d)))
 
         rng = random.Random(f"{self.seed}_{self.split}")
         rng.shuffle(real_files)
@@ -254,6 +264,8 @@ def evaluate(model, dataloader, criterion, device, desc="[Val]"):
 def main():
     parser = argparse.ArgumentParser(description="Train Deepfake Detection Model")
     parser.add_argument("--data-dir", type=str, default="datasets/kaggle_deepfake_real/Dataset")
+    parser.add_argument("--extra-real-dirs", nargs="*", default=[], help="Extra folders of Real images (added to Train)")
+    parser.add_argument("--extra-fake-dirs", nargs="*", default=[], help="Extra folders of Fake images (added to Train)")
     parser.add_argument(
         "--model",
         type=str,
@@ -295,4 +307,118 @@ def main():
     ])
     val_transform = transforms.Compose([
         transforms.Resize((args.img_size, args.img_size)),
-      
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+
+    data_root = Path(args.data_dir)
+    train_ds = DeepfakeDataset(
+        data_root,
+        "Train",
+        transform=train_transform,
+        max_samples_per_class=args.max_samples,
+        seed=args.seed,
+        extra_real_dirs=args.extra_real_dirs,
+        extra_fake_dirs=args.extra_fake_dirs,
+    )
+    val_cap = max(200, args.max_samples // 4) if args.max_samples else None
+    val_ds = DeepfakeDataset(data_root, "Validation", transform=val_transform, max_samples_per_class=val_cap, seed=args.seed)
+    test_ds = DeepfakeDataset(data_root, "Test", transform=val_transform, max_samples_per_class=val_cap, seed=args.seed)
+
+    pin = device.type == "cuda"
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, pin_memory=pin)
+    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin)
+
+    model = get_model(args.model, num_classes=2, pretrained=True, dropout=args.dropout).to(device)
+    criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
+    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs))
+    scaler = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    best_path = output_dir / f"best_{args.model}.pth"
+
+    history = {"args": vars(args), "train_loss": [], "train_acc": [], "val_loss": [], "val_acc": [], "val_auc": []}
+    best_val_auc = -1.0
+    best_val_acc = 0.0
+    epochs_no_improve = 0
+
+    for epoch in range(args.epochs):
+        if epoch < args.freeze_epochs:
+            set_backbone_trainable(model, args.model, False)
+        elif epoch == args.freeze_epochs:
+            set_backbone_trainable(model, args.model, True)
+            print("Unfroze full backbone for end-to-end fine-tuning.")
+
+        train_loss, train_acc = train_one_epoch(model, train_loader, criterion, optimizer, device, epoch, args.epochs, scaler=scaler)
+        val_loss, val_acc, val_auc, _, _, _ = evaluate(model, val_loader, criterion, device, desc="[Val]")
+        scheduler.step()
+
+        history["train_loss"].append(train_loss)
+        history["train_acc"].append(train_acc)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        history["val_auc"].append(val_auc)
+
+        print(f"Epoch {epoch+1}/{args.epochs} | Train loss {train_loss:.4f} acc {train_acc:.2f}% | Val loss {val_loss:.4f} acc {val_acc:.2f}% auc {val_auc:.4f}")
+
+        if val_auc > best_val_auc:
+            best_val_auc = val_auc
+            best_val_acc = val_acc
+            epochs_no_improve = 0
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "model_name": args.model,
+                    "img_size": args.img_size,
+                    "model_state_dict": model.state_dict(),
+                    "val_acc": val_acc,
+                    "val_auc": val_auc,
+                    "args": vars(args),
+                },
+                best_path,
+            )
+            print(f"  Saved best checkpoint -> {best_path} (Val AUC: {val_auc:.4f}, Val Acc: {val_acc:.2f}%)")
+        else:
+            epochs_no_improve += 1
+            if epochs_no_improve >= args.patience:
+                print(f"Early stopping after {args.patience} epochs without val AUC improvement.")
+                break
+
+    # Reload BEST checkpoint for honest test evaluation
+    if best_path.exists():
+        ckpt = torch.load(best_path, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model_state_dict"])
+
+    test_loss, test_acc, test_auc, preds, labels, _ = evaluate(model, test_loader, criterion, device, desc="[Test]")
+    prec, rec, f1, _ = precision_recall_fscore_support(labels, preds, average="binary", zero_division=0)
+    cm = confusion_matrix(labels, preds, labels=[0, 1])
+    real_acc = float(cm[0, 0] / max(1, cm[0].sum()))
+    fake_acc = float(cm[1, 1] / max(1, cm[1].sum()))
+
+    history["test_metrics"] = {
+        "loss": round(test_loss, 4),
+        "accuracy": round(test_acc / 100.0, 4),
+        "real_accuracy": round(real_acc, 4),
+        "fake_accuracy": round(fake_acc, 4),
+        "precision": round(float(prec), 4),
+        "recall": round(float(rec), 4),
+        "f1": round(float(f1), 4),
+        "roc_auc": round(float(test_auc), 4),
+        "confusion_matrix": cm.tolist(),
+    }
+    history["best_val_acc"] = round(best_val_acc, 2)
+    history["best_val_auc"] = round(best_val_auc, 4)
+
+    with open(output_dir / f"history_{args.model}.json", "w") as f:
+        json.dump(history, f, indent=2)
+
+    print("\nClassification Report (Best Checkpoint on Test Split):")
+    print(classification_report(labels, preds, target_names=["Real", "Fake"]))
+    print(f"Test Acc: {test_acc:.2f}% | Real: {real_acc*100:.2f}% | Fake: {fake_acc*100:.2f}% | AUC: {test_auc:.4f}")
+
+
+if __name__ == "__main__":
+    main()

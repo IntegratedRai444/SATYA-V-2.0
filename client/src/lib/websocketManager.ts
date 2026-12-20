@@ -57,8 +57,8 @@ class WebSocketManager {
       lastError: null,
     };
     
-    // Auto-connect in DEV mode for faster development
-    if (isDevelopmentMode()) {
+    // Only auto-connect if WebSocket endpoint is explicitly enabled
+    if (isDevelopmentMode() && import.meta.env.VITE_ENABLE_WEBSOCKET === 'true') {
       this.connect();
     }
   }
@@ -74,6 +74,9 @@ class WebSocketManager {
    * Connect to WebSocket
    */
   public async connect(): Promise<void> {
+    if (import.meta.env.VITE_ENABLE_WEBSOCKET !== 'true') {
+      return;
+    }
     if (this.state.isConnecting || this.state.isConnected) {
       console.log('WebSocket already connecting or connected');
       return;

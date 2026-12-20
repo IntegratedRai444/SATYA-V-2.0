@@ -44,7 +44,7 @@ const AuthenticityScoreCard = ({ score }: AuthenticityScoreCardProps) => {
                   {score}%
                 </div>
                 <div className="text-sm text-text-secondary uppercase tracking-wider mt-2">
-                  Authenticity Score
+                  Sample Score (Demo)
                 </div>
               </div>
             </div>

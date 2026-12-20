@@ -419,18 +419,7 @@ async def lifespan(app: FastAPI):
                 logger.error(f"❌ Background model preloading schedule failed: {e}")
 
         
-        # Initialize database
-        if DB_AVAILABLE:
-            try:
-                logger.info("📦 Initializing database service...")
-                from services.database import get_db_manager
-                db_manager = get_db_manager()
-                await db_manager.initialize()
-            except Exception as e:
-                logger.warning(f"⚠️ Database state manager note: {e}")
-
-            
-            # Load ML models (CRITICAL - must succeed for production)
+        # ML models are lazy-loaded on demand via DetectorSingleton
 
         if ML_AVAILABLE:
 
@@ -527,15 +516,7 @@ async def lifespan(app: FastAPI):
                 # CRITICAL: ML models failed to load - raise exception instead of disabling
                 raise RuntimeError("CRITICAL: ML models failed to load properly - system cannot function without ML")
         
-        # Initialize cache
-        if DB_AVAILABLE:
-            logger.info("💾 Initializing cache...")
-            try:
-                from services.cache import CacheManager
-                app.state.cache = CacheManager()
-                logger.info("✅ Cache initialized")
-            except Exception as e:
-                logger.warning(f"⚠️ Cache initialization failed: {e}")
+        # Stateless Python ML service: no local cache layer
 
         
         # Startup validation
@@ -696,15 +677,7 @@ async def health_check():
     }
 
 
-# Add rate limiting middleware if available
-
-if MIDDLEWARE_AVAILABLE:
-    try:
-        from middleware.rate_limiter import RateLimitMiddleware
-        app.add_middleware(RateLimitMiddleware)
-        logger.info("✅ Rate limiting middleware enabled (in-memory)")
-    except Exception as e:
-        logger.error(f"Failed to add rate limiting middleware: {e}")
+# Stateless Python ML service: rate limiting is handled by Node.js gateway
 
 
 # Compression - Compress responses > 1KB
@@ -793,20 +766,6 @@ async def add_process_time_header(request: Request, call_next):
 # ============================================================================
 
 try:
-    from routes.chat import router as chat_router
-    app.include_router(chat_router, prefix="/api/chat", tags=["chat"])
-    logger.info("✅ Chat routes mounted successfully (/api/chat)")
-except Exception as e:
-    logger.warning(f"Failed to mount chat router: {e}")
-
-try:
-    from routes.multimodal import router as multimodal_router
-    app.include_router(multimodal_router, prefix="/api/multimodal", tags=["multimodal"])
-    logger.info("✅ Multimodal routes mounted successfully (/api/multimodal)")
-except Exception as e:
-    logger.warning(f"Failed to mount multimodal router: {e}")
-
-try:
     from routes.analysis import router as analysis_router
     app.include_router(analysis_router, prefix="/api/v2/analysis", tags=["analysis"])
     logger.info("✅ Analysis routes mounted successfully (/api/v2/analysis)")
@@ -819,20 +778,6 @@ try:
     logger.info("✅ Health routes mounted successfully (/api/v2/health)")
 except Exception as e:
     logger.warning(f"Failed to mount health router: {e}")
-
-try:
-    from routes.feedback import router as feedback_router
-    app.include_router(feedback_router, prefix="/api/feedback", tags=["feedback"])
-    logger.info("✅ Feedback routes mounted successfully (/api/feedback)")
-except Exception as e:
-    logger.warning(f"Failed to mount feedback router: {e}")
-
-try:
-    from routes.models import router as models_router
-    app.include_router(models_router, prefix="/api/v2/models", tags=["models"])
-    logger.info("✅ Models routes mounted successfully (/api/v2/models)")
-except Exception as e:
-    logger.warning(f"Failed to mount models router: {e}")
 
 # Register /api/v2/models/status endpoint directly (since models router may not exist)
 @app.get("/api/v2/models/status")
