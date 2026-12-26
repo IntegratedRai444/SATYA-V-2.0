@@ -39,21 +39,21 @@ SATYA AI is an advanced deepfake detection platform that leverages cutting-edge 
 #### Python + FastAPI (ML Processing)
 
 - Advanced ML/DL model integration
-- **Image Detection**: Deepfake detection using EfficientNet/ResNet
-- **Audio Detection**: Wav2Vec2-based deepfake detection
-- **Video Detection**: Temporal 3D CNN + optical flow analysis
+- **Image Detection**: Vision Transformer (ViT) deepfake detection with face-crop analysis
+- **Audio Detection**: AntiDeepfake wav2vec2 model for voice deepfake detection
+- **Video Detection**: Frame-wise ViT inference + temporal optical-flow analysis
 - **Text Analysis**: RoBERTa-based AI text detection
-- **Multimodal Fusion**: Cross-modal analysis for enhanced accuracy (DISABLED)
+- **Multimodal Fusion**: Not implemented (cross-modal analysis is a roadmap item)
 - Batch processing support
 - Model versioning and A/B testing
 
 ### 🤖 AI/ML Integration
 
-- **Image Detection**: Deepfake detection using EfficientNet/ResNet
-- **Audio Detection**: Wav2Vec2-based deepfake detection
-- **Video Detection**: Temporal 3D CNN + optical flow analysis
+- **Image Detection**: Vision Transformer (ViT) deepfake detection with face-crop analysis
+- **Audio Detection**: AntiDeepfake wav2vec2 model for voice deepfake detection
+- **Video Detection**: Frame-wise ViT inference + temporal optical-flow analysis
 - **Text Analysis**: RoBERTa-based AI text detection
-- **Multimodal Fusion**: Cross-modal analysis for enhanced accuracy (DISABLED)
+- **Multimodal Fusion**: Not implemented (cross-modal analysis is a roadmap item)
 - Batch processing support
 - Model versioning and A/B testing
 
@@ -98,8 +98,8 @@ SATYA AI is an advanced deepfake detection platform that leverages cutting-edge 
 - **Runtime**: Python 3.10+
 - **Framework**: FastAPI
 - **ML Libraries**: PyTorch, TensorFlow, Transformers
-- **Audio Models**: Wav2Vec2, SpeechBrain
-- **Vision Models**: EfficientNet, ResNet, OpenCV
+- **Audio Models**: AntiDeepfake wav2vec2 (nii-yamagishilab), HF Wav2Vec2 fallbacks
+- **Vision Models**: Fine-tuned ViT (`models/vit_deepfake_ft_v4`, based on dima806), OpenCV
 - **Text Models**: RoBERTa, HuggingFace Transformers
 - **Database**: Supabase Client
 - **Testing**: Pytest
@@ -355,11 +355,11 @@ This project uses a **dual-backend architecture**:
 
 ### ML Model Documentation
 
-- **Audio Detection**: Wav2Vec2-based models for voice deepfake detection
-- **Image Detection**: EfficientNet/ResNet for image manipulation detection
-- **Video Detection**: Temporal analysis with 3D CNNs
+- **Audio Detection**: AntiDeepfake wav2vec2 model for voice deepfake detection
+- **Image Detection**: ViT transformer for image manipulation detection
+- **Video Detection**: Frame-wise ViT inference + optical-flow analysis + fine-tuned R3D-18 temporal model (models/video/model_trained.pth, bounded +/-0.10 adjustment; disable with VIDEO_TEMPORAL_MODEL=0)
 - **Text Analysis**: RoBERTa for AI-generated text detection
-- **Multimodal Fusion**: Cross-modal analysis for enhanced accuracy
+- **Multimodal Fusion**: Not implemented (roadmap)
 
 ## 🤝 Contributing
 

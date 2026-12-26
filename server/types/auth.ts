@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { User } from '@supabase/supabase-js';
+import { SupabaseClient, User } from '@supabase/supabase-js';
 
 // Custom user interface for authenticated requests
 export interface AuthenticatedUser {
@@ -22,6 +22,7 @@ export type AuthUser = {
 // Type alias for convenience
 export type AuthenticatedRequest = Request & {
   user?: AuthenticatedUser;
+  supabase?: SupabaseClient;
   locals?: {
     requestId?: string;
     [key: string]: unknown;

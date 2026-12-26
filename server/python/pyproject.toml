@@ -10,11 +10,12 @@ dependencies = [
     "gunicorn>=21.2.0",
     "pillow>=10.0.1",
     "opencv-python-headless>=4.8.1.78",
-    "numpy>=1.24.3",
+    "numpy>=1.26.0,<3.0.0",
     "scipy>=1.11.3",
     "torch>=2.0.1",
     "torchvision>=0.15.2",
-    "facenet-pytorch>=2.5.3",
+    # facenet-pytorch (optional MTCNN) removed: it pins torch<2.3/Pillow<10.3/numpy<2 and
+    # conflicts with the modern torch stack. Haar cascade is the default face detector.
     "librosa>=0.10.1",
     "soundfile>=0.12.1",
     "transformers>=4.30.0",

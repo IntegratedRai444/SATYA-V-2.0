@@ -3,20 +3,20 @@ import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { JOB_TIMEOUTS } from '../config/job-timeouts';
 import { safeJson } from '../utils/result-parser';
+import { AuthenticatedRequest } from '../types/auth';
 
 // Centralized table constant to prevent schema drift
 const ANALYSIS_TABLE = 'tasks';
 
 const router = Router();
-
-// Get centralized Supabase client
 const supabaseAdmin = getSupabaseClient();
 
 // GET /api/v2/results/:id - Get analysis result by ID
-router.get('/:id', async (req: Request, res: Response) => {
+router.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     const { id } = req.params;
+    const supabase = req.supabase!;
 
     if (!userId) {
       return res.status(401).json({
@@ -26,7 +26,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     // Fetch analysis result from tasks table
-    const { data: task, error } = await supabaseAdmin
+    const { data: task, error } = await supabase
       .from('tasks')
       .select(`id, type, file_name, result, detection_details, metadata, created_at, updated_at`)
       .eq('id', id)
@@ -40,14 +40,18 @@ router.get('/:id', async (req: Request, res: Response) => {
       // Check if this is a race condition - job might still be inserting
       if (!task) {
         // Try to find job without user filter to check if it exists
-        const { data: orphanJob } = await supabaseAdmin
+        const { data: orphanJob } = await getSupabaseClient()
           .from('tasks')
           .select('id, result, created_at')
           .eq('id', id)
           .eq('type', 'analysis')
           .single();
           
-        if (orphanJob && orphanJob.result === 'processing') {
+        const orphanResult = orphanJob?.result as any;
+        const orphanIsProcessing =
+          orphanResult === 'processing' ||
+          (typeof orphanResult === 'object' && orphanResult !== null && orphanResult.status === 'processing');
+        if (orphanJob && orphanIsProcessing) {
           // Job exists but user_id not yet committed - return processing state
           return res.status(200).json({
             success: true,
@@ -65,7 +69,12 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     // 3-State Model: Handle processing jobs
-    if (task.result === 'processing') {
+    // result is JSONB - may be {status:'processing'} object or legacy 'processing' string
+    const taskResult = task.result as any;
+    const isProcessing =
+      taskResult === 'processing' ||
+      (typeof taskResult === 'object' && taskResult !== null && taskResult.status === 'processing');
+    if (isProcessing) {
       // Check if job is stuck (timeout recovery)
       const jobAge = Date.now() - new Date(task.created_at).getTime();
       
@@ -137,10 +146,11 @@ router.get('/:id', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/v2/results/:id - Delete analysis result
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     const { id } = req.params;
+    const supabase = req.supabase!;
 
     if (!userId) {
       return res.status(401).json({
@@ -150,7 +160,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
     }
 
     // Check if task belongs to user
-    const { data: task, error: checkError } = await supabaseAdmin
+    const { data: task, error: checkError } = await supabase
       .from(ANALYSIS_TABLE)
       .select('id')
       .eq('id', id)
@@ -166,10 +176,10 @@ router.delete('/:id', async (req: Request, res: Response) => {
       });
     }
 
-    // Delete the task
-    const { error: deleteError } = await supabaseAdmin
+    // Soft delete the task (consistent with all other routes)
+    const { error: deleteError } = await supabase
       .from(ANALYSIS_TABLE)
-      .delete()
+      .update({ deleted_at: new Date().toISOString() })
       .eq('id', id)
       .eq('user_id', userId);
 

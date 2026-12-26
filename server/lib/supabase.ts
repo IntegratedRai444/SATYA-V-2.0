@@ -41,6 +41,35 @@ export function getSupabaseClient(): SupabaseClient {
 }
 
 /**
+ * Get a user-scoped Supabase client using the anon key + user's JWT.
+ * This respects Row Level Security (RLS) — users can only access their own data.
+ * Use this for user-scoped operations; reserve getSupabaseClient() (service role) for admin ops.
+ */
+export function getUserSupabaseClient(accessToken: string): SupabaseClient {
+  return createClient(
+    config.SUPABASE_URL,
+    config.SUPABASE_ANON_KEY,
+    {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false,
+      },
+      db: {
+        schema: 'public',
+      },
+      global: {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'x-application-name': 'satyaai-server',
+          'x-client-version': '2.0.0',
+        },
+      },
+    }
+  );
+}
+
+/**
  * Ensure user exists in public.users table to satisfy foreign key constraints
  */
 export async function ensureUserExists(userId: string, email?: string, name?: string): Promise<void> {

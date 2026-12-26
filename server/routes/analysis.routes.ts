@@ -95,7 +95,7 @@ const upload = multer({
     }
   }),
   limits: {
-    fileSize: isDevelopmentMode() ? 10 * 1024 * 1024 : MAX_FILE_SIZE, // 10MB in DEV
+    fileSize: MAX_FILE_SIZE,
   },
   fileFilter,
 });
@@ -472,18 +472,20 @@ const handleAnalysis = async (req: Request, res: Response) => {
 
 router.post('/analysis/:type', optionalAuth, upload.single('file'), handleAnalysis);
 
-// JSON-based endpoints for base64 file uploads (matching Python backend contract)
-router.post('/unified/image', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
+// Unified endpoints: accept BOTH multipart/form-data (frontend FormData uploads)
+// and JSON base64 (Python backend contract). upload.single passes through
+// non-multipart requests untouched, so both content types work.
+router.post('/unified/image', optionalAuth, upload.single('file'), express.json({ limit: '50mb' }), (req: Request, res: Response) => {
   req.params.type = 'image';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/video', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
+router.post('/unified/video', optionalAuth, upload.single('file'), express.json({ limit: '50mb' }), (req: Request, res: Response) => {
   req.params.type = 'video';
   return handleAnalysis(req, res);
 });
 
-router.post('/unified/audio', optionalAuth, express.json({ limit: '50mb' }), (req: Request, res: Response) => {
+router.post('/unified/audio', optionalAuth, upload.single('file'), express.json({ limit: '50mb' }), (req: Request, res: Response) => {
   req.params.type = 'audio';
   return handleAnalysis(req, res);
 });

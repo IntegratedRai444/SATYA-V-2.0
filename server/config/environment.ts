@@ -18,7 +18,7 @@ function getEnvVar(key: string, defaultValue?: string): string | undefined {
   return process.env[key] || process.env[`VITE_${key}`] || defaultValue;
 }
 
-const defaultSecret = process.env.JWT_SECRET || process.env.JWT_SECRET_KEY || process.env.SECRET_KEY || process.env.SUPABASE_JWT_SECRET || '2f8bdba763d278c23a8e9999f2a37f3e2571952edc660bdd98c87ca58ee3a26d3';
+const defaultSecret = process.env.JWT_SECRET || process.env.JWT_SECRET_KEY || process.env.SECRET_KEY || process.env.SUPABASE_JWT_SECRET || '';
 
 // Process environment variables with VITE_ prefix fallback
 const processedEnv = {
@@ -167,9 +167,9 @@ function loadEnvironment(): Environment {
         SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY!,
         SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || 'default_key',
         SUPABASE_JWT_SECRET: process.env.SUPABASE_JWT_SECRET || process.env.JWT_SECRET || 'default_secret',
-        JWT_SECRET: process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET || 'default_secret',
-        JWT_SECRET_KEY: process.env.JWT_SECRET_KEY || process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET || 'default_secret',
-        SESSION_SECRET: process.env.SESSION_SECRET || process.env.JWT_SECRET || 'default_secret',
+        JWT_SECRET: process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET,
+        JWT_SECRET_KEY: process.env.JWT_SECRET_KEY || process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET,
+        SESSION_SECRET: process.env.SESSION_SECRET || process.env.JWT_SECRET,
         FLASK_SECRET_KEY: process.env.FLASK_SECRET_KEY || process.env.JWT_SECRET!,
         DATABASE_URL: process.env.DATABASE_URL || 'sqlite:./satyaai.db',
         DATABASE_PATH: process.env.DATABASE_PATH || './satyaai.db',

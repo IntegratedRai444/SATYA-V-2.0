@@ -1,84 +1,90 @@
-# SatyaAI Model Configuration
-# This file contains settings for all AI models used in deepfake detection
+# SatyaAI Model Configuration — reflects ACTUAL deployed models
+# Verified against detectors/ implementations and local benchmarks
+# (datasets/accuracy_results.json, datasets/eval_tmp/*/adf_results.json)
 
 models:
   image:
-    efficientnet:
-      name: "timm/efficientnet_b4"
-      type: "classification"
-      input_size: [380, 380]
-      confidence_threshold: 0.7
+    vit:
+      name: "vit_deepfake_ft_v4 (local fine-tune of dima806/deepfake_vs_real_image_detection)"
+      type: "image-classification"
+      architecture: "Vision Transformer (ViT-base-patch16-224)"
+      input_size: [224, 224]
+      usage: "full frame + up to 2 MTCNN/Haar face crops, TTA ensemble"
       enabled: true
-    
-    facenet:
-      name: "facenet-pytorch"
-      type: "embedding"
-      input_size: [160, 160]
+      training: "fine-tuned 8 epochs; v4 adds djramirezp GAN faces (300/class)
+                + advff frames (inswap/mcnet/reliablefs), simswap held out.
+                v3 (faceswap-only) kept as fallback via IMAGE_FT_MODEL."
+      benchmark: "v4 solo: GAN faces 96.7%, simswap-unseen 98.1%, faceswap
+                methods ~98-100%, kaggle_test_fake ~79%, real ~97-98%"
+      override_env: "IMAGE_FT_MODEL (dir name under models/, fallback = HF dima806)"
+    convnext:
+      name: "convnext_deepfake_ft_v3 (local fine-tune of torchvision convnext_tiny)"
+      type: "image-classification"
+      usage: "second opinion blended with ViT: mean + 0.15*disagreement bonus
+              (leans FAKE on model disagreement - conservative);
+              auto-enabled, prefers v3 ckpt; disable with IMAGE_CONVNEXT=0"
+      training: "finetune_convnext.py; v3 adds djramirezp GAN faces (300/class)
+                + advff frames (inswap/mcnet/reliablefs), simswap held out"
+      benchmark: "production ensemble (eval_image_prod.py): ALL faceswap methods
+                100% incl unseen simswap, GAN faces 93.3% (was ~0%),
+                kaggle_test_fake 84.7%, real sources 98-100%"
       enabled: true
-  
+    # NOTE: EfficientNet-B7/Xception/MesoNet/FaceNet code exists in
+    # detectors/image_detector.py but is NOT wired into the pipeline.
+    # models/xception weights are UNTRAINED (kept as future training material).
+
   video:
-    slowfast:
-      name: "facebookresearch/slowfast"
-      type: "temporal"
-      frames_per_clip: 32
-      confidence_threshold: 0.65
+    frame_wise:
+      name: "vit_deepfake_ft_v4 (per-frame)"
+      type: "frame-wise image classification + optical flow jitter"
+      usage: "proportional frame sampling; temporal_3dcnn.pth/temporal_lstm.pth
+              checkpoints exist in models/video/ but have NO architecture code
+              and are NOT loaded"
       enabled: true
-    
-    wav2lip:
-      name: "Rudrabha/Wav2Lip"
-      type: "lipsync"
-      confidence_threshold: 0.75
-      enabled: true
-  
+      benchmark: "FakePartsSample videos: real 100%, insightface 100%,
+                liveportrait 99%, reliablefs 100% (eval_video_all.py)"
+    temporal_r3d:
+      module: "detectors/video_temporal.py"
+      checkpoint: "models/video/model_trained.pth (fine-tuned R3D-18+temporal-attn,
+                    trained by train_temporal.py on eval_tmp videos; held-out
+                    val_acc 0.984, fp 0.048)"
+      enable_env: "VIDEO_TEMPORAL_MODEL (default: auto-on when trained ckpt exists)"
+      integration: "bounded symmetric adjustment +/-0.10 on aggregated fake prob;
+                    full score reported in response.temporal_model"
+      note: "model_trained_v2.pth (advff-augmented, class-weighted) was trained
+             but REJECTED: 80% FP on real videos vs v1's 15%. v1 remains
+             production. temporal_3dcnn/lstm/model.pth stay UNTRAINED, skipped."
+
   audio:
-    ecapa_tdnn:
-      name: "speechbrain/spkrec-ecapa-voxceleb"
-      type: "speaker_verification"
+    antideepfake:
+      name: "nii-yamagishilab/wav2vec-small-anti-deepfake"
+      type: "wav2vec2 feature extractor + mean-pool + linear head"
       sample_rate: 16000
-      confidence_threshold: 0.6
+      chunk_duration: 8.0
+      override_env: "AUDIO_ADF_MODEL"
+      benchmark: "100% ASVspoof2019-LA, 100% modern TTS (local eval)"
       enabled: true
+    fallbacks:
+      - "Bisher/wav2vec2_ASV_deepfake_audio_detection"
+      - "abhishtagatya/wav2vec2-base-960h-itw-deepfake"
+      - "Hemgg/Deepfake-audio-detection"
+    # NOTE: pitch/time-shifted real speech is flagged FAKE by all tested
+    # models — treated as manipulated audio (known characteristic).
 
-# Ensemble settings
+  text:
+    roberta:
+      name: "fakespot-ai/roberta-base-ai-text-detection-v1"
+      type: "text-classification"
+      enabled: true
+    # sentiment/NER auxiliary models disabled to save RAM
+
 ensemble:
-  enabled: true
-  voting_strategy: "weighted"
-  weights:
-    image: 0.4
-    video: 0.35
-    audio: 0.25
-  
-  min_confidence: 0.5
-  require_majority: true
+  image: "single ViT model, multi-crop + TTA (not multi-model)"
+  audio: "single AntiDeepfake model (secondary candidates disabled)"
+  video: "frame-wise ViT + optical-flow jitter adjustment (bounded +0.10)"
+  multimodal_fusion: "NOT IMPLEMENTED — ENABLE_MULTIMODAL_FUSION env flag is a no-op"
 
-# Performance settings
-performance:
-  batch_size: 8
-  num_workers: 4
-  use_gpu: true
-  gpu_memory_fraction: 0.8
-  enable_caching: true
-  cache_ttl: 3600  # seconds
-
-# Detection thresholds
 thresholds:
-  authentic: 0.7      # Above this = authentic
-  suspicious: 0.4     # Between this and authentic = suspicious
-  deepfake: 0.4       # Below this = deepfake
-
-# Preprocessing
-preprocessing:
-  image:
-    resize: [380, 380]
-    normalize: true
-    mean: [0.485, 0.456, 0.406]
-    std: [0.229, 0.224, 0.225]
-  
-  video:
-    fps: 30
-    max_frames: 300
-    resize: [224, 224]
-  
-  audio:
-    sample_rate: 16000
-    duration: 10  # seconds
-    n_mfcc: 40
+  fake_flag_chunk: 0.55
+  mean_fake_fake: 0.55
+  mean_fake_real: 0.45

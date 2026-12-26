@@ -690,7 +690,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 # Trusted hosts
 app.add_middleware(
     TrustedHostMiddleware, 
-    allowed_hosts=["localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal", "testserver", "*.satyaai.com", "*.satyaai.app", "*"]
+    allowed_hosts=["localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal", "testserver", "*.satyaai.com", "*.satyaai.app"]
 )
 
 
@@ -795,17 +795,17 @@ async def models_status_endpoint(request: Request):
             models = {
                 "image": {
                     "available": hasattr(sentinel, 'image_detector') and sentinel.image_detector is not None,
-                    "weights": "efficientnet_b7" if hasattr(sentinel, 'image_detector') and sentinel.image_detector else "missing",
+                    "weights": "vit_deepfake_ft_v4 (fine-tuned ViT)" if hasattr(sentinel, 'image_detector') and sentinel.image_detector else "missing",
                     "device": "cuda" if torch.cuda.is_available() else "cpu"
                 },
                 "video": {
                     "available": hasattr(sentinel, 'video_detector') and sentinel.video_detector is not None,
-                    "weights": "xception" if hasattr(sentinel, 'video_detector') and sentinel.video_detector else "missing",
+                    "weights": "frame-wise ViT + optical flow" if hasattr(sentinel, 'video_detector') and sentinel.video_detector else "missing",
                     "device": "cuda" if torch.cuda.is_available() else "cpu"
                 },
                 "audio": {
                     "available": hasattr(sentinel, 'audio_detector') and sentinel.audio_detector is not None,
-                    "weights": "wav2vec2" if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector else "missing",
+                    "weights": "nii-yamagishilab/wav2vec-small-anti-deepfake" if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector else "missing",
                     "device": "cpu"
                 },
                 "text": {
@@ -822,22 +822,22 @@ async def models_status_endpoint(request: Request):
                 models = {
                     "image": {
                         "available": singleton.is_detector_available('image'),
-                        "weights": "efficientnet_b7" if singleton.is_detector_available('image') else "missing",
+                        "weights": "vit_deepfake_ft_v4 (fine-tuned ViT)" if singleton.is_detector_available('image') else "missing",
                         "device": "cuda" if torch.cuda.is_available() else "cpu"
                     },
                     "video": {
                         "available": singleton.is_detector_available('video'),
-                        "weights": "xception" if singleton.is_detector_available('video') else "missing",
+                        "weights": "frame-wise ViT + optical flow" if singleton.is_detector_available('video') else "missing",
                         "device": "cuda" if torch.cuda.is_available() else "cpu"
                     },
                     "audio": {
                         "available": singleton.is_detector_available('audio'),
-                        "weights": "wav2vec2" if singleton.is_detector_available('audio') else "missing",
+                        "weights": "wav2vec-small-anti-deepfake ensemble" if singleton.is_detector_available('audio') else "missing",
                         "device": "cpu"
                     },
                     "text": {
                         "available": singleton.is_detector_available('text'),
-                        "weights": "roberta" if singleton.is_detector_available('text') else "missing",
+                        "weights": "roberta-ai-text-detector" if singleton.is_detector_available('text') else "missing",
                         "device": "cpu"
                     }
                 }
@@ -1092,7 +1092,7 @@ async def models_status():
 
                         "available": hasattr(sentinel, 'image_detector') and sentinel.image_detector is not None,
 
-                        "weights": "efficientnet_b7" if hasattr(sentinel, 'image_detector') and sentinel.image_detector else None,
+                        "weights": "vit_deepfake_ft_v4 (fine-tuned ViT)" if hasattr(sentinel, 'image_detector') and sentinel.image_detector else None,
 
                         "device": "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1102,7 +1102,7 @@ async def models_status():
 
                         "available": hasattr(sentinel, 'video_detector') and sentinel.video_detector is not None,
 
-                        "weights": "xception" if hasattr(sentinel, 'video_detector') and sentinel.video_detector else None,
+                        "weights": "frame-wise ViT + optical flow" if hasattr(sentinel, 'video_detector') and sentinel.video_detector else None,
 
                         "device": "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1112,7 +1112,7 @@ async def models_status():
 
                         "available": hasattr(sentinel, 'audio_detector') and sentinel.audio_detector is not None,
 
-                        "weights": "custom_audio" if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector else None,
+                        "weights": "nii-yamagishilab/wav2vec-small-anti-deepfake" if hasattr(sentinel, 'audio_detector') and sentinel.audio_detector else None,
 
                         "device": "cpu"
 
@@ -1421,7 +1421,7 @@ async def _analyze_image_internal(
 
             "file_size": len(contents),
 
-            "user_id": current_user.get("id") if current_user else "anonymous"
+            "user_id": "anonymous"
 
         })
 

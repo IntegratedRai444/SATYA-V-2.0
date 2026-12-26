@@ -1,0 +1,78 @@
+# Satya AI remote-training configuration (Phase 3)
+# No credentials, tokens, or API keys are stored here. Auth is via runtime env vars.
+
+remote:
+  # Default target: colab (T4 GPU, ~12GB RAM, ~12hr max) or kaggle (P100/T4, ~30GB RAM, ~9hr max)
+  default_target: colab
+  # Local CPU is used only for verification/subset runs; never for full training.
+  local_device: cpu
+
+targets:
+  colab:
+    name: "Google Colab"
+    gpu: "T4 (16GB VRAM)"
+    ram_gb: 12
+    max_runtime_hrs: 12
+    storage: "/content + Google Drive (mount at /content/drive)"
+    auth_note: "OAuth via browser — user participates; no token stored in repo"
+  kaggle:
+    name: "Kaggle Notebooks"
+    gpu: "P100 / T4 (16GB VRAM)"
+    ram_gb: 30
+    max_runtime_hrs: 9
+    storage: "/kaggle/working (ephemeral — must retrieve artifacts)"
+    auth_note: "Kaggle API token (kaggle.json) — user provides at runtime"
+
+training:
+  # One job at a time unless resources justify parallelism.
+  max_concurrent_jobs: 1
+  checkpoint_cadence: "every_epoch"
+  save_policy: "best_by_val_acc_only"
+
+archs:
+  xception:
+    script: "train_xception.py"
+    default_args: "--epochs 4 --max-samples 400 --img-size 160 --batch-size 16 --lr 1e-4 --device cpu"
+    remote_args:  "--epochs 12 --max-samples 0 --img-size 224 --batch-size 32 --lr 1e-4 --device cuda"
+    dataset: "datasets/kaggle_deepfake_real/Dataset"
+    output: "models/xception/model_trained.pth"
+    baseline_val_acc: null   # no baseline yet; first run sets it
+  c3d:
+    script: "train_temporal.py"
+    default_args: "--arch c3d --epochs 10 --batch-videos 4"
+    remote_args:  "--arch c3d --epochs 20 --batch-videos 8"
+    dataset: "datasets/eval_tmp"
+    output: "models/video/temporal_3dcnn.pth"
+    baseline_val_acc: null
+  lstm:
+    script: "train_temporal.py"
+    default_args: "--arch lstm --epochs 10 --batch-videos 4"
+    remote_args:  "--arch lstm --epochs 20 --batch-videos 8"
+    dataset: "datasets/eval_tmp"
+    output: "models/video/temporal_lstm.pth"
+    baseline_val_acc: null
+  r3d:
+    script: "train_temporal.py"
+    default_args: "--arch r3d --epochs 10 --batch-videos 4"
+    note: "models/video/model_trained.pth already trained (val_acc 0.984) — do not overwrite"
+
+eval:
+  smoke_script: "smoke_all.py"
+  image_ensemble_baseline: "vit_deepfake_ft_v4 + convnext_deepfake_ft_v3"
+  thresholds:
+    fake_flag_chunk: 0.55
+    mean_fake_fake: 0.55
+    mean_fake_real: 0.45
+
+artifact:
+  # Production artifact lands here after validation; candidate versions get _v2 suffix.
+  production_dir: "models"
+  results_dir: "datasets/eval_tmp"
+  log_suffix: "_train.log"
+  config_suffix: "_train_config.json"
+
+resource_guards:
+  stop_if_ram_pct: 80
+  stop_if_gpu_vram_pct: 85
+  never_delete_originals: true
+  strict_deepfake_mode: true   # no fallback to untrained weights

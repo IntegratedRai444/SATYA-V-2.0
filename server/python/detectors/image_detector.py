@@ -64,6 +64,15 @@ except ImportError:
     SAFETENSORS_AVAILABLE = False
     logger.warning("safetensors not available - .safetensors model files cannot be loaded")
 
+# Third ensemble opinion: Xception deepfake detector (models/xception/)
+try:
+    from .xception_detector import xception_fake_prob
+    XCEPTION_FUN_AVAILABLE = True
+except ImportError as e:
+    XCEPTION_FUN_AVAILABLE = False
+    logger.warning(f"Xception detector module unavailable: {e}")
+    logger.warning("safetensors not available - .safetensors model files cannot be loaded")
+
 # Try to import torchvision for transforms
 try:
     import torchvision.transforms as transforms
@@ -154,6 +163,7 @@ class FaceDetector:
 HF_IMAGE_MODEL = None
 HF_IMAGE_PROCESSOR = None
 HF_MODEL_LOADED = False
+HF_IMAGE_MODEL_NAME = 'dima806/deepfake_vs_real_image_detection'
 
 # Keep existing EfficientNet-B7 as backup
 def load_efficientnet_b7():
@@ -231,23 +241,31 @@ LOCAL_MODELS_AVAILABLE = True
 
 def load_hugging_face_image_model():
     """Load deepfake-specific detection models on demand (lazy loading)"""
-    global HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED
+    global HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, HF_MODEL_LOADED, HF_IMAGE_MODEL_NAME
     if HF_IMAGE_MODEL is not None and HF_IMAGE_PROCESSOR is not None:
         return HF_IMAGE_MODEL, HF_IMAGE_PROCESSOR, True
 
     try:
         if TRANSFORMERS_AVAILABLE and TORCH_AVAILABLE:
-            model_name = "dima806/deepfake_vs_real_image_detection"
-            logger.info(f"Loading deepfake ViT model on demand: {model_name}")
-            processor = AutoImageProcessor.from_pretrained(model_name)
-            model = AutoModelForImageClassification.from_pretrained(model_name)
+            hf_id = "dima806/deepfake_vs_real_image_detection"
+            # Prefer locally fine-tuned model (trained on diverse sources:
+            # FakePartsSample faceswaps, reliablefs, Kaggle, djramirezp, tenkreal)
+            local_ft = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                '..', '..', '..', 'models',
+                os.getenv('IMAGE_FT_MODEL', 'vit_deepfake_ft_v4'))
+            model_path = local_ft if os.path.isdir(local_ft) else hf_id
+            HF_IMAGE_MODEL_NAME = os.path.basename(local_ft) if os.path.isdir(local_ft) else hf_id
+            logger.info(f"Loading deepfake ViT model on demand: {model_path}")
+            processor = AutoImageProcessor.from_pretrained(hf_id)
+            model = AutoModelForImageClassification.from_pretrained(model_path)
             device = torch.device("cuda" if (torch.cuda.is_available()) else "cpu")
             model.to(device)
             model.eval()
             HF_IMAGE_MODEL = model
             HF_IMAGE_PROCESSOR = processor
             HF_MODEL_LOADED = True
-            logger.info(f"✅ Deepfake model loaded on demand: {model_name}")
+            logger.info(f"✅ Deepfake model loaded on demand: {model_path}")
             return model, processor, True
     except Exception as e:
         logger.warning(f"Note loading local HF ViT model: {e}")
@@ -256,6 +274,86 @@ def load_hugging_face_image_model():
     return None, None, False
 
 
+# --- Optional second model: fine-tuned ConvNeXt-Tiny (architectural diversity) ---
+CONVNEXT_MODEL = None
+CONVNEXT_LOADED = False
+CONVNEXT_NAME = 'convnext_deepfake_ft'
+CONVNEXT_MEAN = [0.485, 0.456, 0.406]
+CONVNEXT_STD = [0.229, 0.224, 0.225]
+
+
+def _convnext_ckpt_path() -> Optional[str]:
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        '..', '..', '..', 'models')
+    for name in ('convnext_deepfake_ft_v3', 'convnext_deepfake_ft_v2', 'convnext_deepfake_ft'):
+        p = os.path.join(base, name, 'model.pt')
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _convnext_enabled() -> bool:
+    v = os.getenv('IMAGE_CONVNEXT')
+    if v is not None:
+        return v.lower() in ('1', 'true', 'yes')
+    return _convnext_ckpt_path() is not None
+
+
+def load_convnext():
+    """Lazy-load fine-tuned ConvNeXt-Tiny (models/convnext_deepfake_ft/model.pt)."""
+    global CONVNEXT_MODEL, CONVNEXT_LOADED
+    if CONVNEXT_LOADED:
+        return CONVNEXT_MODEL is not None
+    CONVNEXT_LOADED = True
+    try:
+        import torchvision.models as tvm
+        from torchvision import transforms
+        ckpt = _convnext_ckpt_path()
+        if ckpt is None:
+            return False
+        model = tvm.convnext_tiny(weights=None)
+        model.classifier[2] = torch.nn.Linear(model.classifier[2].in_features, 2)
+        sd = torch.load(ckpt, map_location='cpu', weights_only=False)
+        model.load_state_dict(sd.get('state_dict', sd))
+        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        model.to(device).eval()
+        CONVNEXT_MODEL = model
+        logger.info(f"✅ ConvNeXt deepfake model loaded: {ckpt}")
+        return True
+    except Exception as e:
+        logger.warning(f"ConvNeXt model unavailable: {e}")
+        return False
+
+
+_CONVNEXT_TF = None
+
+
+def _convnext_tf():
+    global _CONVNEXT_TF
+    if _CONVNEXT_TF is None:
+        from torchvision import transforms
+        _CONVNEXT_TF = transforms.Compose([
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize(CONVNEXT_MEAN, CONVNEXT_STD),
+        ])
+    return _CONVNEXT_TF
+
+
+def convnext_fake_prob(image: np.ndarray) -> Optional[float]:
+    """Return fake-class probability from ConvNeXt, or None on failure."""
+    if not _convnext_enabled() or not load_convnext():
+        return None
+    try:
+        from PIL import Image as PILImage
+        pil = PILImage.fromarray(image).convert('RGB')  # pipeline images are RGB
+        x = _convnext_tf()(pil).unsqueeze(0).to(next(CONVNEXT_MODEL.parameters()).device)
+        with torch.no_grad():
+            p = torch.softmax(CONVNEXT_MODEL(x), dim=-1)[0]
+        return float(p[1].cpu())
+    except Exception as e:
+        logger.warning(f"ConvNeXt inference failed: {e}")
+        return None
 
 
 
@@ -361,7 +459,7 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
         all_fake_probs = []
         all_real_probs = []
         weights_raw = []
-        model_used_name = 'dima806/deepfake_vs_real_image_detection'
+        model_used_name = HF_IMAGE_MODEL_NAME
 
         for target_img, meta in candidates:
             hf_result = hugging_face_inference(target_img)
@@ -379,10 +477,35 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
                     real_prob = float(real_prob)
                     fake_prob = float(fake_prob)
 
+                # Ensemble second opinions (architectural diversity).
+                # Blend = mean + disagreement bonus: when the models
+                # disagree, lean toward FAKE (conservative for a detector).
+                # Lets ConvNeXt's GAN-face signal survive ViT's ~0 score;
+                # Xception adds a third structural opinion when trained.
+                hf_name = hf_result.get('model_used', model_used_name)
+                member_probs = [fake_prob]
+                member_names = [hf_name]
+                cnx_prob = convnext_fake_prob(target_img)
+                if cnx_prob is not None:
+                    member_probs.append(cnx_prob)
+                    member_names.append('convnext_deepfake_ft')
+                xc_prob = xception_fake_prob(target_img) if XCEPTION_FUN_AVAILABLE else None
+                if xc_prob is not None:
+                    member_probs.append(xc_prob)
+                    member_names.append('xception_deepfake')
+                if len(member_probs) > 1:
+                    arr = np.array(member_probs, dtype=np.float64)
+                    mean_prob = float(arr.mean())
+                    disagreement = float(arr.std())
+                    fake_prob = float(np.clip(
+                        mean_prob + 0.10 * disagreement,
+                        0.0, 0.99))
+                    real_prob = 1.0 - fake_prob
+                    model_used_name = ' + '.join(member_names)
+
                 all_real_probs.append(real_prob)
                 all_fake_probs.append(fake_prob)
                 weights_raw.append(float(meta.get('confidence', 1.0)))
-                model_used_name = hf_result.get('model_used', model_used_name)
 
         # 3. Weighted aggregation
         if all_fake_probs:
@@ -418,7 +541,7 @@ def ensemble_inference_with_tta(image: np.ndarray) -> Dict[str, Any]:
                     'real_probability': round(final_real_prob, 4),
                     'fake_probability': round(final_fake_prob, 4),
                     'probabilities': [round(final_real_prob, 4), round(final_fake_prob, 4)],
-                    'ensemble_models': ['dima806_vit'],
+                    'ensemble_models': [HF_IMAGE_MODEL_NAME] + (['convnext_deepfake_ft'] if 'convnext' in model_used_name else []),
                     'face_confidences': [float(fi.get('confidence', 1.0)) for _, fi in faces[:2]],
                 },
                 'processing_time': round(processing_time, 3)
@@ -509,10 +632,10 @@ def hugging_face_inference(image: np.ndarray) -> Dict[str, Any]:
                 'source': 'ml',
                 'reliability': reliability,
                 'reason': _get_prediction_reason(safe_prediction, confidence, 'image'),
-                'model_used': 'Hugging Face - dima806/deepfake_vs_real_image_detection (Local ViT)',
+                'model_used': f'Local ViT - {HF_IMAGE_MODEL_NAME}',
                 'note': 'Local PyTorch ViT inference',
                 'details': {
-                    'model': 'dima806/deepfake_vs_real_image_detection',
+                    'model': HF_IMAGE_MODEL_NAME,
                     'device': str(device),
                     'probabilities': [round(real_score, 4), round(fake_score, 4)],
                     'real_probability': round(real_score, 4),

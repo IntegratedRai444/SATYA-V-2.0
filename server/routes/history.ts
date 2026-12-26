@@ -3,21 +3,22 @@ import { getSupabaseClient } from '../lib/supabase';
 import { logger } from '../config/logger';
 import { randomUUID } from 'node:crypto';
 import { safeJson, parseAnalysisResult } from '../utils/result-parser';
+import { AuthenticatedRequest } from '../types/auth';
 
 // Centralized table constant to prevent schema drift
 const ANALYSIS_TABLE = 'tasks';
 
-const router = Router();
-
-// Get centralized Supabase client
+// Admin client (service role) - only for internal helper functions without request context
 const supabaseAdmin = getSupabaseClient();
 
+const router = Router();
 
 // GET /api/v2/history - Get paginated list of user's analysis jobs
 router.get('/',
-  async (req: Request, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const userId = req.user?.id;
+      const supabase = req.supabase!;
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 50;
       const offset = (page - 1) * limit;
@@ -41,7 +42,7 @@ router.get('/',
       }
 
       // Fetch user's analysis jobs with pagination
-      const { data: jobs, error } = await supabaseAdmin
+      const { data: jobs, error } = await supabase
         .from(ANALYSIS_TABLE)
         .select(`
           id,
@@ -71,7 +72,7 @@ router.get('/',
       }
 
       // Get total count for pagination
-      const { count } = await supabaseAdmin
+      const { count } = await supabase
         .from(ANALYSIS_TABLE)
         .select('*', { count: 'exact', head: true })
         .eq('user_id', userId)
@@ -135,10 +136,11 @@ router.get('/',
 
 // DELETE /api/v2/history/:jobId - Delete a specific analysis job
 router.delete('/:jobId',
-  async (req: Request, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const userId = req.user?.id;
       const { jobId } = req.params;
+      const supabase = req.supabase!;
 
       if (!userId) {
         return res.status(401).json({
@@ -148,7 +150,7 @@ router.delete('/:jobId',
       }
 
       // First check if job belongs to user
-      const { data: job, error: checkError } = await supabaseAdmin
+      const { data: job, error: checkError } = await supabase
         .from(ANALYSIS_TABLE)
         .select('id')
         .eq('id', jobId)
@@ -165,7 +167,7 @@ router.delete('/:jobId',
       }
 
       // Soft delete the job (set deleted_at timestamp)
-      const { error: deleteError } = await supabaseAdmin
+      const { error: deleteError } = await supabase
         .from(ANALYSIS_TABLE)
         .update({ deleted_at: new Date().toISOString() })
         .eq('id', jobId)
@@ -196,9 +198,10 @@ router.delete('/:jobId',
 
 // DELETE /api/v2/history - Bulk delete all analysis jobs for user
 router.delete('/',
-  async (req: Request, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const userId = req.user?.id;
+      const supabase = req.supabase!;
 
       if (!userId) {
         return res.status(401).json({
@@ -208,7 +211,7 @@ router.delete('/',
       }
 
       // Soft delete all analysis jobs for user
-      const { error: deleteError } = await supabaseAdmin
+      const { error: deleteError } = await supabase
         .from(ANALYSIS_TABLE)
         .update({ deleted_at: new Date().toISOString() })
         .eq('user_id', userId)

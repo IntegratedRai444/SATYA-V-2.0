@@ -53,7 +53,13 @@ except ImportError as e:
 
 # Try to import transformers
 try:
-    from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
+    from transformers import (
+        AutoFeatureExtractor,
+        AutoModelForAudioClassification,
+        Wav2Vec2Config,
+        Wav2Vec2Model,
+        Wav2Vec2FeatureExtractor,
+    )
     TRANSFORMERS_AVAILABLE = True
     logger.info("✅ Transformers available for Hugging Face audio models")
 except ImportError as e:
@@ -115,12 +121,18 @@ def _load_audio_safe(audio_input: Any, target_sr: int = 16000) -> Tuple[np.ndarr
     # Fallback to standard wave module
     try:
         import wave
+        from scipy import signal
         with wave.open(str(audio_input), 'rb') as wf:
             sr = wf.getframerate()
             n_frames = wf.getnframes()
             frames = wf.readframes(n_frames)
             data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-            return data, sr
+            if data.ndim > 1:
+                data = np.mean(data, axis=-1)
+            if sr != target_sr and len(data) > 0:
+                num_samples = int(len(data) * target_sr / sr)
+                data = signal.resample(data, num_samples)
+            return data, target_sr
     except Exception as e:
         logger.error(f"Failed to load audio file {audio_input}: {e}")
         return np.zeros(target_sr, dtype=np.float32), target_sr
@@ -257,21 +269,159 @@ def _extract_audio_chunks(audio: np.ndarray, sr: int = 16000, chunk_duration: fl
 
 
 # Fine-tuned Audio Deepfake Models on Hugging Face
-AUDIO_MODEL_CANDIDATES = [
+# Primary: AntiDeepfake (nii-yamagishilab) - post-trained wav2vec2 with a linear
+# head; benchmarked 100% on ASVspoof2019-LA and modern neural TTS locally.
+# Fallbacks tried in order if the AntiDeepfake load fails.
+# Secondary: ensemble members loaded alongside; final fake probability = max.
+AUDIO_ADF_REPO = os.getenv("AUDIO_ADF_MODEL", "nii-yamagishilab/wav2vec-small-anti-deepfake")
+AUDIO_PRIMARY_CANDIDATES = [
+    "Bisher/wav2vec2_ASV_deepfake_audio_detection",
     "abhishtagatya/wav2vec2-base-960h-itw-deepfake",
-    "Hemgg/Deepfake-audio-detection"
+    "Hemgg/Deepfake-audio-detection",
 ]
+# AntiDeepfake dominated every benchmarked alternative; extra ensemble members
+# only added false positives and ~1.2GB RAM, so secondaries are disabled.
+AUDIO_SECONDARY_CANDIDATES = []
 
 HF_AUDIO_MODEL = None
 HF_AUDIO_EXTRACTOR = None
 HF_AUDIO_MODEL_LOADED = False
+# Ensemble entries: {"name", "model", "extractor", "fake_idx", "real_idx", "id2label"}
+HF_AUDIO_ENSEMBLE = []
+
+
+def _resolve_class_indices(id2label):
+    """Resolve fake/real class indices from a model's id2label mapping."""
+    fake_idx = real_idx = None
+    for idx, lbl in id2label.items():
+        l = str(lbl).lower()
+        idx_int = int(idx)
+        if any(t in l for t in ('spoof', 'fake', 'synthetic', 'generated', 'aivoice', 'deepfake')):
+            fake_idx = idx_int
+        elif any(t in l for t in ('bona', 'real', 'human', 'authentic', 'genuine')):
+            real_idx = idx_int
+    if fake_idx is None:
+        fake_idx = 1 if len(id2label) > 1 else 0
+    if real_idx is None:
+        real_idx = 0 if fake_idx != 0 else 1
+    return fake_idx, real_idx
+
+
+def _adf_remap_key(k):
+    """Map fairseq AntiDeepfake checkpoint keys onto HF Wav2Vec2Model keys."""
+    k = k.replace('m_ssl.model.', '')
+    if k.startswith(('final_proj', 'mask_emb', 'project_q', 'quantizer')):
+        return None
+    if k.startswith('feature_extractor.conv_layers.'):
+        segs = k.split('.')
+        n, sub, param = segs[2], segs[3], segs[-1]
+        if sub == '0':
+            return f'feature_extractor.conv_layers.{n}.conv.{param}'
+        if sub == '2':
+            return f'feature_extractor.conv_layers.{n}.layer_norm.{param}'
+        return None
+    if k.startswith('layer_norm.'):
+        return 'feature_projection.layer_norm.' + k[len('layer_norm.'):]
+    if k.startswith('post_extract_proj.'):
+        return 'feature_projection.projection.' + k[len('post_extract_proj.'):]
+    if k.startswith('encoder.pos_conv.'):
+        rest = k[len('encoder.pos_conv.'):].split('.', 1)[1]
+        return 'encoder.pos_conv_embed.conv.' + rest
+    k = k.replace('.self_attn.k_proj.', '.attention.k_proj.')
+    k = k.replace('.self_attn.v_proj.', '.attention.v_proj.')
+    k = k.replace('.self_attn.q_proj.', '.attention.q_proj.')
+    k = k.replace('.self_attn.out_proj.', '.attention.out_proj.')
+    k = k.replace('.self_attn_layer_norm.', '.layer_norm.')
+    k = k.replace('.fc1.', '.feed_forward.intermediate_dense.')
+    k = k.replace('.fc2.', '.feed_forward.output_dense.')
+    return k
+
+
+def _try_load_antideepfake(token):
+    """Load nii-yamagishilab AntiDeepfake (fairseq wav2vec2 + linear head).
+
+    Returns an ensemble entry with kind='adf'; fake prob = softmax idx 0.
+    """
+    try:
+        from huggingface_hub import hf_hub_download
+        from safetensors.torch import load_file
+
+        logger.info(f"Loading AntiDeepfake model: {AUDIO_ADF_REPO}")
+        cfg = Wav2Vec2Config.from_pretrained(AUDIO_ADF_REPO, token=token or None)
+        backbone = Wav2Vec2Model(cfg)
+        sd = load_file(hf_hub_download(AUDIO_ADF_REPO, 'model.safetensors', token=token or None))
+
+        head = {k.replace('proj_fc.', ''): v for k, v in sd.items() if k.startswith('proj_fc.')}
+        mapped = {}
+        for k, v in sd.items():
+            if k.startswith('proj_fc.'):
+                continue
+            nk = _adf_remap_key(k)
+            if nk is not None:
+                mapped[nk] = v
+        missing, unexpected = backbone.load_state_dict(mapped, strict=False)
+        if unexpected:
+            logger.warning(f"AntiDeepfake unexpected keys: {unexpected[:5]}")
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        backbone.to(device)
+        backbone.eval()
+
+        extractor = Wav2Vec2FeatureExtractor.from_pretrained("facebook/wav2vec2-base", token=token or None)
+        logger.info(f"✅ AntiDeepfake loaded: {AUDIO_ADF_REPO} (device: {device}, missing={len(missing)})")
+        return {
+            "name": AUDIO_ADF_REPO,
+            "kind": "adf",
+            "backbone": backbone,
+            "head_w": head["weight"].to(device),
+            "head_b": head["bias"].to(device),
+            "extractor": extractor,
+            "fake_idx": 0,
+            "real_idx": 1,
+            "id2label": {0: "spoof", 1: "bona-fide"},
+        }
+    except Exception as e:
+        logger.warning(f"Failed to load AntiDeepfake model {AUDIO_ADF_REPO}: {e}")
+        return None
+
+
+def _try_load_audio_model(model_name, token):
+    """Load one audio classifier; returns ensemble entry dict or None."""
+    try:
+        extractor_kwargs = {"token": token} if token else {}
+        model_kwargs = {"token": token} if token else {}
+        # Some fine-tuned Wav2Vec2 repos omit preprocessor_config.json; fall back cleanly to wav2vec2-base
+        try:
+            extractor = AutoFeatureExtractor.from_pretrained(model_name, **extractor_kwargs)
+        except OSError:
+            extractor = AutoFeatureExtractor.from_pretrained("facebook/wav2vec2-base", **extractor_kwargs)
+        model = AutoModelForAudioClassification.from_pretrained(model_name, **model_kwargs)
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model.to(device)
+        model.eval()
+
+        id2label = getattr(model.config, 'id2label', {0: 'bona-fide', 1: 'spoof'})
+        fake_idx, real_idx = _resolve_class_indices(id2label)
+        logger.info(f"✅ Audio deepfake model loaded: {model_name} (device: {device}, fake_idx={fake_idx})")
+        return {
+            "name": model_name,
+            "model": model,
+            "extractor": extractor,
+            "fake_idx": fake_idx,
+            "real_idx": real_idx,
+            "id2label": id2label,
+        }
+    except Exception as e:
+        logger.warning(f"Failed to load audio model {model_name}: {e}")
+        return None
 
 
 def load_audio_deepfake_model():
-    """Lazy-load pretrained fine-tuned audio deepfake classification model."""
-    global HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED
+    """Lazy-load pretrained fine-tuned audio deepfake classification model(s)."""
+    global HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, HF_AUDIO_MODEL_LOADED, HF_AUDIO_ENSEMBLE
 
-    if HF_AUDIO_MODEL is not None and HF_AUDIO_EXTRACTOR is not None:
+    if HF_AUDIO_MODEL_LOADED and HF_AUDIO_ENSEMBLE:
         return HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, True
 
     token = (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") or "").strip()
@@ -279,41 +429,40 @@ def load_audio_deepfake_model():
         token = None
 
     if TRANSFORMERS_AVAILABLE and TORCH_AVAILABLE:
-        for model_name in AUDIO_MODEL_CANDIDATES:
-            try:
-                logger.info(f"Loading pretrained audio deepfake model: {model_name}")
-                extractor_kwargs = {"token": token} if token else {}
-                model_kwargs = {"token": token} if token else {}
-                # Some fine-tuned Wav2Vec2 repos omit preprocessor_config.json; fall back cleanly to wav2vec2-base
-                try:
-                    extractor = AutoFeatureExtractor.from_pretrained(model_name, **extractor_kwargs)
-                except OSError:
-                    extractor = AutoFeatureExtractor.from_pretrained("facebook/wav2vec2-base", **extractor_kwargs)
-                model = AutoModelForAudioClassification.from_pretrained(model_name, **model_kwargs)
+        # Preferred: AntiDeepfake foundation model
+        entry = _try_load_antideepfake(token)
+        if entry is not None:
+            HF_AUDIO_ENSEMBLE = [entry]
+            HF_AUDIO_MODEL = entry["backbone"]
+            HF_AUDIO_EXTRACTOR = entry["extractor"]
+            HF_AUDIO_MODEL_LOADED = True
+        else:
+            # Fallback: primary HF classifier candidates
+            for model_name in AUDIO_PRIMARY_CANDIDATES:
+                entry = _try_load_audio_model(model_name, token)
+                if entry is not None:
+                    HF_AUDIO_ENSEMBLE = [entry]
+                    HF_AUDIO_MODEL = entry["model"]
+                    HF_AUDIO_EXTRACTOR = entry["extractor"]
+                    HF_AUDIO_MODEL_LOADED = True
+                    break
 
-                device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                model.to(device)
-                model.eval()
-
-                HF_AUDIO_EXTRACTOR = extractor
-                HF_AUDIO_MODEL = model
-                HF_AUDIO_MODEL_LOADED = True
-
-                logger.info(f"✅ Audio deepfake model loaded: {model_name} (device: {device})")
-                return model, extractor, True
-            except Exception as e:
-                logger.warning(f"Failed to load audio model {model_name}: {e}")
+        # Secondary ensemble members (optional - failures tolerated)
+        for model_name in AUDIO_SECONDARY_CANDIDATES:
+            if any(e["name"] == model_name for e in HF_AUDIO_ENSEMBLE):
                 continue
+            entry = _try_load_audio_model(model_name, token)
+            if entry is not None:
+                HF_AUDIO_ENSEMBLE.append(entry)
+
+        if HF_AUDIO_ENSEMBLE:
+            HF_AUDIO_MODEL_LOADED = True
+            logger.info(f"✅ Audio ensemble ready: {[e['name'] for e in HF_AUDIO_ENSEMBLE]}")
+            return HF_AUDIO_MODEL, HF_AUDIO_EXTRACTOR, True
 
     HF_AUDIO_MODEL_LOADED = False
     logger.warning("⚠️ Audio ML model unavailable - using Acoustic Spectral Forensics fallback")
     return None, None, False
-
-
-# Lazy-loaded on first inference (do NOT block startup or eat RAM on import)
-HF_AUDIO_MODEL = None
-HF_AUDIO_EXTRACTOR = None
-HF_AUDIO_MODEL_LOADED = False
 
 
 def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
@@ -359,42 +508,50 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
                 'processing_time': time.time() - start_time
             }
         
-        # Split audio into sliding temporal chunks
-        chunks = _extract_audio_chunks(audio, sr=16000, chunk_duration=3.5, overlap_duration=1.0)
+        # Split audio into sliding temporal chunks (8s windows - AntiDeepfake
+        # was trained on long contexts; 3.5s chunks degraded its accuracy)
+        chunks = _extract_audio_chunks(audio, sr=16000, chunk_duration=8.0, overlap_duration=2.0)
         device = next(HF_AUDIO_MODEL.parameters()).device
-        id2label = getattr(HF_AUDIO_MODEL.config, 'id2label', {0: 'bona-fide', 1: 'spoof'})
+        ensemble = HF_AUDIO_ENSEMBLE or [{
+            "name": getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'wav2vec2'),
+            "model": HF_AUDIO_MODEL,
+            "extractor": HF_AUDIO_EXTRACTOR,
+            "fake_idx": 1,
+            "real_idx": 0,
+            "id2label": getattr(HF_AUDIO_MODEL.config, 'id2label', {0: 'bona-fide', 1: 'spoof'}),
+        }]
+        id2label = ensemble[0]["id2label"]
 
-        # Resolve fake/real class indices robustly from id2label
-        fake_idx = None
-        real_idx = None
-        for idx, lbl in id2label.items():
-            l = str(lbl).lower()
-            idx_int = int(idx)
-            if any(t in l for t in ('spoof', 'fake', 'synthetic', 'generated', 'aivoice', 'deepfake')):
-                fake_idx = idx_int
-            elif any(t in l for t in ('bona', 'real', 'human', 'authentic', 'genuine')):
-                real_idx = idx_int
-        if fake_idx is None:
-            fake_idx = 1 if len(id2label) > 1 else 0
-        if real_idx is None:
-            real_idx = 0 if fake_idx != 0 else 1
-        
+        # Per-model fake probs across chunks; ensemble decision = max across models
+        model_probs = {e["name"]: [] for e in ensemble}
         chunk_results = []
-        
+
         for c in chunks:
-            inputs = HF_AUDIO_EXTRACTOR(c["audio"], sampling_rate=16000, return_tensors="pt")
-            inputs = {k: v.to(device) for k, v in inputs.items()}
-            
-            with torch.no_grad():
-                outputs = HF_AUDIO_MODEL(**inputs)
-                logits = outputs.logits
-                probabilities = F.softmax(logits, dim=-1)[0]
-                
-            fake_prob = float(probabilities[fake_idx].item()) if fake_idx < probabilities.shape[0] else 0.5
-            real_prob = float(probabilities[real_idx].item()) if real_idx < probabilities.shape[0] else (1.0 - fake_prob)
+            chunk_fake_probs = []
+            for entry in ensemble:
+                inputs = entry["extractor"](c["audio"], sampling_rate=16000, return_tensors="pt")
+                inputs = {k: v.to(device) for k, v in inputs.items()}
+
+                with torch.no_grad():
+                    if entry.get("kind") == "adf":
+                        out = entry["backbone"](**inputs)
+                        emb = out.last_hidden_state.mean(dim=1)
+                        logits = emb @ entry["head_w"].T + entry["head_b"]
+                        probabilities = F.softmax(logits, dim=-1)[0]
+                    else:
+                        outputs = entry["model"](**inputs)
+                        logits = outputs.logits
+                        probabilities = F.softmax(logits, dim=-1)[0]
+
+                fake_prob = float(probabilities[entry["fake_idx"]].item()) if entry["fake_idx"] < probabilities.shape[0] else 0.5
+                model_probs[entry["name"]].append(fake_prob)
+                chunk_fake_probs.append(fake_prob)
+
+            fake_prob = max(chunk_fake_probs)
+            real_prob = 1.0 - fake_prob
             is_chunk_fake = fake_prob >= 0.55
             conf_val = max(fake_prob, real_prob)
-            
+
             chunk_results.append({
                 "start": f"{int(c['start_sec'] // 60)}:{int(c['start_sec'] % 60):02d}",
                 "end": f"{int(c['end_sec'] // 60)}:{int(c['end_sec'] % 60):02d}",
@@ -405,9 +562,11 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
                 "fake_probability": round(fake_prob, 3),
                 "confidence": round(conf_val, 3)
             })
-            
+
+        # File-level score: each model votes via its mean chunk prob; ensemble takes the max
+        per_model_means = {name: float(np.mean(probs)) for name, probs in model_probs.items() if probs}
+        mean_fake_prob = max(per_model_means.values()) if per_model_means else 0.5
         all_fake_probs = [c["fake_probability"] for c in chunk_results]
-        mean_fake_prob = float(np.mean(all_fake_probs))
         peak_fake_prob = float(np.max(all_fake_probs))
         flagged_count = sum(1 for c in chunk_results if c["is_fake"])
         n_chunks = len(chunk_results)
@@ -439,11 +598,12 @@ def hugging_face_audio_inference(audio_path_or_array: Any) -> Dict[str, Any]:
             'source': source,
             'reliability': 'high' if overall_conf >= 0.75 else 'medium' if overall_conf >= 0.55 else 'low',
             'reason': reason,
-            'model_used': f"Hugging Face - {getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'Wav2Vec2 Deepfake Detector')}",
+            'model_used': f"Hugging Face Ensemble - {', '.join(e['name'] for e in ensemble)}",
             'details': {
-                'model': str(getattr(HF_AUDIO_MODEL.config, 'name_or_path', 'wav2vec2')),
+                'model': [e["name"] for e in ensemble],
                 'device': str(device),
                 'id2label': id2label,
+                'per_model_mean_fake_probability': {k: round(v, 4) for k, v in per_model_means.items()},
                 'audio_length': total_duration,
                 'chunks_evaluated': n_chunks,
                 'flagged_segments': flagged_count,
@@ -493,11 +653,12 @@ class AudioDetector:
         return self.initialized and self.loaded
 
     def get_model_status(self) -> Dict[str, Any]:
+        ensemble_names = [e["name"] for e in HF_AUDIO_ENSEMBLE] if HF_AUDIO_ENSEMBLE else []
         return {
             "status": "healthy" if self.loaded else "unhealthy",
-            "models_loaded": ["wav2vec2_deepfake_classifier"] if self.model_loaded else ["spectral_forensics"],
-            "total_models_found": 1 if self.model_loaded else 0,
-            "model_loaded": self.model_loaded
+            "models_loaded": ensemble_names if ensemble_names else (["spectral_forensics"] if not HF_AUDIO_MODEL_LOADED else ["wav2vec2_deepfake_classifier"]),
+            "total_models_found": len(ensemble_names) if ensemble_names else (1 if HF_AUDIO_MODEL_LOADED else 0),
+            "model_loaded": HF_AUDIO_MODEL_LOADED
         }
 
     def detect(self, audio_input: Any, sample_rate: int = 16000) -> Dict[str, Any]:

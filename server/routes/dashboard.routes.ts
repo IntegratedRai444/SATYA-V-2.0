@@ -4,9 +4,7 @@ import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
 import { authenticateToken } from '../middleware/auth.middleware';
 import { parseAnalysisResult } from '../utils/result-parser';
-
-// Get centralized Supabase client
-const supabase = getSupabaseClient();
+import { AuthenticatedRequest } from '../types/auth';
 
 // Centralized table constant to prevent schema drift
 const ANALYSIS_TABLE = 'tasks';
@@ -30,10 +28,11 @@ const checkAuth = (req: Request, res: Response, next: (err?: unknown) => void) =
 
 // GET /api/v2/dashboard/stats - Get dashboard statistics
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Response) => {
+router.get('/stats', dashboardRateLimit, checkAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     // 🔥 PRODUCTION: Enhanced user detection
     let userId = req.user?.id;
+    const supabase = req.supabase!;
     
     if (!userId) {
       return res.status(401).json({
@@ -158,9 +157,10 @@ router.get('/stats', dashboardRateLimit, checkAuth, async (req: Request, res: Re
 
 // GET /api/v2/dashboard/analytics - Get user analytics (alias for user/analytics)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => {
+router.get('/analytics', dashboardRateLimit, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
+    const supabase = req.supabase!;
     if (!userId) {
       return res.status(401).json({
         success: false,
@@ -248,9 +248,10 @@ router.get('/analytics', dashboardRateLimit, async (req: any, res: Response) => 
 
 // GET /api/v2/dashboard/recent-activity - Get recent user activity
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-router.get('/recent-activity', authenticateToken, dashboardRateLimit, async (req: any, res: Response) => {
+router.get('/recent-activity', authenticateToken, dashboardRateLimit, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
+    const supabase = req.supabase!;
     
     // Get recent analysis activities (last 10)
     const { data: activities, error: activitiesError } = await supabase

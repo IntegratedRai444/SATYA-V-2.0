@@ -213,7 +213,7 @@ class VideoDetector:
         try:
             if self._face_cascade is not None:
                 gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-                faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(40, 40))
+                faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(24, 24))
                 if len(faces) > 0:
                     x, y, w, h = max(faces, key=lambda b: b[2] * b[3])
                     pad_x, pad_y = int(w * 0.15), int(h * 0.15)
@@ -230,12 +230,15 @@ class VideoDetector:
         """Analyze frame using the image detector (avoids destructive double face-cropping)."""
         try:
             # ImageDetector handles full-frame scoring + padded crops for small faces automatically
-            has_face = self._extract_face_crop(frame) is not None
+            haar_face = self._extract_face_crop(frame) is not None
             result = self.image_detector.analyze(frame, detect_faces=False, analyze_forensics=False)
-            
+
             auth = str(result.get('authenticity', '')).upper()
             ml_analysis = result.get("ml_analysis", {})
             ml_details = ml_analysis.get("details", {})
+            # Prefer the image pipeline's own face count (better detectors than bare Haar)
+            ml_faces = int(ml_details.get('faces_detected', 0) or 0)
+            has_face = haar_face or ml_faces > 0
             pred_raw = str(ml_analysis.get('prediction', auth)).lower()
 
             if 'fake_probability' in ml_details:
@@ -278,7 +281,8 @@ class VideoDetector:
                 'error': str(e)
             }
 
-    def _aggregate_results(self, frame_results: List[Dict[str, Any]], optical_flow_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _aggregate_results(self, frame_results: List[Dict[str, Any]], optical_flow_results: List[Dict[str, Any]],
+                           temporal_models: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Aggregate temporal frame results, optical flow jitter, and spliced deepfake metrics"""
         if not frame_results:
             return {
@@ -298,10 +302,30 @@ class VideoDetector:
                 'error': 'All frames failed ML inference'
             }
 
-        fake_probs = [r['fake_probability'] for r in valid_frames]
-        mean_fake_prob = float(np.mean(fake_probs))
-        peak_fake_prob = float(np.max(fake_probs))
-        flagged_frames = [r for r in valid_frames if r['prediction'] == 'fake']
+        # Face-weighted aggregation: the image model is a FACE deepfake detector,
+        # so frames without a detected face carry little signal and mostly add
+        # false-positive noise (real-world eval showed mean fake_prob 0.73 on
+        # real videos driven by non-face frames).
+        face_frames = [r for r in valid_frames if r.get('has_face')]
+        n_face = len(face_frames)
+
+        n_face_detected = len(face_frames)
+        no_faces = n_face_detected == 0
+        if no_faces:
+            # No face found by any detector - fall back to all-frame scoring
+            # (deepfake videos may contain faces too small/angled for detectors)
+            face_frames = list(valid_frames)
+
+        # Primary score from face frames; non-face frames contribute weakly (0.25x)
+        face_probs = [r['fake_probability'] for r in face_frames]
+        other_probs = [] if no_faces else [r['fake_probability'] for r in valid_frames if not r.get('has_face')]
+        if other_probs:
+            mean_fake_prob = float((np.sum(face_probs) + 0.25 * np.sum(other_probs)) /
+                                   (len(face_probs) + 0.25 * len(other_probs)))
+        else:
+            mean_fake_prob = float(np.mean(face_probs))
+        peak_fake_prob = float(np.max(face_probs))
+        flagged_frames = [r for r in face_frames if r['prediction'] == 'fake']
         flagged_count = len(flagged_frames)
 
         # Average temporal motion jitter from optical flow
@@ -310,18 +334,37 @@ class VideoDetector:
         else:
             mean_jitter = 0.0
 
+        # Temporal jitter is weak supporting evidence only: bounded bonus (max +0.10)
+        # so consistent flicker can push borderline cases to FAKE without flipping
+        # clean videos on its own. Requires validation against real deepfake video sets.
+        jitter_bonus = min(0.10, mean_jitter * 0.15)
+        adjusted_fake_prob = float(np.clip(mean_fake_prob + jitter_bonus, 0.0, 0.99))
+
+        # Trained temporal models (R3D+attention / 3D-CNN+attn / BiLSTM):
+        # each contributes a bounded symmetric adjustment; the ensemble takes
+        # the mean of the per-model bonuses, capped at +/-0.10 total.
+        # (p_fake - 0.5) * 0.2 gives max +/-0.10 per model - enough to tip
+        # borderline cases, never enough to flip a confident verdict alone.
+        temporal_bonus = 0.0
+        temporal_probs_list = [m['p_fake'] for m in (temporal_models or [])]
+        if temporal_probs_list:
+            per_model = [float(np.clip((p - 0.5) * 0.2, -0.10, 0.10))
+                         for p in temporal_probs_list]
+            temporal_bonus = float(np.clip(np.mean(per_model), -0.10, 0.10))
+            adjusted_fake_prob = float(np.clip(adjusted_fake_prob + temporal_bonus, 0.0, 0.99))
+
         # Balanced spliced-deepfake criteria
         is_spliced = (peak_fake_prob >= 0.85 and flagged_count >= 2) or (flagged_count / len(valid_frames) >= 0.30)
         
-        if is_spliced or mean_fake_prob >= 0.55:
+        if is_spliced or adjusted_fake_prob >= 0.55:
             final_pred = "FAKE"
-            final_confidence = float(np.clip(max(mean_fake_prob, peak_fake_prob if is_spliced else mean_fake_prob), 0.55, 0.99))
-        elif mean_fake_prob <= 0.45:
+            final_confidence = float(np.clip(max(adjusted_fake_prob, peak_fake_prob if is_spliced else adjusted_fake_prob), 0.55, 0.99))
+        elif adjusted_fake_prob <= 0.45:
             final_pred = "REAL"
-            final_confidence = float(np.clip(1.0 - mean_fake_prob, 0.55, 0.99))
+            final_confidence = float(np.clip(1.0 - adjusted_fake_prob, 0.55, 0.99))
         else:
             final_pred = "UNCERTAIN"
-            final_confidence = max(mean_fake_prob, 1.0 - mean_fake_prob)
+            final_confidence = max(adjusted_fake_prob, 1.0 - adjusted_fake_prob)
 
         # Key findings summary
         key_findings = []
@@ -334,6 +377,8 @@ class VideoDetector:
                 key_findings.append(f"First manipulation marker detected at timestamp {sample_ts}")
         else:
             key_findings.append(f"Temporal consistency and biometric coherence validated across {len(frame_results)} frames")
+        if no_faces:
+            key_findings.append("Note: no face detected in sampled frames - verdict based on full-frame analysis")
 
         return {
             'prediction': final_pred,
@@ -343,9 +388,15 @@ class VideoDetector:
                 'frames_analyzed': len(frame_results),
                 'flagged_frames_count': flagged_count,
                 'mean_fake_probability': round(mean_fake_prob, 4),
+                'jitter_adjusted_fake_probability': round(adjusted_fake_prob, 4),
                 'peak_fake_probability': round(peak_fake_prob, 4),
                 'optical_flow_jitter': round(mean_jitter, 3),
+                'temporal_models': temporal_models or [],
+                'temporal_adjustment': round(temporal_bonus, 4),
                 'is_spliced_deepfake': is_spliced,
+                'faces_detected_frames': n_face_detected,
+                'face_frame_fraction': round(n_face_detected / len(valid_frames), 3),
+                'no_face_detected': no_faces,
                 'frame_timeline': frame_results[:12],
                 'key_findings': key_findings
             }
@@ -391,13 +442,27 @@ class VideoDetector:
             except Exception:
                 pass
 
-            # 4. Aggregate results across temporal timeline
-            aggregated_result = self._aggregate_results(frame_results, optical_flow_results)
+            # 4a. Temporal models (R3D+attn / 3D-CNN+attn / BiLSTM as trained;
+            # each contributes a bounded +/-0.10 adjustment, ensemble mean)
+            temporal_models = []
+            try:
+                from detectors.video_temporal import temporal_probs
+                temporal_models = temporal_probs([f for f, _ in frames])
+            except Exception as e:
+                logger.warning(f"Temporal models skipped: {e}")
+
+            # 4b. Aggregate results across temporal timeline
+            aggregated_result = self._aggregate_results(
+                frame_results, optical_flow_results,
+                temporal_models=temporal_models)
             processing_time = round(time.time() - start_time, 3)
-            
+
             final_result = {
                 'prediction': aggregated_result['prediction'],
                 'label': aggregated_result['prediction'],
+                'model_used': ('frame-wise vit_deepfake_ft_v4 + optical flow jitter'
+                               + (f" + {', '.join(m['arch'] for m in temporal_models)}"
+                                  if temporal_models else '')),
                 'confidence': aggregated_result['confidence'],
                 'source': aggregated_result['source'],
                 'frames_analyzed': len(frame_results),
@@ -405,6 +470,7 @@ class VideoDetector:
                     f"Video analysis completed ({aggregated_result['prediction']}) across {len(frame_results)} frames"
                 ]),
                 'details': aggregated_result['details'],
+                'temporal_model': temporal_models,
                 'processing_time': processing_time,
                 'timestamp': datetime.utcnow().isoformat() + "Z",
                 'video_info': {

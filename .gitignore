@@ -79,6 +79,11 @@ tmp/
 *.tmp
 *.temp
 
+# Datasets (large data, do not commit to git)
+server/python/datasets/eval_tmp/
+server/python/datasets/asvspoof2019/
+server/python/datasets/faceforensics/
+
 # Reports/Exports
 backend/report_engine/exports/
 

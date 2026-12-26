@@ -56,6 +56,7 @@ except ImportError:
 
 # Module-level model cache to prevent redundant reloading
 _GLOBAL_AI_TOKENIZER = None
+_GLOBAL_AI_TOKENIZER = None
 _GLOBAL_AI_MODEL = None
 _GLOBAL_SENTIMENT_ANALYZER = None
 _GLOBAL_NER_PIPELINE = None
@@ -361,6 +362,7 @@ class TextNLPDetector:
             results["confidence"] = confidence
             results["label"] = label
             results["prediction"] = label.upper()
+            results["model_used"] = getattr(self.model.config, 'name_or_path', 'transformer') if self.model else 'transformer'
 
             # Generate explanation
             results["explanation"] = self._generate_nlp_explanation(results)

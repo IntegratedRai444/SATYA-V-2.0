@@ -11,7 +11,10 @@ safetensors>=0.4.0
 huggingface-hub>=0.20.0
 timm>=0.9.0
 efficientnet-pytorch>=0.7.1
-facenet-pytorch>=2.6.0
+# facenet-pytorch is OPTIONAL (MTCNN face detector). All releases pin
+# torch<2.3.0, torchvision<0.18.0, Pillow<10.3.0 and numpy<2.0.0, which conflicts
+# with modern torch. Install only if you pin an older torch stack:
+#   pip install "facenet-pytorch>=2.6.0" "torch<2.3.0" "torchvision<0.18.0" "Pillow<10.3.0" "numpy<2"
 speechbrain>=0.5.0
 
 # Audio Processing
@@ -34,7 +37,7 @@ imageio-ffmpeg>=0.4.0
 ffmpeg-python>=0.2.0
 
 # Data Processing
-numpy>=1.24.0,<2.0.0
+numpy>=1.26.0,<3.0.0  # <2.0 breaks on Python 3.13 (no cp313 wheels); numpy 2.x supported by current librosa/sklearn
 pandas>=2.0.0
 scikit-learn>=1.3.0
 matplotlib>=3.7.0

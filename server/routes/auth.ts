@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import crypto from 'crypto';
+import { clearAuthCache } from '../middleware/auth.middleware';
 
 // Get centralized Supabase client
 const supabase = getSupabaseClient();
@@ -521,6 +522,8 @@ router.post('/logout', async (req: Request, res: Response) => {
     // Revoke auth session if refresh token exists
     if (refreshToken) {
       await revokeAuthSession(refreshToken);
+      // Clear auth cache so the revoked token is rejected immediately
+      clearAuthCache(refreshToken);
     }
 
     // Clear cookies

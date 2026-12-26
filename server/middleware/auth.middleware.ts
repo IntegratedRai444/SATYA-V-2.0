@@ -1,5 +1,5 @@
 import { Request as ExpressRequest, Response, NextFunction } from 'express';
-import { getSupabaseClient, ensureUserExists } from '../lib/supabase';
+import { getSupabaseClient, getUserSupabaseClient, ensureUserExists } from '../lib/supabase';
 import { logger } from '../config/logger';
 import rateLimit from 'express-rate-limit';
 import slowDown from 'express-slow-down';
@@ -63,6 +63,12 @@ const storePromise = initializeRateLimitStore();
 // Auth state cache to prevent repeated Supabase calls with TTL
 const authCache = new Map<string, { user: AuthenticatedUser; expires: number }>();
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+// Clear a specific token from the auth cache (used on logout)
+export const clearAuthCache = (token: string | null): void => {
+  if (!token) return;
+  authCache.delete(token);
+};
 
 // FIXED: Convert Supabase User to AuthenticatedUser format
 const convertToAuthenticatedUser = (user: User): AuthenticatedUser => ({
@@ -306,7 +312,14 @@ export const authenticateToken = async (req: AuthenticatedRequest, res: Response
     // Cache the result
     authCache.set(token, { user, expires: now + CACHE_TTL });
     req.user = user;
-    
+
+    // Attach a user-scoped Supabase client (respects RLS) for this request
+    try {
+      req.supabase = getUserSupabaseClient(token);
+    } catch {
+      req.supabase = getSupabaseClient(); // fallback to admin client
+    }
+
     next();
   } catch (error) {
     logger.error('Authentication error:', error);
@@ -341,6 +354,13 @@ export const optionalAuth = async (req: AuthenticatedRequest, res: Response, nex
         // Cache the result
         authCache.set(token, { user, expires: now + CACHE_TTL });
         req.user = user;
+
+        // Attach a user-scoped Supabase client (respects RLS)
+        try {
+          req.supabase = getUserSupabaseClient(token);
+        } catch {
+          req.supabase = getSupabaseClient();
+        }
       }
     }
     

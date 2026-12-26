@@ -1,12 +1,9 @@
 import { Router, Request, type Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { getSupabaseClient } from '../lib/supabase';
 import rateLimit from 'express-rate-limit';
 import { auditLogger } from '../middleware/audit-logger';
 import { logger } from '../config/logger';
-
-// Get centralized Supabase client
-const supabase = getSupabaseClient();
+import { AuthenticatedRequest } from '../types/auth';
 
 const router = Router();
 
@@ -20,7 +17,7 @@ const userRateLimit = rateLimit({
 });
 
 // GET /api/v2/user/profile - Get user profile
-router.get('/profile', userRateLimit, auditLogger('sensitive_data_access', 'user_profile'), async (req: Request, res: Response) => {
+router.get('/profile', userRateLimit, auditLogger('sensitive_data_access', 'user_profile'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -31,7 +28,7 @@ router.get('/profile', userRateLimit, auditLogger('sensitive_data_access', 'user
     }
 
     // Get user profile from users table
-    const { data: userProfile, error: profileError } = await supabase
+    const { data: userProfile, error: profileError } = await req.supabase!
       .from('users')
       .select('id, username, email, full_name, avatar_url, role, is_active, last_login, created_at, updated_at')
       .eq('id', userId)
@@ -42,7 +39,7 @@ router.get('/profile', userRateLimit, auditLogger('sensitive_data_access', 'user
     }
 
     // Get user preferences
-    const { data: preferences, error: preferencesError } = await supabase
+    const { data: preferences, error: preferencesError } = await req.supabase!
       .from('user_preferences')
       .select('*')
       .eq('user_id', userId)
@@ -86,7 +83,7 @@ router.put('/profile', [
   body('fullName').optional().isString().isLength({ min: 1, max: 100 }),
   body('username').optional().isString().isLength({ min: 3, max: 30 }).matches(/^[a-zA-Z0-9_]+$/),
   body('avatar_url').optional().isURL(),
-], userRateLimit, auditLogger('user_profile_update', 'user_profile'), async (req: Request, res: Response) => {
+], userRateLimit, auditLogger('user_profile_update', 'user_profile'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -114,7 +111,7 @@ router.put('/profile', [
     if (avatar_url !== undefined) updateData.avatar_url = avatar_url;
     updateData.updated_at = new Date().toISOString();
 
-    const { data: updatedProfile, error: profileError } = await supabase
+    const { data: updatedProfile, error: profileError } = await req.supabase!
       .from('users')
       .update(updateData)
       .eq('id', userId)
@@ -153,7 +150,7 @@ router.put('/preferences', [
   body('auto_analyze').optional().isBoolean(),
   body('sensitivity_level').optional().isIn(['low', 'medium', 'high']),
   body('chat_model').optional().isString().isLength({ min: 1, max: 50 }),
-], userRateLimit, auditLogger('user_preferences_update', 'user_preferences'), async (req: Request, res: Response) => {
+], userRateLimit, auditLogger('user_preferences_update', 'user_preferences'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -175,7 +172,7 @@ router.put('/preferences', [
     const preferences = req.body;
 
     // Update or insert user preferences
-    const { data: updatedPreferences, error: preferencesError } = await supabase
+    const { data: updatedPreferences, error: preferencesError } = await req.supabase!
       .from('user_preferences')
       .upsert({
         user_id: userId,
@@ -209,7 +206,7 @@ router.put('/preferences', [
 });
 
 // DELETE /api/v2/user/account - Delete user account (soft delete)
-router.delete('/account', userRateLimit, auditLogger('user_delete', 'user_account'), async (req: Request, res: Response) => {
+router.delete('/account', userRateLimit, auditLogger('user_delete', 'user_account'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -220,7 +217,7 @@ router.delete('/account', userRateLimit, auditLogger('user_delete', 'user_accoun
     }
 
     // Soft delete user by setting deleted_at
-    const { error: userError } = await supabase
+    const { error: userError } = await req.supabase!
       .from('users')
       .update({ deleted_at: new Date().toISOString() })
       .eq('id', userId);
@@ -230,25 +227,25 @@ router.delete('/account', userRateLimit, auditLogger('user_delete', 'user_accoun
     }
 
     // Soft delete user preferences
-    await supabase
+    await req.supabase!
       .from('user_preferences')
       .update({ deleted_at: new Date().toISOString() })
       .eq('user_id', userId);
 
     // Soft delete user's tasks
-    await supabase
+    await req.supabase!
       .from('tasks')
       .update({ deleted_at: new Date().toISOString() })
       .eq('user_id', userId);
 
     // Soft delete user's notifications
-    await supabase
+    await req.supabase!
       .from('notifications')
       .update({ deleted_at: new Date().toISOString() })
       .eq('user_id', userId);
 
     // Soft delete user's chat conversations
-    await supabase
+    await req.supabase!
       .from('chat_conversations')
       .update({ deleted_at: new Date().toISOString() })
       .eq('user_id', userId);
@@ -272,7 +269,7 @@ router.delete('/account', userRateLimit, auditLogger('user_delete', 'user_accoun
 });
 
 // GET /api/v2/user/stats - Get user statistics
-router.get('/stats', userRateLimit, auditLogger('sensitive_data_access', 'user_statistics'), async (req: Request, res: Response) => {
+router.get('/stats', userRateLimit, auditLogger('sensitive_data_access', 'user_statistics'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -283,7 +280,7 @@ router.get('/stats', userRateLimit, auditLogger('sensitive_data_access', 'user_s
     }
 
     // Get user's analysis statistics
-    const { data: tasks } = await supabase
+    const { data: tasks } = await req.supabase!
       .from('tasks')
       .select('result, type, created_at')
       .eq('user_id', userId)
@@ -291,9 +288,9 @@ router.get('/stats', userRateLimit, auditLogger('sensitive_data_access', 'user_s
 
     const stats = {
       total_analyses: tasks?.length || 0,
-      completed_analyses: tasks?.filter(t => t.result === 'completed').length || 0,
-      pending_analyses: tasks?.filter(t => ['processing'].includes(t.result)).length || 0,
-      failed_analyses: tasks?.filter(t => t.result === 'failed').length || 0,
+      completed_analyses: tasks?.filter(t => t.result?.status === 'completed').length || 0,
+      pending_analyses: tasks?.filter(t => t.result?.status === 'processing').length || 0,
+      failed_analyses: tasks?.filter(t => t.result?.status === 'failed').length || 0,
       image_analyses: tasks?.filter(t => t.type === 'image').length || 0,
       video_analyses: tasks?.filter(t => t.type === 'video').length || 0,
       audio_analyses: tasks?.filter(t => t.type === 'audio').length || 0,
@@ -320,7 +317,7 @@ router.get('/stats', userRateLimit, auditLogger('sensitive_data_access', 'user_s
 });
 
 // GET /api/v2/user/analytics - Get user analytics
-router.get('/analytics', userRateLimit, auditLogger('sensitive_data_access', 'user_analytics'), async (req: Request, res: Response) => {
+router.get('/analytics', userRateLimit, auditLogger('sensitive_data_access', 'user_analytics'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -331,7 +328,7 @@ router.get('/analytics', userRateLimit, auditLogger('sensitive_data_access', 'us
     }
 
     // Get user's analysis data
-    const { data: tasks, error: tasksError } = await supabase
+    const { data: tasks, error: tasksError } = await req.supabase!
       .from('tasks')
       .select('id, type, created_at, filename, result')
       .eq('user_id', userId)

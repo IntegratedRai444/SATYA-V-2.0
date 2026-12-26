@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     NODE_ENV: str = "development"
     DEBUG: bool = Field(default=False, env="DEBUG")
     # Security Configuration
-    SECRET_KEY: str = Field(default="satyaai_super_secret_jwt_key_2026_prod", env=["SECRET_KEY", "JWT_SECRET"])
-    JWT_SECRET: str = Field(default="satyaai_super_secret_jwt_key_2026_prod", env=["JWT_SECRET", "SECRET_KEY"])
+    SECRET_KEY: str = Field(default_factory=lambda: secrets.token_urlsafe(32), env=["SECRET_KEY", "JWT_SECRET"])
+    JWT_SECRET: str = Field(default="", env=["JWT_SECRET", "SECRET_KEY"])
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRES_IN: str = Field(default="30d", env="REFRESH_TOKEN_EXPIRE_IN")
@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     @model_validator(mode='after')
     def validate_required_secrets(self):
         if not self.SECRET_KEY:
-            self.SECRET_KEY = "satyaai_super_secret_jwt_key_2026_prod"
+            self.SECRET_KEY = secrets.token_urlsafe(32)
+            logger.warning("SECRET_KEY not set; generated ephemeral key (tokens invalidated on restart)")
         if not self.JWT_SECRET:
             self.JWT_SECRET = self.SECRET_KEY
         return self

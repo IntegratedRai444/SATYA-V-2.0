@@ -37,40 +37,48 @@ const port = process.env.PORT || 5001;
 // Trust proxy for production environments (Render, Vercel, Cloudflare, Nginx)
 app.set('trust proxy', 1);
 
-// Universal CORS middleware - Must run FIRST before all other middleware
+// Universal CORS middleware - strict allowlist, no origin reflection
+const allowedOrigins = (process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean);
+
+const isAllowedOrigin = (origin: string): boolean => {
+  if (process.env.NODE_ENV === 'development') return true;
+  return allowedOrigins.includes(origin);
+};
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
-  
-  if (origin) {
+
+  if (origin && isAllowedOrigin(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Access-Control-Allow-Credentials', 'true');
-  } else {
-    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Vary', 'Origin');
   }
-  
+
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma, Sentry-Trace, baggage');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma');
   res.header('Access-Control-Expose-Headers', 'Set-Cookie, x-response-time');
-  
+
   if (req.method === 'OPTIONS') {
     res.status(204).end();
     return;
   }
-  
+
   next();
 });
 
-// Explicit OPTIONS wildcard handler - use proper path pattern for Express 5
+// Explicit OPTIONS wildcard handler
 app.options('/{*any}', (req: Request, res: Response) => {
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && isAllowedOrigin(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Access-Control-Allow-Credentials', 'true');
-  } else {
-    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Vary', 'Origin');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma, Sentry-Trace, baggage');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, x-request-id, x-csrf-token, x-api-version, Cookie, Accept, Origin, Cache-Control, Pragma');
   res.header('Access-Control-Expose-Headers', 'Set-Cookie, x-response-time');
   res.status(204).end();
 });

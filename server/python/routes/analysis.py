@@ -124,11 +124,16 @@ async def _get_detector_async(modality: str):
 def initialize_detectors():
     """Initialize ML detectors with singleton support for instant startup."""
     global image_detector, video_detector, audio_detector, text_detector
-    image_detector = _get_detector('image')
-    video_detector = _get_detector('video')
-    audio_detector = _get_detector('audio')
-    text_detector = _get_detector('text')
-    logger.info("🚀 ML detectors initialized via DetectorSingleton")
+    try:
+        from services.detector_singleton import get_detector_singleton
+        singleton = get_detector_singleton()
+        image_detector = singleton.get_detector('image')
+        video_detector = singleton.get_detector('video')
+        audio_detector = singleton.get_detector('audio')
+        text_detector = singleton.get_detector('text')
+        logger.info("🚀 ML detectors initialized via DetectorSingleton")
+    except Exception as e:
+        logger.warning(f"⚠️ Detector pre-initialization note (lazy load will handle): {e}")
 
 # Eagerly initialize detectors on startup
 try:
@@ -374,15 +379,15 @@ async def analyze_video_real(request: VideoAnalysisRequest):
                 "status": "success",
                 "prediction": prediction,
                 "confidence": round(confidence, 4),
-                "model_used": "Video Deepfake Detector",
+                "model_used": ml_result.get('model_used', 'Video Deepfake Detector'),
                 "verified": True,
                 "timestamp": datetime.utcnow().isoformat() + "Z",
                 "details": {
                     "isDeepfake": is_deepfake,
                     "modelInfo": {
-                        "name": "Video Deepfake Detector",
-                        "version": "2.0.0",
-                        "type": "video_3dcnn",
+                        "name": ml_result.get('model_used', 'Video Deepfake Detector'),
+                        "version": "2.2.0",
+                        "type": "frame_wise_vit_optical_flow",
                         "modelAuthenticity": {
                             "is_real_deepfake_model": True,
                             "is_fallback_model": False,
